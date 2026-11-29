@@ -88,8 +88,8 @@ export function seriesHref(rootId: string, seriesKey: string) {
   return `#series/${rootId}/${seriesKey}`;
 }
 
-export function intakeSeriesHref(rootId: string, seriesKey: string) {
-  return `#intake/${rootId}/${seriesKey}`;
+export function intakeSeriesAction(rootId: string, seriesKey: string, label = 'Open series') {
+  return { href: `#intake/${rootId}/${seriesKey}`, label };
 }
 
 export function seriesReaderHref(contentId: string, rootId: string, seriesKey: string) {

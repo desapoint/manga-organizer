@@ -2,7 +2,7 @@ import { Check, ExternalLink } from 'lucide-react';
 import { useState } from 'react';
 import { getCsrfToken } from './api';
 import type { Series } from './CatalogInventory';
-import { intakeSeriesHref } from './library';
+import { intakeSeriesAction } from './library';
 import { CoverImage, SeriesCover, SeriesCoverDialog } from './SeriesCover';
 import { AniListSearchAction, MetadataDescription, MetadataStatus } from './SeriesInfo';
 import type { Metadata } from './SeriesInfo';
@@ -14,7 +14,7 @@ type Props = { series: Series; onSignedOut: () => void; onSaved: () => void };
 
 async function confirmMatch(series: Series, onSignedOut: () => void, token: string) {
   const match = series.aniList;
-  if (!match?.revision || !match.metadata.providerId) return false;
+  if (!match?.revision || !match.metadata.providerId) return null;
   const response = await fetch(`/api/metadata-suggestions/${series.rootId}/${series.key}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
@@ -22,13 +22,13 @@ async function confirmMatch(series: Series, onSignedOut: () => void, token: stri
   });
   if (response.status === 401) {
     onSignedOut();
-    return false;
+    return null;
   }
   if (!response.ok) {
     const problem = await response.json().catch(() => null) as { message?: string } | null;
     throw new Error(problem?.message ?? 'Could not confirm this match.');
   }
-  return true;
+  return await response.json() as Metadata;
 }
 
 export function IntakeSeriesMatch({ series, coverVersion, onSignedOut, onSaved }: Props & { coverVersion: string }) {
@@ -43,9 +43,10 @@ export function IntakeSeriesMatch({ series, coverVersion, onSignedOut, onSaved }
   async function apply(review: Series) {
     setBusy(true);
     try {
-      if (await confirmMatch(review, onSignedOut, await getCsrfToken())) {
+      const saved = await confirmMatch(review, onSignedOut, await getCsrfToken());
+      if (saved) {
         setDetails(null);
-        notify('success', `Linked ${series.title} to AniList.`, intakeSeriesHref(review.rootId, review.key));
+        notify('success', `Linked ${saved.title} to AniList.`, intakeSeriesAction(review.rootId, review.key));
         onSaved();
       }
     } catch (reason) {
@@ -134,8 +135,9 @@ export function ReviewIntakeMatches({ series, onSignedOut, onSaved, onClose }: O
       const token = await getCsrfToken();
       for (const item of series.filter(item => selected.includes(item.key))) {
         try {
-          if (!await confirmMatch(item, onSignedOut, token)) break;
-          saved.push(item);
+          const metadata = await confirmMatch(item, onSignedOut, token);
+          if (!metadata) break;
+          saved.push({ ...item, title: metadata.title });
         } catch (reason) {
           const message = reason instanceof Error ? reason.message : 'Could not confirm match.';
           errors.push(`${item.title} · ${message}`);
@@ -144,9 +146,10 @@ export function ReviewIntakeMatches({ series, onSignedOut, onSaved, onClose }: O
       if (saved.length) {
         if (saved.length === 1 && saved[0]) {
           const item = saved[0];
-          notify('success', `Linked ${item.title} to AniList.`, intakeSeriesHref(item.rootId, item.key));
+          notify('success', `Linked ${item.title} to AniList.`, intakeSeriesAction(item.rootId, item.key));
         } else {
-          notify('success', `${saved.length} series linked to AniList.`);
+          notify('success', `${saved.length} series linked to AniList.`,
+            saved.map(item => intakeSeriesAction(item.rootId, item.key, `Open ${item.title}`)));
         }
         onSaved();
       }

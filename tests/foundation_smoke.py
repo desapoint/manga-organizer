@@ -1822,6 +1822,7 @@ def verify_file_association(owner, root, path, pending, ordinary, target_key, ve
     owner.request(url + "/preview", 409, method="POST", token=owner.csrf(), body={**expected, "contentId": uuid4().hex})
     preview = json.loads(owner.request(url + "/preview", 200, method="POST", token=owner.csrf(), body=expected))
     assert preview["count"] == 2 and preview["locations"][0]["relativePath"] == pending and preview["currentTitle"] is None
+    assert preview["seriesKey"] == target_key and preview["seriesKey"] != ordinary["seriesKey"]
     owner.request(url, 400, method="PUT", body={**expected, "revision": preview["revision"]})
 
     data = (path / pending).read_bytes()

@@ -3,17 +3,19 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import { PageControls, useInventoryPage } from './CatalogInventory';
+import { intakeSeriesAction } from './library';
+import { useToast } from './Toast';
 import { Button, Modal, SearchField } from './ui';
 
 const endpoint = '/api/file-associations';
 type Match = { id: string; title: string; alternateTitles: string[]; kind: 'manga' | 'doujin'; providerId: number | null };
 type Preview = {
-  currentTitle: string | null; target: Match; count: number; revision: string;
+  currentTitle: string | null; target: Match; seriesKey: string; count: number; revision: string;
   locations: { rootId: string; folder: string; relativePath: string }[];
 };
 type Props = {
   rootId: string; fileId: string; contentId: string; seriesKey: string; relativePath: string;
-  confirmed: boolean; onSignedOut: () => void; onSaved: () => void;
+  confirmed: boolean; intake?: boolean; onSignedOut: () => void; onSaved: () => void;
 };
 
 export function FileAssociationEditor(props: Props) {
@@ -27,12 +29,13 @@ export function FileAssociationEditor(props: Props) {
   </>;
 }
 
-function AssociationDialog({ rootId, fileId, contentId, seriesKey, relativePath, confirmed, onSignedOut, onClose, onSaved }:
+function AssociationDialog({ rootId, fileId, contentId, seriesKey, relativePath, confirmed, intake, onSignedOut, onClose, onSaved }:
   Props & { onClose: () => void }) {
   const [search, setSearch] = useState('');
   const [preview, setPreview] = useState<Preview | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const notify = useToast();
   const url = `${endpoint}/${rootId}/files/${fileId}`;
 
   async function review(metadataId: string) {
@@ -58,6 +61,7 @@ function AssociationDialog({ rootId, fileId, contentId, seriesKey, relativePath,
       const response = await write(url, 'PUT', { contentId, seriesKey, metadataId: preview.target.id, revision: preview.revision });
       if (response.status === 401) return onSignedOut();
       await ensureSuccess(response);
+      if (intake) notify('success', `Linked file to ${preview.target.title}.`, intakeSeriesAction(rootId, preview.seriesKey));
       onSaved();
     } catch (reason) {
       setPreview(null);

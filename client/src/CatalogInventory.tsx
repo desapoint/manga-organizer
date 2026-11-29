@@ -20,7 +20,7 @@ import { AniListSearchAction, MetadataDescription, MetadataDialogAction, SeriesI
 import { EditionCoverage, SeriesChapterList, SeriesVolumeList } from './EditionCoverage';
 import { FileCover, FileCoverDialog, SeriesCover, SeriesCoverDialog } from './SeriesCover';
 import { SeriesCoverEditor } from './SeriesCoverEditor';
-import { duplicateFoldersHref, duplicateToolsHref, formatSize, intakeSeriesHref, isReadableArchive, organizeToolsHref, ROOTS_URL,
+import { duplicateFoldersHref, duplicateToolsHref, formatSize, intakeSeriesAction, isReadableArchive, organizeToolsHref, ROOTS_URL,
   seriesHref, seriesReaderHref } from './library';
 import { Select } from './Select';
 import { ActionLink, Button, Modal, PageHeader, SearchField, SectionHeader, SegmentedControl } from './ui';
@@ -188,7 +188,7 @@ function FileAssociationAction({ file, rootId, onSignedOut, onChange, intake }: 
       });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error();
-      notify('success', 'File association confirmed.', intake ? intakeSeriesHref(rootId, file.seriesKey) : undefined);
+      notify('success', 'File association confirmed.', intake ? intakeSeriesAction(rootId, file.seriesKey) : undefined);
       onChange();
     } catch {
       notify('error', 'Could not confirm this file. Refresh the inventory and check its current association.');
@@ -339,7 +339,7 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
               intake={intake} onChange={() => finish(updateAssociation)} onSignedOut={onSignedOut} />}
           {updateAssociation && importGroupSize === undefined && <FileAssociationEditor key={file.contentId + file.seriesKey} rootId={rootId} fileId={file.id}
             contentId={file.contentId} seriesKey={file.seriesKey} relativePath={file.relativePath} confirmed={file.associationConfirmed}
-            onSignedOut={onSignedOut} onSaved={() => finish(updateAssociation)} />}
+            intake={intake} onSignedOut={onSignedOut} onSaved={() => finish(updateAssociation)} />}
           {updateAssociation && (importGroupSize ?? 0) > 1 &&
             <SplitIntakeFile rootId={rootId} file={file} onSignedOut={onSignedOut} onChange={() => finish(updateAssociation)} />}
           {management && !intake && <EditReleaseTags rootId={rootId} fileId={file.id} onSignedOut={onSignedOut}
