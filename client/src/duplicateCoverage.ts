@@ -4,7 +4,10 @@ export type CoverageFile = {
   sha256: string | null; volume: string | null; volumeArchive: boolean; hasCover: boolean; seriesCoverKey: string | null; chapters: Chapter[];
 };
 export type CoverageState = 'matching' | 'multiple' | 'single' | 'missing';
-export type CoverageChapter = Chapter & { key: string; files: CoverageFile[]; state: CoverageState };
+type Cell = { key: string; files: CoverageFile[]; state: CoverageState };
+export type CoverageChapter = Cell & Chapter & { kind: 'chapter' };
+export type CoverageVolume = Cell & { kind: 'volume'; volume: string };
+export type CoverageCell = CoverageChapter | CoverageVolume;
 
 export const coverageLabels: Record<CoverageState, string> = {
   matching: 'Same indexed bytes', multiple: 'Different releases', single: 'One indexed file', missing: 'No indexed file',
@@ -21,6 +24,12 @@ const paletteDistances = coveragePalette.map(([lightness, chroma, hue]) =>
     2 * chroma * otherChroma * Math.cos((hue - otherHue) * Math.PI / 180)));
 
 export const chapterKey = (chapter: Chapter) => `${chapter.volume ?? ''}:${chapter.chapter}`;
+const volumeKey = (volume: string) => `volume/${volume}`;
+export const coverageNumber = (cell: CoverageCell) => cell.kind === 'volume' ? cell.volume : cell.chapter;
+export const coverageTitle = (cell: CoverageCell) => cell.kind === 'volume' ? `Volume ${cell.volume}` :
+  `Chapter ${cell.chapter}${cell.volume ? ` · Vol. ${cell.volume}` : ''}`;
+export const coverageStatus = (state: CoverageState, kind: CoverageCell['kind']) =>
+  kind === 'volume' && state === 'multiple' ? 'Multiple indexed files' : coverageLabels[state];
 export const fileName = (file: CoverageFile) => file.relativePath.split('/').at(-1) ?? file.relativePath;
 export const isBundle = (file: CoverageFile) => file.volumeArchive || file.chapters.length > 1;
 export const fileKind = (file: CoverageFile) => isBundle(file) ? 'Volume or bundle' : file.chapters.length ? 'Single chapter' : 'Coverage unknown';
@@ -50,10 +59,36 @@ export function chapterCoverage(files: CoverageFile[], expected: Chapter[]): Cov
       } else map.set(key, { chapter, files: [file] });
     }
   }
-  return [...map].map(([key, entry]): CoverageChapter => ({ ...entry.chapter, key, files: entry.files,
-    state: byteGroups(entry.files).length ? 'matching' : entry.files.length > 1 ? 'multiple' : entry.files.length ? 'single' : 'missing',
+  return [...map].map(([key, entry]): CoverageChapter => ({ ...entry.chapter, kind: 'chapter', key, files: entry.files,
+    state: cellState(entry.files),
   })).sort((a, b) => Number(a.chapter) - Number(b.chapter) || chapterNumber.compare(a.chapter, b.chapter) ||
     Number(a.volume) - Number(b.volume) || chapterNumber.compare(a.volume ?? '', b.volume ?? ''));
+}
+
+function indexedVolumes(file: CoverageFile) {
+  const mapped = file.chapters.flatMap(chapter => chapter.volume ? [chapter.volume] : []);
+  return new Set(mapped.length ? mapped : file.volume ? [file.volume] : []);
+}
+
+function cellState(files: CoverageFile[]): CoverageState {
+  return byteGroups(files).length ? 'matching' : files.length > 1 ? 'multiple' : files.length ? 'single' : 'missing';
+}
+
+export function volumeCoverage(files: CoverageFile[], expected: Chapter[]): CoverageVolume[] {
+  const byVolume = new Map<string, CoverageFile[]>();
+  for (const chapter of expected) {
+    if (chapter.volume) byVolume.set(chapter.volume, []);
+  }
+  for (const file of files) {
+    for (const volume of indexedVolumes(file)) {
+      const matches = byVolume.get(volume);
+      if (matches) matches.push(file);
+      else byVolume.set(volume, [file]);
+    }
+  }
+  return [...byVolume].map(([volume, matches]): CoverageVolume => ({
+    kind: 'volume', volume, key: volumeKey(volume), files: matches, state: cellState(matches),
+  })).sort((a, b) => Number(a.volume) - Number(b.volume) || chapterNumber.compare(a.volume, b.volume));
 }
 
 function coverageColor(index: number) {
@@ -66,14 +101,14 @@ function coverageColor(index: number) {
   return `oklch(${index % 2 ? 86 : 64}% 0.16 ${hue})`;
 }
 
-export function fileColors(files: CoverageFile[]) {
+export function fileColors(files: CoverageFile[], kind: CoverageCell['kind']) {
   const colors = new Map<string, string>();
   const usedByChapter = new Map<string, Set<number>>();
   const nextStandalone = new Map<string, number>();
   // Also separate nearby bundles that do not share a chapter.
   const recent: number[] = [];
   for (const file of files) {
-    if (!isBundle(file)) {
+    if (kind === 'chapter' && !isBundle(file)) {
       const chapter = file.chapters[0];
       if (chapter) {
         const key = chapterKey(chapter);
@@ -83,8 +118,8 @@ export function fileColors(files: CoverageFile[]) {
       } else colors.set(file.fileId, 'var(--color-muted)');
       continue;
     }
-    const chapters = file.chapters.map(chapterKey);
-    const used = new Set(chapters.flatMap(key => [...(usedByChapter.get(key) ?? [])]));
+    const keys = kind === 'volume' ? [...indexedVolumes(file)].map(volumeKey) : file.chapters.map(chapterKey);
+    const used = new Set(keys.flatMap(key => [...(usedByChapter.get(key) ?? [])]));
     const neighbors = [...new Set([...used, ...recent])].filter(index => index < coveragePalette.length);
     let index: number = coveragePalette.length;
     let bestDistance = -1;
@@ -101,7 +136,7 @@ export function fileColors(files: CoverageFile[]) {
       if (recent.length > 3) recent.shift();
     } else while (used.has(index)) index++;
     colors.set(file.fileId, coverageColor(index));
-    for (const key of chapters) {
+    for (const key of keys) {
       const prior = usedByChapter.get(key);
       if (prior) prior.add(index);
       else usedByChapter.set(key, new Set([index]));

@@ -2,7 +2,7 @@ import { Archive, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { DuplicateFileEvidence } from './DuplicateFileEvidence';
 import { byteGroups, chapterKey, fileName, isBundle, matchingCoverage, sameVolume } from './duplicateCoverage';
-import type { CoverageChapter, CoverageFile } from './duplicateCoverage';
+import type { CoverageChapter, CoverageFile, CoverageVolume } from './duplicateCoverage';
 import { postFileOperation } from './FileOperations';
 import type { Operation } from './FileOperations';
 import { Button, Modal } from './ui';
@@ -11,7 +11,7 @@ const MAX_MARKED_FILES = 50;
 type Pair = { source: CoverageFile; keep: CoverageFile };
 type Preview = Pair & { plan?: Operation; error?: string };
 type BatchResult = { id: string; result: Operation | null; error: string | null };
-export type DuplicateScope = { kind: 'file'; file: CoverageFile } | { kind: 'chapter'; chapter: CoverageChapter } |
+export type DuplicateScope = { kind: 'file'; file: CoverageFile } | { kind: 'chapter'; chapter: CoverageChapter } | { kind: 'volume'; volume: CoverageVolume } |
   { kind: 'copies'; pairs: Pair[] };
 
 const comparisonPath = (file: CoverageFile, other: CoverageFile) => file.rootId === other.rootId ? file.relativePath : file.fullPath;
@@ -56,6 +56,7 @@ export function DuplicateBatch({ scope, files, chapters, colors, version, rootId
 }) {
   const file = scope.kind === 'file' ? scope.file : undefined;
   const chapter = scope.kind === 'chapter' ? scope.chapter : undefined;
+  const volumeCell = scope.kind === 'volume' ? scope.volume : undefined;
   const volume = file && isBundle(file);
   const [marked, setMarked] = useState<string[]>(() => scope.kind === 'copies'
     ? scope.pairs.slice(0, MAX_MARKED_FILES).map(item => item.source.fileId) : []);
@@ -66,9 +67,9 @@ export function DuplicateBatch({ scope, files, chapters, colors, version, rootId
   const [error, setError] = useState('');
   const keys = new Set(file?.chapters.map(chapterKey));
   const covered = chapters.filter(chapter => keys.has(chapter.key));
-  const reviewFiles = chapter ? chapter.files.filter(item => !isBundle(item)) : files;
+  const reviewFiles = chapter ? chapter.files.filter(item => !isBundle(item)) : volumeCell?.files ?? files;
   const candidates = !canReview ? [] : scope.kind === 'copies' ? scope.pairs : quarantineCandidates(reviewFiles, covered, file?.rootId ?? rootId, file);
-  const volumeFiles = file && volume ? [file, ...files.filter(other => other.fileId !== file.fileId && sameVolume(file, other))] : [];
+  const volumeFiles = file && volume ? [file, ...files.filter(other => other.fileId !== file.fileId && sameVolume(file, other))] : volumeCell?.files ?? [];
   const ids = previews?.flatMap(item => item.plan ? [item.plan.id] : []) ?? [];
 
   async function preview() {
@@ -109,7 +110,9 @@ export function DuplicateBatch({ scope, files, chapters, colors, version, rootId
     if (results?.some(item => item.result?.state === 'completed')) onChanged();
   }
 
-  return <Modal title={chapter ? 'Review chapter duplicates' : volume ? covered.length ? 'Review volume chapters' : 'Review volume duplicates' : 'Review exact copies'} wide onClose={close}>
+  const title = volumeCell ? `Compare volume ${volumeCell.volume}` : chapter ? 'Review chapter duplicates'
+    : volume ? covered.length ? 'Review volume chapters' : 'Review volume duplicates' : 'Review exact copies';
+  return <Modal title={title} wide onClose={close}>
     <div className="grid gap-4">
       {file && <p className="m-0 font-semibold wrap-anywhere">{fileName(file)}</p>}
       {volumeFiles.length > 1 && !previews && <details open={covered.length === 0} className="rounded-lg border border-line px-3 pb-2">

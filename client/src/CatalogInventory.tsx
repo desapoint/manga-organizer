@@ -20,7 +20,7 @@ import { AniListSearchAction, MetadataDescription, MetadataDialogAction, SeriesI
 import { EditionCoverage, SeriesChapterList, SeriesVolumeList } from './EditionCoverage';
 import { FileCover, FileCoverDialog, SeriesCover, SeriesCoverDialog } from './SeriesCover';
 import { SeriesCoverEditor } from './SeriesCoverEditor';
-import { duplicateFoldersHref, duplicateToolsHref, formatSize, intakeSeriesAction, isReadableArchive, organizeToolsHref, ROOTS_URL,
+import { duplicateCoverageHref, duplicateFoldersHref, duplicateToolsHref, formatSize, intakeSeriesAction, isReadableArchive, organizeToolsHref, ROOTS_URL,
   seriesHref, seriesReaderHref } from './library';
 import { Select } from './Select';
 import { ActionLink, Button, Modal, PageHeader, SearchField, SectionHeader, SegmentedControl } from './ui';
@@ -645,7 +645,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
               onChange={onDataChanged} onSignedOut={onSignedOut} />
             <AniListSearchAction rootId={rootId} seriesKey={seriesKey} title={title} published
               onChange={onDataChanged} onSignedOut={onSignedOut} />
-            <ActionLink variant="ghost" href={duplicateToolsHref({ rootId, seriesKey })}>Review duplicates in Tools</ActionLink>
+            <ActionLink variant="ghost" href={duplicateCoverageHref({ rootId, seriesKey })}>Review duplicates in Tools</ActionLink>
             <ActionLink variant="ghost" href={duplicateFoldersHref({ rootId, seriesKey })}>Compare folders in Tools</ActionLink>
           </div>}
           {reading?.pageIndex != null && <p className="m-0 text-sm text-muted wrap-anywhere">

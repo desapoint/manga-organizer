@@ -109,6 +109,10 @@ export function duplicateFoldersHref(location: SeriesLocation) {
   return duplicateToolsHref(location) + '/folders';
 }
 
+export function duplicateCoverageHref(location: SeriesLocation) {
+  return duplicateToolsHref(location) + '/overlaps';
+}
+
 export function organizeToolsHref(rootId?: string, seriesKey?: string) {
   return '#tools/organize' + (rootId ? `/${rootId}` : '') + (seriesKey ? `/${seriesKey}` : '');
 }
@@ -125,10 +129,11 @@ export function toolsLocation(hash: string) {
   if (versions) return { module: 'versions' as const, series: versions[1] && versions[2] ? { rootId: versions[1], seriesKey: versions[2] } : null };
   const organize = /^#tools\/organize(?:\/([a-f0-9-]{36})(?:\/([a-f0-9]{64}))?)?$/i.exec(hash);
   if (organize) return { module: 'organize' as const, rootId: organize[1], seriesKey: organize[2] };
-  const match = /^#tools\/duplicates(?:\/([a-f0-9-]{36})\/([a-f0-9]{64})(?:\/([a-f0-9]{32}|folders))?)?$/i.exec(hash);
+  const match = /^#tools\/duplicates(?:\/([a-f0-9-]{36})\/([a-f0-9]{64})(?:\/([a-f0-9]{32}|folders|overlaps))?)?$/i.exec(hash);
   if (!match) return null;
   const [, rootId, seriesKey, detail] = match;
-  const folders = detail?.toLowerCase() === 'folders';
+  const tab = detail?.toLowerCase();
+  const view: 'files' | 'folders' | 'overlaps' = tab === 'folders' || tab === 'overlaps' ? tab : 'files';
   return { module: 'duplicates' as const, series: rootId && seriesKey ? { rootId, seriesKey } : null,
-    fileId: folders ? undefined : detail, folders };
+    fileId: view === 'files' ? detail : undefined, view };
 }
