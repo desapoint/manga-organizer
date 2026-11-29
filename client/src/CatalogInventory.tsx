@@ -266,10 +266,12 @@ function fileCoverageLabel(file: CatalogEntry, compact: boolean) {
   return [volumeLabel, chapterList && `Ch.${space}${chapterList}${remaining}`].filter(Boolean).join(compact ? ' - ' : ' · ');
 }
 
-function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSignedOut, selection, onAssociationChanged, importGroupSize, onCoverageChanged }:
+function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSignedOut, selection, onAssociationChanged, importGroupSize, onCoverageChanged,
+  showNumbering }:
   Pick<InventoryProps, 'rootId' | 'version'> & {
   file: CatalogEntry; seriesKey?: string; onInspect?: Inspect; onSignedOut: () => void; management?: FileManagement;
   selection: ReturnType<typeof useReleaseSelection>; onAssociationChanged?: () => void; importGroupSize?: number; onCoverageChanged?: () => void;
+  showNumbering: boolean;
 }) {
   const [showCoverage, setShowCoverage] = useState(false);
   const [coverOpen, setCoverOpen] = useState(false);
@@ -308,14 +310,14 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
           {separator >= 0 && !onInspect && <small>{file.relativePath.slice(0, separator)}</small>}
           {management && !onInspect && file.filenameEvidence && <small>{[file.filenameEvidence.alternateTitle, file.filenameEvidence.event,
             file.filenameEvidence.creator, ...file.filenameEvidence.notes].filter(Boolean).join(' · ')}</small>}
-          {!intake && coverage && <small>{coverage}</small>}
+          {!showNumbering && coverage && <small>{coverage}</small>}
           {file.indexedLocations === null && <small>Content identity unavailable</small>}
           {file.indexedLocations !== null && file.indexedLocations > 1 && (
             <small>Same bytes at {file.indexedLocations.toLocaleString()} indexed locations</small>
           )}
         </span>
       </span>
-      {intake && <span className="file-numbering min-w-0 wrap-anywhere tabular-nums"
+      {showNumbering && <span className="file-numbering min-w-0 wrap-anywhere tabular-nums"
         title={file.coverage?.chapters.join(', ') || undefined}>{compactCoverage}</span>}
       <span className="file-format">{file.extension.toUpperCase()}</span>
       <span className="file-size">{formatSize(file.size)}</span>
@@ -410,7 +412,8 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   const selection = useReleaseSelection(foldersUrl || `${rootId}:${params}:${offset}`,
     seriesFileIds ?? pageIds, persistent);
   const label = seriesKey ? 'Series files' : 'Catalog files';
-  const rowActions = onInspect ? ' with-file-actions' : '';
+  const showNumbering = !!onInspect || catalogView === 'library';
+  const rowLayout = [showNumbering && 'with-file-numbering', onInspect && 'with-file-actions'].filter(Boolean).join(' ');
   const tagActions = management && (persistent || pageIds.length > 0) ? <ReleaseSelectionActions selection={selection}
     pageIds={pageIds} rootId={rootId} onSignedOut={onSignedOut} onSaved={management.onDataChanged} persistent={persistent} /> : null;
   const actions = editingCoverage ? <>
@@ -456,21 +459,21 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
       {page?.total === 0 && <p className="px-4">{search ? 'No files match this search.' : catalogView === 'all' ?
         'No files in the current inventory.' : 'No files match this view.'}</p>}
       {page && page.total > 0 && (
-        <div className={`${seriesKey ? 'min-w-0 rounded-b-xl border-t border-line bg-inset' : 'surface'}${onInspect ? ' @container/intake-files' : ''}`}>
+        <div className={`${seriesKey ? 'min-w-0 rounded-b-xl border-t border-line bg-inset' : 'surface'}${showNumbering ? ' @container/numbered-files' : ''}`}>
           {editingCoverage ? <ul className="@container m-0 list-none p-0" role="list" aria-label={`${label} coverage editor`}>
             {page.items.map(file => <BulkCoverageRow key={file.id} file={file} editor={bulkCoverage} />)}
           </ul> : <>
-          <div className={`catalog-columns${rowActions}${foldersUrl ? ' with-series-selection' : ''}`}>
+          <div className={`catalog-columns ${rowLayout}${foldersUrl ? ' with-series-selection' : ''}`}>
             {foldersUrl ? <span className="flex min-w-0 items-center gap-3">
               <SelectReleaseCheckbox label="Select all files in this series" checked={selectionState(seriesFileIds ?? [])}
                 disabled={!seriesFileIds?.length} onChange={() => selection.toggle(seriesFileIds ?? [])} />
               <span aria-hidden="true">Select all files</span>
             </span> : <span aria-hidden="true">File</span>}
-            {onInspect && <span aria-hidden="true">Vol. / Ch.</span>}
+            {showNumbering && <span aria-hidden="true">Vol. / Ch.</span>}
             <span aria-hidden="true">Type</span><span aria-hidden="true">Size</span><span aria-hidden="true">Modified</span>
             {onInspect && <span aria-hidden="true" className="text-center">Actions</span>}
           </div>
-          <ul className={`catalog-files${rowActions}`} role="list" aria-label={label}>
+          <ul className={`catalog-files ${rowLayout}`} role="list" aria-label={label}>
             {[...visibleFolders].flatMap(([directory, entries]) => {
               const folder = folderInfo.get(directory);
               const folderIds = folder?.ids ?? [];
@@ -484,7 +487,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
                     onClick={() => onInspect({ kind: 'folder', directory })} />
                 </li>,
                 ...entries.map(file => <FileRow key={file.id} file={file} rootId={rootId} seriesKey={seriesKey} version={version}
-                  onInspect={onInspect} onSignedOut={onSignedOut} management={management} selection={selection}
+                  onInspect={onInspect} onSignedOut={onSignedOut} management={management} selection={selection} showNumbering={showNumbering}
                   onAssociationChanged={onAssociationChanged} importGroupSize={importGroupSize} onCoverageChanged={onCoverageChanged} />),
               ];
             })}

@@ -183,8 +183,11 @@
     @apply grid items-baseline gap-x-3 gap-y-1.5 border-b border-line px-4 py-3 text-sm text-detail;
     grid-template-columns: minmax(0, 1fr) 4rem 6rem 7rem;
   }
-  .catalog-columns.with-file-actions, .catalog-files.with-file-actions > li:not(.catalog-folder-heading) {
+  .catalog-columns.with-file-numbering, .catalog-files.with-file-numbering > li:not(.catalog-folder-heading) {
     @apply items-center;
+    grid-template-columns: minmax(0, 1fr) 9rem 4rem 6rem 7rem;
+  }
+  .catalog-columns.with-file-actions, .catalog-files.with-file-actions > li:not(.catalog-folder-heading) {
     grid-template-columns: minmax(0, 1fr) 9rem 4rem 6rem 7rem 9rem;
   }
   .catalog-folder-heading {
@@ -209,19 +212,22 @@
     .catalog-files time { @apply text-end; }
   }
 
-  @container intake-files (width < 44rem) {
-    .catalog-columns.with-file-actions:not(.with-series-selection),
-    .catalog-columns.with-file-actions > span:not(:first-child) { @apply hidden; }
-    .catalog-columns.with-file-actions.with-series-selection { @apply block; }
-    .catalog-files.with-file-actions > li:not(.catalog-folder-heading) {
+  @container numbered-files (width < 44rem) {
+    .catalog-columns.with-file-numbering:not(.with-series-selection),
+    .catalog-columns.with-file-numbering > span:not(:first-child) { @apply hidden; }
+    .catalog-columns.with-file-numbering.with-series-selection { @apply block; }
+    .catalog-files.with-file-numbering > li:not(.catalog-folder-heading) {
       grid-template-columns: repeat(3, minmax(0, 1fr));
+      grid-template-areas: "name name name" "format size modified" "numbering numbering numbering";
+    }
+    .catalog-files.with-file-actions > li:not(.catalog-folder-heading) {
       grid-template-areas: "name name name" "format size modified" "numbering actions actions";
     }
-    .catalog-files.with-file-actions .file-name { grid-area: name; }
-    .catalog-files.with-file-actions .file-format { grid-area: format; }
-    .catalog-files.with-file-actions .file-size { grid-area: size; }
-    .catalog-files.with-file-actions time { grid-area: modified; @apply text-end; }
-    .catalog-files.with-file-actions .file-numbering { grid-area: numbering; }
+    .catalog-files.with-file-numbering .file-name { grid-area: name; }
+    .catalog-files.with-file-numbering .file-format { grid-area: format; }
+    .catalog-files.with-file-numbering .file-size { grid-area: size; }
+    .catalog-files.with-file-numbering time { grid-area: modified; @apply text-end; }
+    .catalog-files.with-file-numbering .file-numbering { grid-area: numbering; }
     .catalog-files.with-file-actions .file-icon-actions { grid-area: actions; @apply w-36 justify-self-end; }
   }
 }
