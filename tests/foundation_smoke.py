@@ -2344,12 +2344,13 @@ def review_duplicates(owner, root, directory, *, shared_permissions=False):
     assert {item["chapter"] for item in series_review["expected"]} == {"1", "24"}
     assert unrelated_chapter.name not in comparisons
     overlap = comparisons[chapter.name]
-    assert overlap["kind"] == "overlap" and not overlap["canQuarantine"]
+    assert overlap["kind"] == "overlap" and not overlap["canQuarantine"] and not overlap["canQuarantineCandidate"]
     assert not overlap["candidate"]["volumeArchive"]
     assert [item["chapter"] for item in overlap["shared"]] == ["1"]
     assert [item["chapter"] for item in overlap["sourceOnly"]] == ["2", "3"]
-    assert comparisons[copy.name]["canQuarantine"]
-    assert any(item["kind"] == "hardlink" and not item["canQuarantine"] for item in compare(chapter)["comparisons"])
+    assert comparisons[copy.name]["canQuarantine"] and comparisons[copy.name]["canQuarantineCandidate"]
+    (alias_comparison,) = [item for item in compare(chapter)["comparisons"] if item["kind"] == "hardlink"]
+    assert not alias_comparison["canQuarantine"] and not alias_comparison["canQuarantineCandidate"]
     quarantine(volume, chapter, 409)
     quarantine(chapter, volume, 409)
     quarantine(chapter, alias, 409)
@@ -2459,6 +2460,17 @@ def verify_folder_duplicate_removal(owner, media, source_root, retained_root):
     distinct = next(file for file in local if file["fileId"] != left["fileId"])
     body = {"rootId": source_root, "sourceFile": left["fileId"], "keepRootId": retained_root, "keepFile": right["fileId"]}
     endpoint = operations + "/quarantine-preview"
+    folder_url = f"{LIBRARY_ROOTS}/{retained_root}"
+    folder = next(item for item in owner.roots() if item["id"] == retained_root)
+    settings = {key: folder[key] for key in ("path", "name", "kind", "managed")}
+    owner.request(folder_url, 200, method="PUT", token=owner.csrf(), body={**settings, "managed": False})
+    (direction,) = json.loads(owner.request(f"{operations}/duplicates/{retained_root}/{right['fileId']}", 200))["comparisons"]
+    assert not direction["canQuarantine"] and direction["canQuarantineCandidate"]
+    assert "Enable managed file operations" in direction["reason"]
+    owner.request(endpoint, 409, method="POST", token=owner.csrf(), body={
+        "rootId": retained_root, "sourceFile": right["fileId"], "keepRootId": source_root, "keepFile": left["fileId"],
+    })
+    owner.request(folder_url, 200, method="PUT", token=owner.csrf(), body=settings)
     owner.request(endpoint, 409, method="POST", token=owner.csrf(), body={**body, "sourceFile": distinct["fileId"]})
     first = json.loads(owner.request(endpoint, 200, method="POST", token=owner.csrf(), body=body))
     moved = retained / "Missing.cbz"

@@ -2,21 +2,22 @@ import { Files, ScanSearch } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChapterComparison } from './ChapterComparison';
 import { CoverageMark } from './CoverageMark';
-import { DuplicateBatch, exactCopyPairs } from './DuplicateBatch';
+import { DuplicateBatch } from './DuplicateBatch';
 import type { DuplicateScope } from './DuplicateBatch';
 import { DuplicateFileEvidence } from './DuplicateFileEvidence';
-import { byteGroups, chapterCoverage, coverageLabels, fileColors, fileKind, fileName, filePattern, isBundle, sameCoverageSpan } from './duplicateCoverage';
+import { byteGroups, chapterCoverage, coverageLabels, fileColors, fileKind, fileName, filePattern, isBundle } from './duplicateCoverage';
 import type { Chapter, CoverageFile, CoverageState } from './duplicateCoverage';
-import { formatSize } from './library';
+import { duplicateToolsHref, formatSize } from './library';
 import { Select } from './Select';
 import { FileCover } from './SeriesCover';
-import { ActionLink, Button, SearchField, SectionHeader } from './ui';
+import { Button, SearchField, SectionHeader } from './ui';
 
 type Review = { files: CoverageFile[]; expected: Chapter[]; canReviewQuarantine: boolean };
-type Compared = { candidate: CoverageFile; kind: string; reason: string };
+type Compared = { candidate: CoverageFile; reason: string; canQuarantine: boolean;
+  canQuarantineCandidate: boolean; candidateQuarantineReason: string; shared: Chapter[]; sourceOnly: Chapter[]; candidateOnly: Chapter[] };
 type FileScope = { source: CoverageFile; comparisons: Compared[]; canReviewQuarantine: boolean };
 type ReviewProps = {
-  rootId: string; seriesKey?: string; fileId?: string; version: string; quickReview?: boolean; onSignedOut: () => void; onChanged: () => void;
+  rootId: string; seriesKey: string; fileId?: string; version: string; onSignedOut: () => void; onChanged: () => void;
 };
 
 const percentage = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
@@ -29,10 +30,10 @@ const display = {
 const states = Object.keys(coverageLabels) as CoverageState[];
 const filters = [{ value: 'all', label: 'All chapters' }, ...states.map(value => ({ value, label: coverageLabels[value] }))];
 
-export function DuplicateReview({ rootId, seriesKey, fileId, version, quickReview, onSignedOut, onChanged }: ReviewProps) {
-  const [loaded, setReview] = useState<Review | null>(null);
+export function DuplicateReview({ rootId, seriesKey, fileId, version, onSignedOut, onChanged }: ReviewProps) {
+  const [review, setReview] = useState<Review | null>(null);
   const [comparisons, setComparisons] = useState<Compared[]>([]);
-  const [includeOverlaps, setIncludeOverlaps] = useState(false);
+  const [showCoverageMap, setShowCoverageMap] = useState(false);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const [query, setQuery] = useState('');
@@ -71,15 +72,6 @@ export function DuplicateReview({ rootId, seriesKey, fileId, version, quickRevie
     return () => request.abort();
   }, [fileId, onSignedOut, retry, rootId, seriesKey, version]);
 
-  const quick = useMemo(() => {
-    const focus = quickReview && loaded?.files.find(file => file.fileId === fileId);
-    if (!focus || !loaded) return null;
-    const files = loaded.files.filter(file => file === focus ||
-      (!!focus.chapters.length === !!file.chapters.length && sameCoverageSpan(focus, file)) ||
-      !!focus.sha256 && focus.sha256 === file.sha256 && focus.size === file.size);
-    return files.length > 1 ? { ...loaded, files } : null;
-  }, [fileId, loaded, quickReview]);
-  const review = quick && !includeOverlaps ? quick : loaded;
   const chapters = useMemo(() => review ? chapterCoverage(review.files, review.expected) : [], [review]);
   const colors = useMemo(() => review ? fileColors(review.files) : new Map<string, string>(), [review]);
   const groups = useMemo(() => review ? byteGroups(review.files) : [], [review]);
@@ -103,9 +95,6 @@ export function DuplicateReview({ rootId, seriesKey, fileId, version, quickRevie
   const visibleGroups = groups.filter(group => group.some(file => fileResults.includes(file)));
   const allFileCount = review.files.length;
   const rate = chapters.length ? counts.matching / chapters.length : 0;
-  const compact = focus && (review === quick || !quickReview && (focus.chapters.length > 0 || focus.volumeArchive) &&
-    review.files.every(file => file === focus || sameCoverageSpan(focus, file)));
-  const bothViews = quick && quick.files.length !== loaded?.files.length;
 
   function showInspector() {
     requestAnimationFrame(() => {
@@ -121,6 +110,9 @@ export function DuplicateReview({ rootId, seriesKey, fileId, version, quickRevie
   }
 
   function refresh() {
+    if (fileId && batchScope?.kind === 'copies' && batchScope.pairs.length === 1 && batchScope.pairs[0]?.source.fileId === fileId) {
+      window.location.hash = duplicateToolsHref({ rootId, seriesKey });
+    }
     setSelectedFile(fileId ?? '');
     setLockedFile('');
     setHoveredFile('');
@@ -129,36 +121,53 @@ export function DuplicateReview({ rootId, seriesKey, fileId, version, quickRevie
   }
 
   const batch = batchScope && <DuplicateBatch scope={batchScope} files={review.files} chapters={chapters} colors={colors} version={version}
-    rootId={rootId} canReview={review.canReviewQuarantine && (batchScope.kind !== 'file' || batchScope.file.rootId === rootId)}
+    rootId={rootId} canReview={batchScope.kind === 'copies' ||
+      review.canReviewQuarantine && (batchScope.kind !== 'file' || batchScope.file.rootId === rootId)}
     onClose={() => setBatchScope(null)} onChanged={refresh} onSignedOut={onSignedOut} />;
 
-  if (focus && compact) return <section aria-label="File comparison" className="grid gap-4 p-3">
-    {error && <p role="alert" className="m-0 text-danger">{error}</p>}
-    <div className="flex flex-wrap items-start justify-between gap-2.5">
-      <div>
-        <SectionHeader title={isBundle(focus) ? focus.volume ? `Compare volume ${focus.volume}` : 'Compare bundles' :
-          focus.chapters[0] ? `Compare chapter ${focus.chapters[0].chapter}` : 'Compare matching files'} />
-        <p className="m-0 mt-1 text-xs text-muted">{allFileCount === 1 ? 'No other candidates indexed.' : `${allFileCount - 1} candidate${allFileCount === 2 ? '' : 's'}`}</p>
+  if (focus && !showCoverageMap) {
+    const byFile = new Map(comparisons.map(item => [item.candidate.fileId, item]));
+    const copies = comparisons.filter(item => item.canQuarantineCandidate).map(item => ({ source: item.candidate, keep: focus }));
+    const canQuarantineFocus = comparisons.some(item => item.canQuarantine);
+    const focusBlock = comparisons.find(item => item.canQuarantineCandidate)?.reason;
+    const notes = new Map(comparisons.map(item => {
+      const { shared, sourceOnly, candidateOnly } = item;
+      const coverage = shared.length > 0 && (sourceOnly.length > 0 || candidateOnly.length > 0)
+        ? ` ${shared.length} shared · ${sourceOnly.length} only in the selected file · ${candidateOnly.length} only in this file.` : '';
+      const action = item.canQuarantine && !item.canQuarantineCandidate ? ' You can keep this copy and quarantine the selected file.' : '';
+      return [item.candidate.fileId, item.candidateQuarantineReason + action + coverage];
+    }));
+    notes.set(focus.fileId, canQuarantineFocus ? 'Selected file · Choose another copy to keep if you want to quarantine this file.' :
+      'Selected file' + (focusBlock ? ` · ${focusBlock}` : ''));
+    return <section aria-label="File comparison" className="grid gap-4 p-3">
+      {error && <p role="alert" className="m-0 text-danger">{error}</p>}
+      <div className="flex flex-wrap items-start justify-between gap-2.5">
+        <div>
+          <SectionHeader title={isBundle(focus) ? focus.volume ? `Compare volume ${focus.volume}` : 'Compare bundles' :
+            focus.chapters[0] ? `Compare chapter ${focus.chapters[0].chapter}` : 'Compare matching files'} />
+          <p className="m-0 mt-1 text-xs text-muted">{allFileCount === 1 ? 'No other candidates indexed.' : `${allFileCount - 1} candidate${allFileCount === 2 ? '' : 's'}`}</p>
+        </div>
+        {chapters.length > 0 && <Button variant="secondary" onClick={() => setShowCoverageMap(true)}>Show chapter coverage map</Button>}
       </div>
-      {allFileCount > 1 && <Button variant="secondary" icon={ScanSearch} onClick={() => setBatchScope({ kind: 'file', file: focus })}>
-        {isBundle(focus) ? 'Review volume duplicates' : 'Review exact copies'}
-      </Button>}
-    </div>
-    {bothViews && <Button variant="ghost" className="justify-self-start" onClick={() => setIncludeOverlaps(true)}>Show all candidate overlaps</Button>}
-    {groups.length > 0 && <p className="m-0 text-sm text-muted">{review.canReviewQuarantine
-      ? 'Open the copy you want to keep to preview removal of its exact duplicates.'
-      : <>Removal requires a completed scan and managed file operations. <ActionLink variant="ghost" href="#settings">Library settings</ActionLink></>}</p>}
-    <DuplicateFileEvidence files={review.files} colors={colors} version={version} onSignedOut={onSignedOut}
-      notes={new Map(comparisons.map(item => [item.candidate.fileId, item.reason]))}
-      fileActions={keep => {
-        if (!review.canReviewQuarantine || keep.rootId !== rootId) return null;
-        const pairs = exactCopyPairs(review.files.filter(file => file.rootId === rootId), [keep]);
-        return pairs.length > 0 && <Button variant="secondary" onClick={() => setBatchScope({ kind: 'copies', pairs })}>
-          Keep this copy…
-        </Button>;
-      }} />
-    {batch}
-  </section>;
+      {comparisons.length > 0 && <p className="m-0 text-sm text-muted">
+        {(canQuarantineFocus || copies.length > 0) && 'Quarantine previews show which file moves and which stays. '}
+        Use Review decisions to keep files or defer a finding.
+      </p>}
+      <DuplicateFileEvidence files={review.files} colors={colors} version={version} onSignedOut={onSignedOut}
+        notes={notes} fileActions={file => {
+          if (file.fileId === focus.fileId) return copies.length > 0 && <Button variant="secondary"
+            onClick={() => setBatchScope({ kind: 'copies', pairs: copies })}>Keep selected file…</Button>;
+          const match = byFile.get(file.fileId);
+          return <>
+            {match?.canQuarantine && <Button variant="secondary"
+              onClick={() => setBatchScope({ kind: 'copies', pairs: [{ source: focus, keep: file }] })}>Keep this copy…</Button>}
+            {match?.canQuarantineCandidate && <Button variant="secondary"
+              onClick={() => setBatchScope({ kind: 'copies', pairs: [{ source: file, keep: focus }] })}>Review removal of this copy</Button>}
+          </>;
+        }} />
+      {batch}
+    </section>;
+  }
 
   function fileButton(file: CoverageFile, jumpToInspector = false) {
     return <button key={file.fileId} type="button" aria-pressed={highlighted === file.fileId && lockedFile === file.fileId}
@@ -176,8 +185,8 @@ export function DuplicateReview({ rootId, seriesKey, fileId, version, quickRevie
 
   return <div className="grid min-w-0 gap-4 bg-canvas p-3 sm:p-4">
     {error && <p role="alert" className="m-0 text-danger">{error}</p>}
-    {bothViews && includeOverlaps && <Button variant="ghost" className="justify-self-start"
-      onClick={() => setIncludeOverlaps(false)}>Show matching files</Button>}
+    {focus && showCoverageMap && <Button variant="ghost" className="justify-self-start"
+      onClick={() => setShowCoverageMap(false)}>Back to file comparison</Button>}
     <section aria-label="Chapter duplicate coverage" className="grid min-w-0 gap-4 rounded-xl border border-line bg-panel p-3.5 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div><span className="text-[0.6875rem] font-medium tracking-wide text-muted uppercase">{fileId ? 'File and candidates' : 'Series integrity'}</span>

@@ -3,7 +3,8 @@ namespace MangaOrganizer.Server;
 internal sealed record DuplicateFileView(Guid RootId, string FileId, string RelativePath, string FullPath, string Format,
     long Size, string Sha256, string? Volume, bool VolumeArchive, IReadOnlyList<SeriesChapter> Chapters, bool HasCover, string? SeriesCoverKey);
 internal sealed record DuplicateComparison(DuplicateFileView Candidate, string Kind, bool CanQuarantine, string Reason,
-    IReadOnlyList<SeriesChapter> Shared, IReadOnlyList<SeriesChapter> SourceOnly, IReadOnlyList<SeriesChapter> CandidateOnly);
+    IReadOnlyList<SeriesChapter> Shared, IReadOnlyList<SeriesChapter> SourceOnly, IReadOnlyList<SeriesChapter> CandidateOnly,
+    bool CanQuarantineCandidate, string CandidateQuarantineReason);
 internal sealed record DuplicateReview(DuplicateFileView Source, IReadOnlyList<DuplicateComparison> Comparisons, bool CanReviewQuarantine);
 internal sealed record QuarantineRequest(Guid RootId, string? SourceFile, string? KeepFile, Guid? KeepRootId = null);
 
@@ -85,47 +86,42 @@ internal sealed partial class ManagedFileOperations
             source.ChapterHint is null && candidate.ChapterHint is null;
         var kind = exact ? "exact" : shared.Length > 0 ? (sourceOnly.Length == 0 && candidateOnly.Length == 0 ? "alternate" : "overlap")
             : possible ? "possible-overlap" : sameVolume ? "same-volume" : "unrelated";
-        var allowed = false;
         var reason = kind switch
         {
             "possible-overlap" => "The chapter label matches, but its volume or edition is unresolved. Keep both files.",
             "same-volume" => "The indexed volume number matches. Compare the archive details to distinguish the releases.",
             _ => "Different bytes can contain different pages, chapters, or translations. Keep both files.",
         };
-        if (exact)
+        if (!exact) return new(FileView(candidate), kind, false, reason, shared, sourceOnly, candidateOnly, false, reason);
+
+        var candidateIdentity = Identity(candidate);
+        if (sourceIdentity is null || candidateIdentity is null)
         {
-            var candidateIdentity = Identity(candidate);
-            if (sourceIdentity is null || candidateIdentity is null)
-            {
-                kind = "identity-unknown";
-                reason = "Physical file identity is unavailable. Review both paths before making other changes.";
-            }
-            else if (sourceIdentity.Device == candidateIdentity.Device && sourceIdentity.Index == candidateIdentity.Index)
-            {
-                kind = "hardlink";
-                reason = "These paths link to the same physical file. Both paths are protected.";
-            }
-            else if (sourceIdentity.Links != 1)
-            {
-                reason = "The original has hardlink aliases and is protected.";
-            }
-            else if (!source.Managed || source.State != "complete" ||
-                candidate.State != "complete" || source.SeriesKey != candidate.SeriesKey)
-            {
-                reason = "Quarantine requires two scanned copies of the same series and managed access on the folder to remove from.";
-            }
-            else if (source.VolumeHint != candidate.VolumeHint || source.ChapterHint != candidate.ChapterHint
-                || source.Format != candidate.Format || sourceOnly.Length > 0 || candidateOnly.Length > 0)
-            {
-                reason = "The files have different volume, chapter, or format assignments. Review both paths and keep their coverage.";
-            }
-            else
-            {
-                allowed = true;
-                reason = "Both files have equal indexed hashes and the same chapter coverage. The retained copy is checked again before quarantine.";
-            }
+            const string unavailable = "Physical file identity is unavailable. Rescan and verify both paths before removal.";
+            return new(FileView(candidate), "identity-unknown", false, unavailable, shared, sourceOnly, candidateOnly, false, unavailable);
         }
-        return new(FileView(candidate), kind, allowed, reason, shared, sourceOnly, candidateOnly);
+        if (sourceIdentity.Device == candidateIdentity.Device && sourceIdentity.Index == candidateIdentity.Index)
+        {
+            const string hardlink = "These paths link to the same physical file. Both paths are protected.";
+            return new(FileView(candidate), "hardlink", false, hardlink, shared, sourceOnly, candidateOnly, false, hardlink);
+        }
+
+        var matchingAssignments = source.VolumeHint == candidate.VolumeHint && source.ChapterHint == candidate.ChapterHint &&
+            source.Format == candidate.Format && sourceOnly.Length == 0 && candidateOnly.Length == 0;
+        var sourceBlock = QuarantineBlock(source, candidate, sourceIdentity, matchingAssignments);
+        var candidateBlock = QuarantineBlock(candidate, source, candidateIdentity, matchingAssignments);
+        const string verified = "Both files have equal indexed hashes and the same chapter coverage. Quarantine preview checks both files again.";
+        return new(FileView(candidate), kind, sourceBlock is null, sourceBlock ?? verified, shared, sourceOnly, candidateOnly,
+            candidateBlock is null, candidateBlock ?? verified);
+    }
+
+    private static string? QuarantineBlock(DuplicateFile source, DuplicateFile keep, PhysicalFile identity, bool matchingAssignments)
+    {
+        if (identity.Links != 1) return "The file selected for quarantine has hardlink aliases and is protected.";
+        if (!source.Managed) return "Enable managed file operations for the copy’s folder to quarantine it.";
+        if (source.State != "complete" || keep.State != "complete") return "Complete a scan of both folders before quarantining a copy.";
+        if (source.SeriesKey != keep.SeriesKey) return "Both files must be associated with the same series before quarantine.";
+        return matchingAssignments ? null : "The files have different volume, chapter, or format assignments. Review both paths and keep their coverage.";
     }
 
     private static DuplicateFileView FileView(DuplicateFile file) => new(file.RootId, file.FileId, file.RelativePath,

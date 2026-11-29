@@ -136,7 +136,7 @@ function DuplicateWorkbench({ series, fileId, folders, roots, kind, status, vers
     </div> : fileId ? <div className="grid min-w-0 gap-2">
       <ActionLink className="justify-self-start" variant="ghost" icon={ArrowLeft} href={duplicateToolsHref(series)}>Back to candidate files</ActionLink>
       <div className="surface overflow-hidden">
-        <DuplicateReview key={fileId} {...series} fileId={fileId} quickReview version={version} onSignedOut={onSignedOut} onChanged={onChanged} />
+        <DuplicateReview key={fileId} {...series} fileId={fileId} version={version} onSignedOut={onSignedOut} onChanged={onChanged} />
       </div>
     </div> : <FileQueue series={series} kind={kind} status={status} version={version} onSignedOut={onSignedOut} />}
   </div>;

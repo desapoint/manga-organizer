@@ -14,6 +14,8 @@ type BatchResult = { id: string; result: Operation | null; error: string | null 
 export type DuplicateScope = { kind: 'file'; file: CoverageFile } | { kind: 'chapter'; chapter: CoverageChapter } |
   { kind: 'copies'; pairs: Pair[] };
 
+const comparisonPath = (file: CoverageFile, other: CoverageFile) => file.rootId === other.rootId ? file.relativePath : file.fullPath;
+
 export function exactCopyPairs(sources: CoverageFile[], retained: CoverageFile[]): Pair[] {
   const byHash = new Map<string, CoverageFile[]>();
   for (const file of retained) {
@@ -150,7 +152,8 @@ export function DuplicateBatch({ scope, files, chapters, colors, version, rootId
                 <input type="checkbox" className="min-h-0 p-0" checked={marked.includes(source.fileId)}
                   disabled={busy || (marked.length >= MAX_MARKED_FILES && !marked.includes(source.fileId))}
                   onChange={event => setMarked(previous => event.target.checked ? [...previous, source.fileId] : previous.filter(id => id !== source.fileId))} />
-                <span className="min-w-0 wrap-anywhere"><strong className="block">{source.relativePath}</strong><span className="text-muted">Keep {keep.relativePath}</span></span>
+                <span className="min-w-0 wrap-anywhere"><strong className="block">Move to quarantine · {comparisonPath(source, keep)}</strong>
+                  <span className="text-muted">Keep · {comparisonPath(keep, source)}</span></span>
               </label>
             </li>)}
           </ul>
@@ -162,8 +165,8 @@ export function DuplicateBatch({ scope, files, chapters, colors, version, rootId
           {previews.map(({ source, keep, plan, error: problem }) => {
             const result = results?.find(item => item.id === plan?.id);
             return <li key={source.fileId} className="grid gap-1 rounded-lg border border-line p-3 text-sm wrap-anywhere">
-              <strong>{source.relativePath}</strong>
-              <span className="text-muted">Keep {keep.relativePath}</span>
+              <strong>Move to quarantine · {comparisonPath(source, keep)}</strong>
+              <span className="text-muted">Keep · {comparisonPath(keep, source)}</span>
               <span className="text-muted">{source.chapters.length ? `Whole-file coverage · ${source.chapters.map(chapter => chapter.chapter).join(', ')}` : 'Chapter coverage unknown'}</span>
               {plan && <span className="font-mono text-xs text-muted">{plan.target}</span>}
               {(problem || result?.error) && <span role="status" className="text-warning">{problem ?? result?.error}</span>}
