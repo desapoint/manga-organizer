@@ -120,12 +120,6 @@ export function sameVolume(a: CoverageFile, b: CoverageFile) {
   return a.volume !== null && a.volume === b.volume && isBundle(a) && isBundle(b);
 }
 
-export function sameCoverageSpan(a: CoverageFile, b: CoverageFile) {
-  if (isBundle(a) !== isBundle(b)) return false;
-  if (!a.chapters.length || !b.chapters.length) return sameVolume(a, b);
-  return sameChapterList(a, b);
-}
-
 export function matchingCoverage(a: CoverageFile, b: CoverageFile) {
   return a.format === b.format && a.volume === b.volume &&
     a.volumeArchive === b.volumeArchive && sameChapterList(a, b);
