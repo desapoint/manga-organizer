@@ -25,6 +25,7 @@ const overflowDestinations = [destinations[5], destinations[4], destinations[3]]
 
 function currentDestination(hash: string) {
   if (seriesLocation(hash)) return destinations[1];
+  if (seriesLocation(hash, 'intake')) return destinations[2];
   if (toolsLocation(hash)) return destinations[5];
   return destinations.find(item => item.href === hash) ?? destinations[0];
 }
@@ -167,6 +168,7 @@ export function Workspace({ serverId, signingOut, error, onSignOut, onSignedOut,
   const [compact, setCompact] = useState(false);
   const view = currentDestination(hash);
   const series = seriesLocation(hash);
+  const intakeSeries = seriesLocation(hash, 'intake');
   const tools = toolsLocation(hash);
 
   useEffect(() => {
@@ -219,7 +221,8 @@ export function Workspace({ serverId, signingOut, error, onSignOut, onSignedOut,
       <main className="min-w-0 px-[clamp(1rem,3vw,3rem)] pt-[clamp(1.5rem,4vw,3rem)]
         pb-[calc(6rem+env(safe-area-inset-bottom))] wrap-anywhere desktop:pb-10">
         {error && <p role="alert" className="error">{error}</p>}
-        <Catalog view={view.id} title={view.title} section={view.section} onSignedOut={onSignedOut} series={series} tools={tools}>
+        <Catalog view={view.id} title={view.title} section={view.section} onSignedOut={onSignedOut} series={series}
+          intakeSeries={intakeSeries} tools={tools}>
           {view.id === 'settings' && <SettingsDetails appearance={appearance} onAppearanceChange={onAppearanceChange} serverId={serverId} />}
         </Catalog>
       </main>

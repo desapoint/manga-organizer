@@ -4,7 +4,7 @@ import type { FormEvent, ReactNode } from 'react';
 import { AniListComparison } from './AniListComparison';
 import type { ComparisonFile } from './AniListComparison';
 import { getCsrfToken } from './api';
-import { ROOTS_URL } from './library';
+import { intakeSeriesHref, ROOTS_URL } from './library';
 import { MultiValueField } from './MultiValueField';
 import { Select } from './Select';
 import { ProviderCoverPreview } from './SeriesCover';
@@ -175,7 +175,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
 
   function openSearch() {
     const unchanged = fields.title === (metadata?.title ?? title);
-    setSearchTitle((unchanged && !metadata ? context.lookupTitle || fields.title : fields.title).trim());
+    setSearchTitle((unchanged && !metadata ? context.lookupTitle ?? fields.title : fields.title).trim());
   }
 
   function update<K extends keyof typeof fields>(field: K, value: (typeof fields)[K]) {
@@ -347,7 +347,7 @@ export function useSeriesDetails({ rootId, seriesKey, version, onSignedOut, publ
 
 type EditorProps = Omit<SeriesContext, 'version'> & {
   metadata: Metadata | null; onChange: () => void; published?: boolean; reviewFiles?: ReviewedFile[]; lookupTitle?: string;
-  localFile?: ComparisonFile;
+  localFile?: ComparisonFile; intake?: boolean;
 };
 
 export function MetadataDialogAction({ actionLabel = 'Edit metadata', ...props }: EditorProps & {
@@ -377,8 +377,10 @@ function MetadataDraftDialog({ onClose, suggestion, linkSuggestion, ...props }: 
         {coversOpen && <SeriesCoverEditor url={metadataUrl(props)} published={props.published} onSaved={props.onChange} onSignedOut={props.onSignedOut} />}
       </details>}
       save={async values => {
-        await saveMetadata(props, values);
-        notify('success', 'Series metadata saved.');
+        const saved = await saveMetadata(props, values);
+        const linked = saved.providerId && saved.providerId !== props.metadata?.providerId;
+        notify('success', linked ? `Linked ${saved.title} to AniList.` : 'Series metadata saved.',
+          props.intake && linked ? intakeSeriesHref(props.rootId, props.seriesKey) : undefined);
         onClose();
         props.onChange();
       }} />
@@ -474,7 +476,8 @@ function AniListSearch({ onPick, onReview, onAssigningChange, lookupTitle, autoS
     onAssigningChange?.(true);
     try {
       const saved = await saveMetadata(props, { providerId: candidate.providerId, kind: candidate.kind });
-      notify('success', `Linked ${saved.title} to AniList.`);
+      notify('success', `Linked ${saved.title} to AniList.`,
+        props.intake ? intakeSeriesHref(props.rootId, props.seriesKey) : undefined);
       onChange();
     } catch (reason) {
       notify('error', reason instanceof Error ? reason.message : 'Could not save series metadata.');
@@ -600,7 +603,7 @@ export function SeriesInfo({ onChange, suggestion, actions, reviewFiles, lookupT
       </details>}
     </>}
     <div className="action-row">
-      {details && <MetadataDialogAction {...context} metadata={metadata} suggestion={suggestion} reviewFiles={reviewFiles}
+      {details && <MetadataDialogAction {...context} intake metadata={metadata} suggestion={suggestion} reviewFiles={reviewFiles}
         lookupTitle={lookupTitle} onChange={onChange} />}
       {actions}
     </div>

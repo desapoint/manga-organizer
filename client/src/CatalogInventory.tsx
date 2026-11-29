@@ -20,7 +20,7 @@ import { AniListSearchAction, MetadataDescription, MetadataDialogAction, SeriesI
 import { EditionCoverage, SeriesChapterList, SeriesVolumeList } from './EditionCoverage';
 import { FileCover, FileCoverDialog, SeriesCover, SeriesCoverDialog } from './SeriesCover';
 import { SeriesCoverEditor } from './SeriesCoverEditor';
-import { duplicateFoldersHref, duplicateToolsHref, formatSize, isReadableArchive, organizeToolsHref, ROOTS_URL,
+import { duplicateFoldersHref, duplicateToolsHref, formatSize, intakeSeriesHref, isReadableArchive, organizeToolsHref, ROOTS_URL,
   seriesHref, seriesReaderHref } from './library';
 import { Select } from './Select';
 import { ActionLink, Button, Modal, PageHeader, SearchField, SectionHeader, SegmentedControl } from './ui';
@@ -175,7 +175,7 @@ function FileAssociationAction({ file, rootId, onSignedOut, onChange, intake }: 
   const notify = useToast();
   const intakeTitle = intake ? intakeFileTitle(file) : undefined;
   const title = intake ? intakeTitle ?? 'Unidentified file' : file.seriesTitle ?? file.relativePath.split('/').at(-1) ?? file.relativePath;
-  const lookupTitle = intake ? file.lookupTitle || file.seriesTitle || intakeTitle || '' : file.lookupTitle;
+  const lookupTitle = intake ? file.lookupTitle ?? file.seriesTitle ?? intakeTitle ?? '' : file.lookupTitle;
   const reviewFiles = file.contentId ? [{ fileId: file.id, contentId: file.contentId }] : [];
 
   async function confirm() {
@@ -188,7 +188,7 @@ function FileAssociationAction({ file, rootId, onSignedOut, onChange, intake }: 
       });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error();
-      notify('success', 'File association confirmed.');
+      notify('success', 'File association confirmed.', intake ? intakeSeriesHref(rootId, file.seriesKey) : undefined);
       onChange();
     } catch {
       notify('error', 'Could not confirm this file. Refresh the inventory and check its current association.');
@@ -200,10 +200,10 @@ function FileAssociationAction({ file, rootId, onSignedOut, onChange, intake }: 
   return file.hasSeriesMetadata
     ? <Button variant="secondary" title={`Confirm association with ${title}`} disabled={busy} onClick={confirm}>Confirm association</Button>
     : <>
-    <AniListSearchAction rootId={rootId} seriesKey={file.seriesKey} title={title} lookupTitle={lookupTitle} localFile={file}
+    <AniListSearchAction rootId={rootId} seriesKey={file.seriesKey} title={title} lookupTitle={lookupTitle} localFile={file} intake={intake}
       reviewFiles={reviewFiles} onSignedOut={onSignedOut} onChange={onChange} />
     <MetadataDialogAction rootId={rootId} seriesKey={file.seriesKey} title={title} lookupTitle={lookupTitle} localFile={file}
-    metadata={null} reviewFiles={reviewFiles}
+    metadata={null} reviewFiles={reviewFiles} intake={intake}
     onChange={onChange} onSignedOut={onSignedOut} actionLabel="Assign series metadata" />
   </>;
 }
@@ -279,7 +279,7 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
   const [moving, setMoving] = useState(false);
   const intake = !!onInspect;
   const separator = file.relativePath.lastIndexOf('/');
-  const name = onInspect ? intakeFileTitle(file) ?? 'Unidentified file' : file.relativePath.slice(separator + 1);
+  const name = file.relativePath.slice(separator + 1);
   const coverage = fileCoverageLabel(file, false);
   const compactCoverage = fileCoverageLabel(file, true);
   const readerHref = file.contentId && isReadableArchive(file.extension) ? (intake ? `#read/${file.contentId}/intake` :
@@ -451,7 +451,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
       {seriesToolbar?.(actions)}
       {!seriesToolbar && (canEditCoverage || tagActions) && <div className="action-row border-b border-line px-4 py-2">{actions}</div>}
       {editingCoverage && <p className="m-0 px-4 py-2 text-sm text-muted">
-        Enter a volume alone for a whole volume, or separate chapters with commas. Clear both fields to restore detected coverage.
+        Enter a volume alone for a whole volume. Separate chapter numbers or ranges like 1-12 with commas. Clear both fields to restore detected coverage.
       </p>}
       {error && <div className="px-4 pb-3"><InventoryError retry={retry}>Could not load files.</InventoryError></div>}
       {!page && !error && <p className="px-4" role="status">Loading files…</p>}
@@ -504,11 +504,12 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   );
 }
 
-function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ...inventory }: InventoryActions & {
+function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, initiallyOpen, ...inventory }: InventoryActions & {
   series: Series; onInspect?: Inspect; coverVersion: string; catalogView: CatalogView;
   selection?: { checked: boolean; disabled: boolean; toggle: () => void };
+  initiallyOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!initiallyOpen);
   const [coverOpen, setCoverOpen] = useState(false);
   const filesId = useId();
   const matchCover = series.aniList?.metadata.providerDetails?.coverUrl ?? undefined;
@@ -698,9 +699,10 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   );
 }
 
-function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, search, sort, coverOnly, rules, catalogView, ...inventory }: InventoryActions & {
+function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, search, sort, coverOnly, rules, catalogView, focusSeriesKey,
+  ...inventory }: InventoryActions & {
   scanComplete: boolean; onInspect?: Inspect; coverVersion: string; coverGrid: boolean; search: string; sort: SeriesSort;
-  coverOnly: boolean; rules: TagRules; catalogView: CatalogView;
+  coverOnly: boolean; rules: TagRules; catalogView: CatalogView; focusSeriesKey?: string;
 }) {
   const { rootId, version, onSignedOut } = inventory;
   const [lookupRevision, setLookupRevision] = useState(0);
@@ -708,6 +710,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, se
   const [selected, setSelected] = useState<Series[] | null>(null);
   const [grouping, setGrouping] = useState(false);
   const filters = new URLSearchParams({ search, sort, coverOnly: String(coverOnly), view: catalogView });
+  if (focusSeriesKey) filters.set('seriesKey', focusSeriesKey);
   rules.includeTags.forEach(tag => filters.append('includeTag', tag));
   rules.excludeTags.forEach(tag => filters.append('excludeTag', tag));
   const { page, offset, setOffset, error, retry } = useInventoryPage<Series>(`${ROOTS_URL}/${rootId}/series`,
@@ -724,7 +727,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, se
     <>
       {error && <InventoryError retry={retry}>Could not load the inventory.</InventoryError>}
       {!page && !error && <p role="status">Loading inventory…</p>}
-      {onInspect && page && (page.items.length > 0 || selected) && <div className="action-row">
+      {onInspect && !focusSeriesKey && page && (page.items.length > 0 || selected) && <div className="action-row">
         <Button variant="secondary" onClick={() => setSelected(current => current ? null : [])}>
           {selected ? 'Cancel selection' : 'Select series to group'}
         </Button>
@@ -738,7 +741,8 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, se
         onClick={() => setMatchReview(closeMatches)}>Review close matches ({closeMatches.length})</Button>}
       {matchReview && <ReviewIntakeMatches series={matchReview} onSignedOut={onSignedOut}
         onSaved={inventory.onDataChanged} onClose={() => setMatchReview(null)} />}
-      {page?.total === 0 && (search || coverOnly || rules.includeTags.length || rules.excludeTags.length ?
+      {page?.total === 0 && (focusSeriesKey ? <p>This series is no longer in this Import folder.</p> :
+        search || coverOnly || rules.includeTags.length || rules.excludeTags.length ?
         <p>No series match these filters.</p> : scanComplete && (catalogView === 'library' ?
           <div className="action-row"><p className="m-0">No confirmed series are published in this folder.</p>
             <ActionLink variant="secondary" href="#tools/metadata">Review associations and metadata</ActionLink></div> :
@@ -747,7 +751,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, se
         <>
           {coverGrid ? <CoverGrid series={page.items} coverVersion={coverVersion} /> : (
             <ul className={`m-0 grid min-w-0 list-none gap-2 p-0 ${onInspect ? 'intake-series-list' : ''}`} role="list" aria-label="Series groups">
-              {page.items.map(series => <SeriesRow key={series.key} series={series} catalogView={catalogView}
+              {page.items.map(series => <SeriesRow key={series.key} series={series} catalogView={catalogView} initiallyOpen={!!focusSeriesKey}
                 onInspect={onInspect} coverVersion={coverVersion} {...inventory} selection={selected ? {
                   checked: selected.some(item => item.key === series.key),
                   disabled: selected.length >= 50 && !selected.some(item => item.key === series.key),
@@ -825,9 +829,10 @@ function IntakeDetails({ item, rootId, rootPath, version, onSignedOut, onClose }
   );
 }
 
-export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, coverVersion, managedFolders, intakeTarget, onInventoryChanged, ...inventory }:
+export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, coverVersion, managedFolders, intakeTarget, onInventoryChanged,
+  focusSeriesKey, ...inventory }:
   InventoryProps & { scanComplete: boolean; intake: boolean; rootPath: string; hasCovers: boolean; coverVersion: string;
-    managedFolders: LibraryRoot[]; intakeTarget?: LibraryRoot; onInventoryChanged: () => void }) {
+    managedFolders: LibraryRoot[]; intakeTarget?: LibraryRoot; onInventoryChanged: () => void; focusSeriesKey?: string }) {
   const [selectedView, setView] = useState<InventoryView | null>(null);
   const [intakeView, setIntakeView] = useState<typeof intakeViews[number]['value']>('all');
   const [item, setItem] = useState<Inspection | null>(null);
@@ -864,6 +869,19 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
     const pending = window.setTimeout(() => setQuery(search.trim()), 180);
     return () => window.clearTimeout(pending);
   }, [search]);
+
+  const intakeDetails = intake && item && <IntakeDetails item={item} {...inventory} rootPath={rootPath} onClose={() => setItem(null)} />;
+  if (focusSeriesKey && onInspect) return (
+    <section className="grid min-w-0 gap-3" aria-labelledby="inventory-heading">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SectionHeader id="inventory-heading" title="Import series" />
+        <ActionLink variant="secondary" icon={ArrowLeft} href="#intake">All Import series</ActionLink>
+      </div>
+      <GroupedInventory {...catalog} scanComplete={scanComplete} onInspect={onInspect} catalogView="all" focusSeriesKey={focusSeriesKey}
+        coverVersion={coverVersion} coverGrid={false} search="" sort="title" coverOnly={false} rules={emptyFilters} />
+      {intakeDetails}
+    </section>
+  );
 
   return (
     <section className="grid min-w-0 gap-3" aria-labelledby="inventory-heading">
@@ -905,7 +923,7 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
         <GroupedInventory key={JSON.stringify([view, catalogView, query, sort, coverOnly, rules.includeTags, rules.excludeTags])}
           {...catalog} scanComplete={scanComplete} onInspect={onInspect} catalogView={catalogView}
           coverVersion={coverVersion} coverGrid={view === 'covers'} search={query} sort={sort} coverOnly={coverOnly && hasCovers} rules={rules} />}
-      {intake && item && <IntakeDetails item={item} {...inventory} rootPath={rootPath} onClose={() => setItem(null)} />}
+      {intakeDetails}
     </section>
   );
 }

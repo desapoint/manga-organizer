@@ -19,11 +19,11 @@ internal static partial class SeriesSuggestions
     {
         var parts = relativePath.Split('/');
         var fileName = Path.GetFileNameWithoutExtension(parts[^1]);
-        var doujin = DoujinFilename.Parse(fileName);
-        if (doujin is not null) return doujin.Title;
-        var title = ParseTitle(fileName);
+        var release = ReleasePrefix().Replace(fileName.Trim(), "");
+        var doujin = DoujinFilename.Parse(release);
+        var title = ParseTitle(doujin?.Title ?? release);
         var folder = FindSeriesFolder(parts, rootPath);
-        if (title.Length == 0 || NumberOnly().IsMatch(title))
+        if (title.Length == 0 || IsNumberOnlyRelease(doujin?.Title ?? release))
         {
             return folder;
         }
@@ -102,9 +102,17 @@ internal static partial class SeriesSuggestions
         return number.Success && Normalize(title[..number.Index]) == Normalize(seriesTitle) ? number.Groups["chapter"].Value : null;
     }
 
-    private static string ChapterReleaseStem(string relativePath)
+    private static string ChapterReleaseStem(string relativePath) =>
+        CleanReleaseStem(Path.GetFileNameWithoutExtension(relativePath.Split('/')[^1]));
+
+    public static bool IsNumberOnlyRelease(string stem)
     {
-        var stem = Path.GetFileNameWithoutExtension(relativePath.Split('/')[^1]);
+        var title = CleanReleaseStem(stem);
+        return NumberOnly().IsMatch(title) || OnlyMarkedNumbers().IsMatch(title);
+    }
+
+    private static string CleanReleaseStem(string stem)
+    {
         var title = ReleaseStatusSuffix().Replace(ReleasePrefix().Replace(stem.Trim(), ""), "");
         var annotations = ReleaseAnnotations().Match(title);
         if (annotations.Success) title = title[..annotations.Index];
@@ -128,7 +136,7 @@ internal static partial class SeriesSuggestions
     {
         var title = DoujinFilename.Parse(folder)?.Title ?? ParseTitle(folder);
         var normalized = Normalize(title);
-        return normalized.Length == 0 || GenericFolders.Contains(normalized) || NumberOnly().IsMatch(title) ? null : title;
+        return normalized.Length == 0 || GenericFolders.Contains(normalized) || IsNumberOnlyRelease(title) ? null : title;
     }
 
     private static string TrimReleaseTags(string title) => TrailingTags().Replace(title.Trim(), "").Trim();
@@ -203,6 +211,9 @@ internal static partial class SeriesSuggestions
 
     [GeneratedRegex(@"^[\s._-]*#?\d+(?:\.\d+)?(?:\s*[-–]\s*\d+(?:\.\d+)?)?[\s._-]*$", MatchOptions)]
     private static partial Regex NumberOnly();
+
+    [GeneratedRegex("^" + MarkedNumber + @"(?:[\s._-]+" + MarkedNumber + ")*$", MatchOptions)]
+    private static partial Regex OnlyMarkedNumbers();
 
     [GeneratedRegex(@"[\s._-]+(?<chapter>\d+(?:\.\d+)?)$", MatchOptions)]
     private static partial Regex BareNumberSuffix();

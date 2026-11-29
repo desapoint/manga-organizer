@@ -355,6 +355,8 @@ def verify_series_groups(owner, root_id, path):
                              for n in range(1, 6)],
         "Akumetsu": [f"Akumetsu - Tome {n:02} [CBR] [Scan DP] [FR] [1500x1200].cbr" for n in range(1, 8)],
         "Undead Unluck": [f"Undead Unluck {n} (2022) (Digital) (1r0n).cbz" for n in range(107, 119)],
+        "TSF Monogatari Append": ["TSF Monogatari Append/Ch.0003 (en).cbz",
+                                 "TSF Monogatari Append/Vol.02/Vol.02 Ch.0004 (en).cbz"],
         "12 Years Apart": [f"12 Years Apart (2021-2022)/12 Years Apart {n:03} (2021) (Digital) (1r0n).cbz"
                            for n in range(1, 4)],
     }
@@ -395,6 +397,9 @@ def verify_series_groups(owner, root_id, path):
         "A Quiet Workshop": "(SC61) [Studio (Artist)] A Quiet Workshop (Fixture Franchise) [English] {Translator}.cbz",
         "Mountain Post": "01. [Artist] Mountain Post (Publisher) [English] [Translator].cbz",
         "Paper Lamps": "(Local Book Fair 9) [Studio] Paper Lamps [English].cbz",
+        "A Small Lighthouse": "[Studio] A Small Lighthouse [English] [Digital].cbz",
+        "Cloud Atlas": "[Studio West]Cloud Atlas[oneshot].cbz",
+        "Night at the Museum": "[Artist] Night at the Museum.cbz",
     }
     folder_named_release = "(SC61) [Studio] Bright Harbor (Guidebook) [English]/001.cbz"
     fixtures.extend(doujin_releases.values())
@@ -414,7 +419,8 @@ def verify_series_groups(owner, root_id, path):
         assert {row["relativePath"] for row in files["items"]} == set(releases)
         if title == "12 Years Apart":
             assert [(row["volume"], row["chapter"]) for row in files["items"]] == [(None, "1"), (None, "2"), (None, "3")]
-    assert groups["total"] == len(by_title) == 16 + len(doujin_releases)
+    expected_group_count = 17 + len(doujin_releases)
+    assert groups["total"] == len(by_title) == expected_group_count
     for title, filename in doujin_releases.items():
         path_query = urlencode({"seriesKey": by_title[title]["key"], "view": "all"})
         (entry,) = owner.files(root_id, "?" + path_query)["items"]
@@ -422,8 +428,12 @@ def verify_series_groups(owner, root_id, path):
         assert entry["filenameEvidence"]["creator"]
         if filename.startswith("("):
             assert entry["filenameEvidence"]["event"]
-        else:
+        elif filename.startswith("01."):
             assert entry["filenameEvidence"]["event"] is None and "01." in entry["filenameEvidence"]["notes"]
+        else:
+            assert entry["filenameEvidence"]["event"] is None
+            (group,) = owner.series(root_id, "?" + urlencode({"view": "all", "seriesKey": by_title[title]["key"]}))["items"]
+            assert group["title"] == title and group.get("lookupTitle") in (None, title)
         assert not entry["associationConfirmed"]
     arc = owner.files(root_id, "?seriesKey=" + by_title["Archive Route 2"]["key"])["items"][0]["filenameEvidence"]
     assert arc["alternateTitle"] == "The Archive Arc" and "Fixture Franchise" in arc["notes"]
@@ -450,7 +460,7 @@ def verify_series_groups(owner, root_id, path):
     assert by_title["Another Series"]["fileCount"] == 1
     assert by_title["Different Title 2"]["key"] != by_title["Different Title 3"]["key"]
     assert by_title["Different Title 2 (2022)"]["fileCount"] == 1
-    assert owner.series(root_id, "?limit=1") == {"total": 16 + len(doujin_releases), "items": groups["items"][:1]}
+    assert owner.series(root_id, "?limit=1") == {"total": expected_group_count, "items": groups["items"][:1]}
     query = urlencode({"seriesKey": by_title[series_title]["key"], "limit": 50})
     first = owner.files(root_id, f"?{query}")
     second = owner.files(root_id, f"?{query}&offset=50")
@@ -1447,6 +1457,8 @@ def verify_volume_chapters(owner, root_id, path):
     manual = {"contentId": files[range_file.name]["contentId"], "volume": "2", "chapters": ["9"]}
     owner.request(f"{group_url}/coverage", 204, method="PUT", token=owner.csrf(), body=manual)
     assert coverage(range_file) == [{"volume": "2", "chapter": "9"}]
+    owner.request(f"{group_url}/coverage", 204, method="PUT", token=owner.csrf(), body=dict(manual, chapters=["1-12"]))
+    assert coverage(range_file) == [{"volume": "2", "chapter": str(chapter)} for chapter in range(1, 13)]
     owner.request(f"{group_url}/coverage", 204, method="PUT", token=owner.csrf(), body=dict(manual, chapters=[]))
     assert len(coverage(range_file)) == 3
 
@@ -1471,16 +1483,18 @@ def verify_bulk_file_coverage(owner, root, series_key, first, later):
                 "revision": file["coverage"]["revision"], "volume": volume, "chapters": chapters}
 
     original = rows()
-    edits = [edit(original[first], "08", ["2.50", "3"]), edit(original[later], "9", [])]
+    edits = [edit(original[first], "08", ["1–12", "005.50", "8"]), edit(original[later], "9", [])]
     owner.request(endpoint, 400, method="PUT", body={"changes": edits})
-    owner.request(endpoint, 400, method="PUT", token=owner.csrf(),
-                  body={"changes": [edits[0], {**edits[1], "chapters": ["2-5"]}]})
+    for invalid_chapters in (["5-2"], ["2.5-5"], ["1-501"], ["1-500", "5.5"]):
+        owner.request(endpoint, 400, method="PUT", token=owner.csrf(),
+                      body={"changes": [edits[0], {**edits[1], "chapters": invalid_chapters}]})
     owner.request(endpoint, 409, method="PUT", token=owner.csrf(),
                   body={"changes": [edits[0], {**edits[1], "revision": "0" * 64}]})
     assert rows() == original
     owner.request(endpoint, 204, method="PUT", token=owner.csrf(), body={"changes": edits})
     applied = rows()
-    assert applied[first]["coverage"]["volume"] == "8" and applied[first]["coverage"]["chapters"] == ["2.5", "3"]
+    assert applied[first]["coverage"]["volume"] == "8"
+    assert applied[first]["coverage"]["chapters"] == ["1", "2", "3", "4", "5", "5.5", "6", "7", "8", "9", "10", "11", "12"]
     assert applied[later]["coverage"]["volume"] == "9" and applied[later]["coverage"]["chapters"] == []
     owner.request(endpoint, 409, method="PUT", token=owner.csrf(), body={"changes": edits})
     owner.request(endpoint, 204, method="PUT", token=owner.csrf(),
