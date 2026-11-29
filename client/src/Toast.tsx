@@ -1,11 +1,12 @@
 import { Check, CircleAlert, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 type Kind = 'success' | 'error';
-type Notice = { id: number; kind: Kind; message: string; href?: string };
-type Notify = (kind: Kind, message: string, href?: string) => void;
+type ToastAction = { href: string; label: string };
+type Notice = { id: number; kind: Kind; message: string; action?: ToastAction | ToastAction[] };
+type Notify = (kind: Kind, message: string, action?: Notice['action']) => void;
 const ToastContext = createContext<{ notify: Notify; attach: (element: HTMLElement) => () => void } | null>(null);
 
 export function useToast(): Notify {
@@ -22,24 +23,49 @@ export function ToastAnchor() {
 }
 
 function ToastItem({ notice, dismiss }: { notice: Notice; dismiss: (id: number) => void }) {
-  const { id, kind, message, href } = notice;
+  const { id, kind, message, action } = notice;
   const [hold, setHold] = useState(false);
   useEffect(() => {
-    if (hold) return;
+    if (hold || action) return;
     const timer = window.setTimeout(() => dismiss(id), kind === 'error' ? 10000 : 5500);
     return () => window.clearTimeout(timer);
-  }, [dismiss, hold, id, kind]);
+  }, [action, dismiss, hold, id, kind]);
   const Icon = kind === 'error' ? CircleAlert : Check;
+  const icon = <Icon aria-hidden="true" className={`size-4 shrink-0 ${kind === 'error' ? 'text-danger' : 'text-positive'}`} />;
+  const status = kind === 'error' ? 'alert' : 'status';
+  const single = action && !Array.isArray(action) ? action : null;
+
+  function follow(event: MouseEvent<HTMLAnchorElement>) {
+    if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    event.preventDefault();
+    window.location.assign(event.currentTarget.href);
+    if (single) dismiss(id);
+  }
+
   return <li onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)}
     onFocus={() => setHold(true)} onBlur={() => setHold(false)}
-    className="pointer-events-auto flex items-center gap-3 rounded-xl border border-control bg-elevated p-3 text-ink shadow-lg">
-    <Icon aria-hidden="true" className={`size-4 shrink-0 ${kind === 'error' ? 'text-danger' : 'text-positive'}`} />
-    <p role={kind === 'error' ? 'alert' : 'status'} className="m-0 flex-1 text-sm wrap-anywhere">
-      {href ? <a className="block text-ink underline decoration-accent-readable underline-offset-3 hover:text-accent-readable"
-        href={href} onClick={() => dismiss(id)}>{message}</a> : message}
-    </p>
+    className="pointer-events-auto flex items-center rounded-xl border border-control bg-elevated text-ink shadow-lg">
+    {single ? <a href={single.href} onClick={follow} aria-label={`${message} ${single.label}`}
+      className="flex min-w-0 flex-1 items-center gap-3 rounded-lg p-3 text-ink no-underline hover:bg-nav-hover">
+      {icon}
+      <span className="min-w-0 text-sm wrap-anywhere">
+        <span role={status} className="block">{message}</span>
+        <span className="font-semibold text-accent-readable underline underline-offset-3">{single.label}</span>
+      </span>
+    </a> : <div className="flex min-w-0 flex-1 items-start gap-3 p-3">
+      {icon}
+      <div className="min-w-0 flex-1 text-sm wrap-anywhere">
+        <p role={status} className="m-0">{message}</p>
+        {Array.isArray(action) && <ul aria-label="Open linked series" role="list"
+          className="m-0 mt-2 grid max-h-[min(40dvh,12rem)] list-none gap-1 overflow-auto p-0">
+          {action.map(({ href, label }) => <li key={href}>
+            <a href={href} onClick={follow} className="block rounded px-1 py-1.5 text-accent-readable underline underline-offset-3 hover:bg-nav-hover">{label}</a>
+          </li>)}
+        </ul>}
+      </div>
+    </div>}
     <button type="button" aria-label="Dismiss notification" title="Dismiss notification"
-      className="grid size-8 shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-muted hover:bg-nav-hover hover:text-ink"
+      className="me-3 grid size-8 shrink-0 cursor-pointer place-items-center rounded-md border-0 bg-transparent text-muted hover:bg-nav-hover hover:text-ink"
       onClick={() => dismiss(id)}><X className="size-4" aria-hidden="true" /></button>
   </li>;
 }
@@ -48,9 +74,9 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const [notices, setNotices] = useState<Notice[]>([]);
   const [anchors, setAnchors] = useState<HTMLElement[]>([]);
   const nextId = useRef(0);
-  const notify = useCallback<Notify>((kind, message, href) => {
+  const notify = useCallback<Notify>((kind, message, action) => {
     const id = ++nextId.current;
-    setNotices(current => [...current.slice(-3), { id, kind, message, href }]);
+    setNotices(current => [...current.slice(-3), { id, kind, message, action }]);
   }, []);
   const dismiss = useCallback((id: number) => setNotices(current => current.filter(notice => notice.id !== id)), []);
   const attach = useCallback((element: HTMLElement) => {
@@ -60,7 +86,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return <ToastContext.Provider value={{ notify, attach }}>
     {children}
     {notices.length > 0 && createPortal(
-      <ul aria-label="Notifications" className="pointer-events-none fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))]
+      <ul aria-label="Notifications" role="list" className="pointer-events-none fixed right-4 bottom-[calc(1rem+env(safe-area-inset-bottom))]
         z-50 m-0 grid w-[min(24rem,calc(100%-2rem))] list-none gap-2 p-0 max-[50rem]:bottom-[calc(5.5rem+env(safe-area-inset-bottom))]">
         {notices.map(notice => <ToastItem key={notice.id} notice={notice} dismiss={dismiss} />)}
       </ul>, anchors.at(-1) ?? document.body)}

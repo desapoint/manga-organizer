@@ -6,7 +6,7 @@ namespace MangaOrganizer.Server;
 
 internal sealed record AssociationSeries(string Id, string Title, string? AlternateTitle, string Kind, int? ProviderId, string[] AlternateTitles);
 internal sealed record AssociationLocation(Guid RootId, string Folder, string RelativePath);
-internal sealed record AssociationPreview(string? CurrentTitle, AssociationSeries Target, int Count,
+internal sealed record AssociationPreview(string? CurrentTitle, AssociationSeries Target, string SeriesKey, int Count,
     IReadOnlyList<AssociationLocation> Locations, string Revision);
 internal sealed record AssociationScope(Guid Root, string FileId, string ContentId, string SeriesKey, string MetadataId);
 
@@ -64,7 +64,7 @@ internal sealed partial class LibraryStore
             ReadAssociation(command, scope) is not { } plan || plan.Preview.Revision != revision)
             return false;
 
-        command.Parameters.AddWithValue("$target", plan.Key);
+        command.Parameters.AddWithValue("$target", plan.Preview.SeriesKey);
         command.Parameters.AddWithValue("$targetId", plan.Preview.Target.Id);
         command.Parameters.AddWithValue("$title", plan.Preview.Target.Title);
         command.CommandText = """
@@ -93,13 +93,13 @@ internal sealed partial class LibraryStore
             RefreshManagedArchiveCover(database, transaction, root, series);
         }
         foreach (var root in plan.Groups.Select(group => group.Root).Distinct())
-            RefreshManagedArchiveCover(database, transaction, root, plan.Key);
+            RefreshManagedArchiveCover(database, transaction, root, plan.Preview.SeriesKey);
 
         transaction.Commit();
         return true;
     }
 
-    private sealed record AssociationPlan(AssociationPreview Preview, string Key, IReadOnlySet<(Guid Root, string Series)> Groups);
+    private sealed record AssociationPlan(AssociationPreview Preview, IReadOnlySet<(Guid Root, string Series)> Groups);
 
     private static AssociationPlan? ReadAssociation(SqliteCommand command, AssociationScope scope)
     {
@@ -171,7 +171,7 @@ internal sealed partial class LibraryStore
             fingerprint.AppendData(JsonSerializer.SerializeToUtf8Bytes(new { location, File = aliases.GetString(1), series }));
         }
 
-        return new(new(previousTitle, target, count, locations, Convert.ToHexStringLower(fingerprint.GetHashAndReset())), key, groups);
+        return new(new(previousTitle, target, key, count, locations, Convert.ToHexStringLower(fingerprint.GetHashAndReset())), groups);
     }
 
     private static SqliteCommand AssociationCommand(SqliteConnection database, SqliteTransaction transaction, AssociationScope scope)
