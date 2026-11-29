@@ -1,23 +1,24 @@
 import { Files, ScanSearch } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ChapterComparison } from './ChapterComparison';
+import { CoverageMap } from './CoverageMap';
 import { CoverageMark } from './CoverageMark';
 import { DuplicateBatch } from './DuplicateBatch';
 import type { DuplicateScope } from './DuplicateBatch';
 import { DuplicateFileEvidence } from './DuplicateFileEvidence';
-import { byteGroups, chapterCoverage, coverageLabels, fileColors, fileKind, fileName, filePattern, isBundle } from './duplicateCoverage';
-import type { Chapter, CoverageFile, CoverageState } from './duplicateCoverage';
-import { duplicateToolsHref, formatSize } from './library';
+import { byteGroups, chapterCoverage, coverageLabels, coverageNumber, coverageStatus, coverageTitle, fileColors, fileKind, fileName,
+  filePattern, isBundle, volumeCoverage } from './duplicateCoverage';
+import type { Chapter, CoverageCell, CoverageFile, CoverageState } from './duplicateCoverage';
+import { duplicateCoverageHref, duplicateToolsHref, formatSize } from './library';
 import { Select } from './Select';
 import { FileCover } from './SeriesCover';
-import { Button, SearchField, SectionHeader } from './ui';
+import { ActionLink, Button, SearchField, SectionHeader, SegmentedControl } from './ui';
 
 type Review = { files: CoverageFile[]; expected: Chapter[]; canReviewQuarantine: boolean };
 type Compared = { candidate: CoverageFile; reason: string; canQuarantine: boolean;
   canQuarantineCandidate: boolean; candidateQuarantineReason: string; shared: Chapter[]; sourceOnly: Chapter[]; candidateOnly: Chapter[] };
 type FileScope = { source: CoverageFile; comparisons: Compared[]; canReviewQuarantine: boolean };
 type ReviewProps = {
-  rootId: string; seriesKey: string; fileId?: string; version: string; onSignedOut: () => void; onChanged: () => void;
+  rootId: string; seriesKey: string; fileId?: string; version: string; onSignedOut: () => void; onChanged: () => void; showInventory?: boolean;
 };
 
 const percentage = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
@@ -28,18 +29,18 @@ const display = {
   missing: { track: 'bg-danger/65', text: 'text-danger' },
 };
 const states = Object.keys(coverageLabels) as CoverageState[];
-const filters = [{ value: 'all', label: 'All chapters' }, ...states.map(value => ({ value, label: coverageLabels[value] }))];
+const coverageOptions = [{ value: 'chapter', label: 'Chapters' }, { value: 'volume', label: 'Volumes' }] as const;
 
-export function DuplicateReview({ rootId, seriesKey, fileId, version, onSignedOut, onChanged }: ReviewProps) {
+export function DuplicateReview({ rootId, seriesKey, fileId, version, onSignedOut, onChanged, showInventory = true }: ReviewProps) {
   const [review, setReview] = useState<Review | null>(null);
   const [comparisons, setComparisons] = useState<Compared[]>([]);
-  const [showCoverageMap, setShowCoverageMap] = useState(false);
+  const [selectedKind, setKind] = useState<CoverageCell['kind'] | null>(null);
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('all');
   const [order, setOrder] = useState('asc');
-  const [selectedChapter, setSelectedChapter] = useState('');
+  const [selectedCell, setSelectedCell] = useState('');
   const [selectedFile, setSelectedFile] = useState(fileId ?? '');
   const [hoveredFile, setHoveredFile] = useState('');
   const [lockedFile, setLockedFile] = useState('');
@@ -47,6 +48,7 @@ export function DuplicateReview({ rootId, seriesKey, fileId, version, onSignedOu
   const [fileLimit, setFileLimit] = useState(30);
   const [groupLimit, setGroupLimit] = useState(15);
   const inspector = useRef<HTMLElement>(null);
+  const map = useRef<HTMLElement>(null);
 
   useEffect(() => {
     const request = new AbortController();
@@ -73,28 +75,37 @@ export function DuplicateReview({ rootId, seriesKey, fileId, version, onSignedOu
   }, [fileId, onSignedOut, retry, rootId, seriesKey, version]);
 
   const chapters = useMemo(() => review ? chapterCoverage(review.files, review.expected) : [], [review]);
-  const colors = useMemo(() => review ? fileColors(review.files) : new Map<string, string>(), [review]);
+  const volumes = useMemo(() => review ? volumeCoverage(review.files, review.expected) : [], [review]);
+  const coverage = { chapter: chapters, volume: volumes };
+  const defaultKind = volumes.length && !chapters.some(chapter => chapter.files.length > 0) ? 'volume' : 'chapter';
+  const kind = selectedKind && coverage[selectedKind].length ? selectedKind : defaultKind;
+  const cells = coverage[kind];
+  const colors = useMemo(() => review ? fileColors(review.files, kind) : new Map<string, string>(), [review, kind]);
   const groups = useMemo(() => review ? byteGroups(review.files) : [], [review]);
   if (!review) return error ? <div className="action-row p-4">
     <p role="alert" className="m-0 text-danger">{error}</p><Button variant="secondary" onClick={() => setRetry(value => value + 1)}>Retry</Button>
   </div> : <p role="status" className="m-0 p-4">Loading duplicate coverage…</p>;
 
-  const active = chapters.find(chapter => chapter.key === selectedChapter);
-  const focus = review.files.find(file => file.fileId === fileId);
-  const inspected = review.files.find(file => file.fileId === selectedFile);
+  const { files, canReviewQuarantine } = review;
+  const active = cells.find(cell => cell.key === selectedCell);
+  const focus = files.find(file => file.fileId === fileId);
+  const inspected = files.find(file => file.fileId === selectedFile);
   const comparison = comparisons.find(item => item.candidate.fileId === selectedFile);
   const highlighted = hoveredFile || lockedFile;
   const counts = { matching: 0, multiple: 0, single: 0, missing: 0 };
-  for (const chapter of chapters) counts[chapter.state]++;
+  for (const cell of cells) counts[cell.state]++;
+  const plural = `${kind}s`;
+  const heading = kind === 'volume' ? 'Volume duplicate coverage' : 'Chapter duplicate coverage';
+  const filters = [{ value: 'all', label: `All ${plural}` }, ...states.map(value => ({ value, label: coverageStatus(value, kind) }))];
   const normalized = query.trim().toLocaleLowerCase();
-  const visible = chapters.filter(chapter => (filter === 'all' || filter === chapter.state) && (!normalized ||
-    chapter.chapter.includes(normalized) || chapter.files.some(file => file.fullPath.toLocaleLowerCase().includes(normalized))));
+  const visible = cells.filter(cell => (filter === 'all' || filter === cell.state) && (!normalized ||
+    coverageNumber(cell).includes(normalized) || cell.files.some(file => file.fullPath.toLocaleLowerCase().includes(normalized))));
   if (order === 'desc') visible.reverse();
-  const fileResults = review.files.filter(file => !normalized || file.fullPath.toLocaleLowerCase().includes(normalized) ||
-    file.chapters.some(chapter => chapter.chapter.includes(normalized)));
+  const fileResults = files.filter(file => !normalized || file.fullPath.toLocaleLowerCase().includes(normalized) ||
+    file.volume?.includes(normalized) || file.chapters.some(chapter => chapter.chapter.includes(normalized) || chapter.volume?.includes(normalized)));
   const visibleGroups = groups.filter(group => group.some(file => fileResults.includes(file)));
-  const allFileCount = review.files.length;
-  const rate = chapters.length ? counts.matching / chapters.length : 0;
+  const allFileCount = files.length;
+  const rate = cells.length ? counts.matching / cells.length : 0;
 
   function showInspector() {
     requestAnimationFrame(() => {
@@ -120,12 +131,12 @@ export function DuplicateReview({ rootId, seriesKey, fileId, version, onSignedOu
     onChanged();
   }
 
-  const batch = batchScope && <DuplicateBatch scope={batchScope} files={review.files} chapters={chapters} colors={colors} version={version}
+  const batch = batchScope && <DuplicateBatch scope={batchScope} files={files} chapters={chapters} colors={colors} version={version}
     rootId={rootId} canReview={batchScope.kind === 'copies' ||
-      review.canReviewQuarantine && (batchScope.kind !== 'file' || batchScope.file.rootId === rootId)}
+      canReviewQuarantine && (batchScope.kind !== 'file' || batchScope.file.rootId === rootId)}
     onClose={() => setBatchScope(null)} onChanged={refresh} onSignedOut={onSignedOut} />;
 
-  if (focus && !showCoverageMap) {
+  function compareFile(focus: CoverageFile) {
     const byFile = new Map(comparisons.map(item => [item.candidate.fileId, item]));
     const copies = comparisons.filter(item => item.canQuarantineCandidate).map(item => ({ source: item.candidate, keep: focus }));
     const canQuarantineFocus = comparisons.some(item => item.canQuarantine);
@@ -139,21 +150,30 @@ export function DuplicateReview({ rootId, seriesKey, fileId, version, onSignedOu
     }));
     notes.set(focus.fileId, canQuarantineFocus ? 'Selected file · Choose another copy to keep if you want to quarantine this file.' :
       'Selected file' + (focusBlock ? ` · ${focusBlock}` : ''));
-    return <section aria-label="File comparison" className="grid gap-4 p-3">
-      {error && <p role="alert" className="m-0 text-danger">{error}</p>}
+    return <section aria-label="File comparison" className="grid gap-4 rounded-xl border border-line bg-panel p-3.5 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-2.5">
         <div>
           <SectionHeader title={isBundle(focus) ? focus.volume ? `Compare volume ${focus.volume}` : 'Compare bundles' :
             focus.chapters[0] ? `Compare chapter ${focus.chapters[0].chapter}` : 'Compare matching files'} />
           <p className="m-0 mt-1 text-xs text-muted">{allFileCount === 1 ? 'No other candidates indexed.' : `${allFileCount - 1} candidate${allFileCount === 2 ? '' : 's'}`}</p>
         </div>
-        {chapters.length > 0 && <Button variant="secondary" onClick={() => setShowCoverageMap(true)}>Show chapter coverage map</Button>}
+        <div className="action-row">
+          {cells.length > 0 && <Button variant="secondary" onClick={() => {
+            map.current?.focus({ preventScroll: true });
+            map.current?.scrollIntoView({ block: 'start' });
+          }}>View file coverage</Button>}
+          <ActionLink variant="secondary" href={duplicateCoverageHref({ rootId, seriesKey })}>View full series coverage</ActionLink>
+        </div>
       </div>
       {comparisons.length > 0 && <p className="m-0 text-sm text-muted">
         {(canQuarantineFocus || copies.length > 0) && 'Quarantine previews show which file moves and which stays. '}
-        Use Review decisions to keep files or defer a finding.
+        Choose Review decisions to keep the files or defer review.
       </p>}
-      <DuplicateFileEvidence files={review.files} colors={colors} version={version} onSignedOut={onSignedOut}
+      {groups.length > 0 && !canQuarantineFocus && !copies.length && !canReviewQuarantine && <div className="action-row">
+        <span className="text-sm text-muted">Quarantine requires managed file operations and a completed scan.</span>
+        <ActionLink href="#settings" variant="secondary">Folder settings</ActionLink>
+      </div>}
+      <DuplicateFileEvidence files={files} colors={colors} version={version} onSignedOut={onSignedOut}
         notes={notes} fileActions={file => {
           if (file.fileId === focus.fileId) return copies.length > 0 && <Button variant="secondary"
             onClick={() => setBatchScope({ kind: 'copies', pairs: copies })}>Keep selected file…</Button>;
@@ -165,7 +185,6 @@ export function DuplicateReview({ rootId, seriesKey, fileId, version, onSignedOu
               onClick={() => setBatchScope({ kind: 'copies', pairs: [{ source: file, keep: focus }] })}>Review removal of this copy</Button>}
           </>;
         }} />
-      {batch}
     </section>;
   }
 
@@ -185,57 +204,62 @@ export function DuplicateReview({ rootId, seriesKey, fileId, version, onSignedOu
 
   return <div className="grid min-w-0 gap-4 bg-canvas p-3 sm:p-4">
     {error && <p role="alert" className="m-0 text-danger">{error}</p>}
-    {focus && showCoverageMap && <Button variant="ghost" className="justify-self-start"
-      onClick={() => setShowCoverageMap(false)}>Back to file comparison</Button>}
-    <section aria-label="Chapter duplicate coverage" className="grid min-w-0 gap-4 rounded-xl border border-line bg-panel p-3.5 sm:p-5">
+    {focus && compareFile(focus)}
+    {(!fileId || cells.length > 0) && <section ref={map} tabIndex={-1} aria-label={heading}
+      className="grid min-w-0 scroll-mt-5 gap-4 rounded-xl border border-line bg-panel p-3.5 sm:p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><span className="text-[0.6875rem] font-medium tracking-wide text-muted uppercase">{fileId ? 'File and candidates' : 'Series integrity'}</span>
-          <SectionHeader title="Chapter duplicate coverage" />
-          <p className="m-0 mt-1 text-xs text-muted">{focus ? `${fileName(focus)} · ${allFileCount - 1} candidates` :
-            `${chapters.length} known chapters · ${allFileCount} indexed files`}</p>
+        <div>
+          <SectionHeader title={cells.length ? heading : 'Series coverage'} />
+          <p className="m-0 mt-1 text-xs text-muted">{cells.length ? `${cells.length} indexed ${kind === 'volume' ? 'volume' : 'chapter'} ${cells.length === 1 ? 'label' : 'labels'} · ` : ''}
+            {allFileCount} indexed {allFileCount === 1 ? 'file' : 'files'}</p>
         </div>
-        {chapters.length > 0 && <div><strong className="block text-2xl leading-none font-bold text-positive tabular-nums sm:text-[1.75rem]">{percentage.format(rate)}</strong>
-          <p className="m-0 mt-1 text-xs text-muted">Chapters with matching indexed bytes</p></div>}
+        {chapters.length > 0 && volumes.length > 0 && <SegmentedControl label="Coverage by" options={coverageOptions} value={kind}
+          onChange={value => { setKind(value); setSelectedCell(''); setFilter('all'); }} />}
+        {cells.length > 0 && <div><strong className="block text-2xl leading-none font-bold text-positive tabular-nums sm:text-[1.75rem]">{percentage.format(rate)}</strong>
+          <p className="m-0 mt-1 text-xs text-muted">{kind === 'volume' ? 'Volumes' : 'Chapters'} with matching indexed bytes</p></div>}
       </div>
-      {chapters.length > 0 && <>
+      {cells.length > 0 && <>
         <div aria-hidden="true" className="flex h-2 overflow-hidden rounded-full bg-elevated">
-          {states.map(state => <span key={state} className={display[state].track} style={{ width: `${counts[state] / chapters.length * 100}%` }} />)}
+          {states.map(state => <span key={state} className={display[state].track} style={{ width: `${counts[state] / cells.length * 100}%` }} />)}
         </div>
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-          {states.map(state => <span key={state} className="text-muted"><strong className={display[state].text}>{counts[state]}</strong> {coverageLabels[state]}</span>)}
+          {states.map(state => <span key={state} className="text-muted"><strong className={display[state].text}>{counts[state]}</strong> {coverageStatus(state, kind)}</span>)}
         </div>
       </>}
       <div className="grid items-start gap-4 desktop:grid-cols-[minmax(0,1fr)_minmax(15rem,20rem)]">
         <div className="grid min-w-0 gap-3">
-          <h3 className="m-0 text-base font-semibold">All chapters</h3>
           <div className="flex flex-wrap items-end gap-2">
-            <SearchField aria-label="Search chapters or file paths" placeholder="Search chapter or path" value={query}
+            <SearchField aria-label={`Search ${plural} or file paths`} placeholder={`Search ${kind} or path`} value={query}
               onChange={event => { setQuery(event.target.value); setFileLimit(30); setGroupLimit(15); }} className="min-w-0 flex-1" />
-            <Select label="Chapter status" value={filter} options={filters} onChange={setFilter} />
-            <Select label="Chapter order" value={order} options={[{ value: 'asc', label: 'Oldest first' },
-              { value: 'desc', label: 'Newest first' }]} onChange={setOrder} />
+            {cells.length > 0 && <>
+              <Select label={kind === 'volume' ? 'Volume status' : 'Chapter status'} value={filter} options={filters} onChange={setFilter} />
+              <Select label={kind === 'volume' ? 'Volume order' : 'Chapter order'} value={order} options={[{ value: 'asc', label: 'Lowest first' },
+                { value: 'desc', label: 'Highest first' }]} onChange={setOrder} />
+            </>}
           </div>
-          <div role="group" aria-label="File band styles" className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+          {cells.length > 0 && <div role="group" aria-label="File band styles" className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
             <span className="inline-flex items-baseline gap-1.5"><CoverageMark pattern="solid" color="var(--color-control)" />Volume or bundle</span>
             <span className="inline-flex items-baseline gap-1.5"><CoverageMark pattern="striped" color="var(--color-control)" />Standalone chapter</span>
-          </div>
-          {visible.length ? <ChapterComparison chapters={visible} colors={colors} selected={selectedChapter} highlighted={highlighted}
+          </div>}
+          {visible.length ? <CoverageMap cells={visible} kind={kind} colors={colors} selected={selectedCell} highlighted={highlighted}
             onSelect={key => {
-              setSelectedChapter(selectedChapter === key ? '' : key);
+              setSelectedCell(selectedCell === key ? '' : key);
               setSelectedFile('');
               setLockedFile('');
-              if (selectedChapter !== key && !window.matchMedia('(min-width: 50rem)').matches) showInspector();
+              if (selectedCell !== key && !window.matchMedia('(min-width: 50rem)').matches) showInspector();
             }} /> :
-            <p className="m-0 text-sm text-muted">{chapters.length ? 'No chapters match the current filters.' : 'No chapter coverage is indexed. The files are listed below.'}</p>}
+            <p className="m-0 text-sm text-muted">{cells.length ? `No ${plural} match the current filters.` : 'No chapter or volume numbers are indexed.'}</p>}
         </div>
-        <aside ref={inspector} tabIndex={-1} aria-label="Chapter and file review" className="grid min-w-0 scroll-mt-5 gap-3 rounded-lg border border-line bg-inset p-3 desktop:sticky desktop:top-3">
-          <h3 className="m-0 text-sm font-semibold">{active ? `Chapter ${active.chapter}${active.volume ? ` · Vol. ${active.volume}` : ''}` : 'File review'}</h3>
+        <aside ref={inspector} tabIndex={-1} aria-label={kind === 'volume' ? 'Volume and file review' : 'Chapter and file review'}
+          className="grid min-w-0 scroll-mt-5 gap-3 rounded-lg border border-line bg-inset p-3 desktop:sticky desktop:top-3">
+          <h3 className="m-0 text-sm font-semibold">{active ? coverageTitle(active) : 'File review'}</h3>
           {active ? <>
-            <p className="m-0 text-xs text-muted">{coverageLabels[active.state]} · {active.files.length} {active.files.length === 1 ? 'file' : 'files'}</p>
+            <p className="m-0 text-xs text-muted">{coverageStatus(active.state, kind)} · {active.files.length} {active.files.length === 1 ? 'file' : 'files'}</p>
             {active.files.length > 1 && <Button variant="secondary" icon={ScanSearch} className="justify-self-start"
-              onClick={() => setBatchScope({ kind: 'chapter', chapter: active })}>Review chapter duplicates</Button>}
+              onClick={() => setBatchScope(active.kind === 'volume' ? { kind: 'volume', volume: active } : { kind: 'chapter', chapter: active })}>
+              {active.kind === 'volume' ? 'Compare volume files' : 'Review chapter duplicates'}</Button>}
             <div className="grid gap-1.5">{active.files.map(file => fileButton(file))}</div>
-          </> : !inspected && <p className="m-0 text-sm text-muted">Select a chapter to review its files, or select a file from the inventory.</p>}
+          </> : !inspected && <p className="m-0 text-sm text-muted">{cells.length ? `Select a ${kind} to review its files.` : 'Select a file from the inventory to review it.'}</p>}
           {inspected && <div className="grid min-w-0 gap-2 rounded-md border border-line bg-panel p-2.5">
             <div className="flex min-w-0 items-start gap-2">
               <FileCover rootId={inspected.rootId} fileId={inspected.fileId} available={inspected.hasCover} seriesCoverKey={inspected.seriesCoverKey}
@@ -248,14 +272,17 @@ export function DuplicateReview({ rootId, seriesKey, fileId, version, onSignedOu
               <code className="text-xs wrap-anywhere">{inspected.sha256 ?? 'Hash unavailable'}</code>
             </details>
             {comparison && <p className="m-0 text-xs text-muted">{comparison.reason}</p>}
-            <Button variant="secondary" icon={ScanSearch} className="justify-self-start" onClick={() => setBatchScope({ kind: 'file', file: inspected })}>
-              {isBundle(inspected) ? inspected.chapters.length ? 'Review volume chapters' : 'Review volume duplicates' : 'Review exact copies'}
-            </Button>
+            <div className="action-row">
+              {!fileId && inspected.sha256 && <ActionLink variant="secondary" icon={ScanSearch}
+                href={duplicateToolsHref({ rootId, seriesKey }, inspected.fileId)}>Compare this file</ActionLink>}
+              {isBundle(inspected) && inspected.chapters.length > 0 && <Button variant="ghost" className="justify-self-start"
+                onClick={() => setBatchScope({ kind: 'file', file: inspected })}>Review volume chapters</Button>}
+            </div>
           </div>}
         </aside>
       </div>
-    </section>
-    <div className="grid min-w-0 items-start gap-4 desktop:grid-cols-2">
+    </section>}
+    {showInventory && (!fileId || cells.length > 0) && <div className="grid min-w-0 items-start gap-4 desktop:grid-cols-2">
       <section aria-label="Matching byte groups" className="grid min-w-0 gap-3 rounded-xl border border-line bg-panel p-3.5 sm:p-4">
         <SectionHeader title="Matching byte groups" />
         <p className="m-0 text-xs text-muted">Indexed hashes group locations. Quarantine review checks physical identity and whole-file coverage.</p>
@@ -266,13 +293,13 @@ export function DuplicateReview({ rootId, seriesKey, fileId, version, onSignedOu
         {!visibleGroups.length && <p className="m-0 text-sm text-muted">No matching indexed byte groups in this view.</p>}
         {visibleGroups.length > groupLimit && <Button variant="secondary" className="justify-self-start" onClick={() => setGroupLimit(value => value + 15)}>Show more groups</Button>}
       </section>
-      <section aria-label="Files in comparison" className="grid min-w-0 gap-3 rounded-xl border border-line bg-panel p-3.5 sm:p-4">
+      <section aria-label={fileId ? 'Files in comparison' : 'All series files'} className="grid min-w-0 gap-3 rounded-xl border border-line bg-panel p-3.5 sm:p-4">
         <SectionHeader title={fileId ? 'Files in comparison' : 'All series files'} />
         <div className="grid gap-1.5">{fileResults.slice(0, fileLimit).map(file => fileButton(file, true))}</div>
         {!fileResults.length && <p className="m-0 text-sm text-muted">No files match the search.</p>}
         {fileResults.length > fileLimit && <Button variant="secondary" icon={Files} className="justify-self-start" onClick={() => setFileLimit(value => value + 30)}>Show more files</Button>}
       </section>
-    </div>
+    </div>}
     {batch}
   </div>;
 }

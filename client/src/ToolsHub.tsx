@@ -4,7 +4,7 @@ import { PageControls, useInventoryPage } from './CatalogInventory';
 import { DuplicateDecisions, duplicateReviewStates, findingNames } from './DuplicateDecisions';
 import { DuplicateFolderComparison } from './DuplicateFolderComparison';
 import { DuplicateReview } from './DuplicateReview';
-import { duplicateToolsHref, organizeToolsHref, ROOTS_URL, seriesHref, versionsToolsHref } from './library';
+import { duplicateCoverageHref, duplicateFoldersHref, duplicateToolsHref, organizeToolsHref, ROOTS_URL, seriesHref, versionsToolsHref } from './library';
 import type { LibraryRoot, SeriesLocation, toolsLocation } from './library';
 import { MaintenanceTools } from './MaintenanceTools';
 import { MetadataQueue } from './MetadataQueue';
@@ -28,7 +28,7 @@ const duplicateStatuses = [
   { value: 'all', label: 'All review states' },
 ] as const;
 
-const reviewViews = [{ value: 'files', label: 'File duplicates' }, { value: 'overlaps', label: 'Series overlaps' },
+const reviewViews = [{ value: 'files', label: 'File duplicates' }, { value: 'overlaps', label: 'Series coverage' },
   { value: 'folders', label: 'Compare folders' }] as const;
 type DuplicateSeries = { rootId: string; seriesKey: string; title: string; candidateFiles: number };
 type QueueFile = { fileId: string; relativePath: string; reasons: string[] };
@@ -63,8 +63,8 @@ export function ToolsHub({ route, roots, version, onSignedOut, onChanged }: Inve
       route.module === 'maintenance' ? <MaintenanceTools roots={roots} onSignedOut={onSignedOut} onChanged={onChanged} /> :
       route.module === 'versions' ? <VersionsTool roots={roots} series={versionSeries} version={version}
         onSignedOut={onSignedOut} onChanged={onChanged} /> :
-      series ? <DuplicateWorkbench key={series.rootId + series.seriesKey + (route.folders ? ':folders' : '')} series={series}
-        fileId={route.fileId} folders={route.folders} roots={roots} kind={query.kind}
+      series && route.module === 'duplicates' ? <DuplicateWorkbench key={series.rootId + series.seriesKey} series={series}
+        fileId={route.fileId} view={route.view} roots={roots} kind={query.kind}
         status={query.status} version={version}
         onSignedOut={onSignedOut} onChanged={onChanged} /> :
         <>
@@ -116,17 +116,19 @@ function QueueError({ children, onRetry }: { children: string; onRetry: () => vo
     <Button variant="secondary" onClick={onRetry}>Retry</Button></div>;
 }
 
-function DuplicateWorkbench({ series, fileId, folders, roots, kind, status, version, onSignedOut, onChanged }: Inventory & {
-  series: SeriesLocation; fileId?: string; folders: boolean; roots: LibraryRoot[] | null;
+function DuplicateWorkbench({ series, fileId, view, roots, kind, status, version, onSignedOut, onChanged }: Inventory & {
+  series: SeriesLocation; fileId?: string; view: typeof reviewViews[number]['value']; roots: LibraryRoot[] | null;
   kind?: string; status?: string; onChanged: () => void;
 }) {
-  const [view, setView] = useState<typeof reviewViews[number]['value']>(folders ? 'folders' : 'files');
   const { rootId, seriesKey } = series;
   const { page } = useInventoryPage<{ title: string }>(`${ROOTS_URL}/${rootId}/series`, version, onSignedOut, { seriesKey });
   return <div className="grid min-w-0 gap-4">
     {page?.items[0] && <SectionHeader title={page.items[0].title} />}
     <div className="action-row">
-      <SegmentedControl label="Duplicate views" options={reviewViews} value={view} onChange={setView} />
+      <SegmentedControl label="Duplicate views" options={reviewViews} value={view} onChange={value => {
+        if (value === view) return;
+        window.location.hash = value === 'folders' ? duplicateFoldersHref(series) : value === 'overlaps' ? duplicateCoverageHref(series) : duplicateToolsHref(series);
+      }} />
       <DuplicateDecisions {...series} version={version} onSignedOut={onSignedOut} onChanged={onChanged} />
       <ActionLink variant="ghost" href={seriesHref(rootId, seriesKey)}>Open series in Library</ActionLink>
     </div>

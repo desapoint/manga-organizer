@@ -2,7 +2,8 @@ import { ChevronRight, Layers } from 'lucide-react';
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { PageControls, useInventoryPage } from './CatalogInventory';
-import { duplicateToolsHref, versionsToolsHref } from './library';
+import { DuplicateReview } from './DuplicateReview';
+import { duplicateCoverageHref, duplicateToolsHref, versionsToolsHref } from './library';
 import type { LibraryRoot, SeriesLocation } from './library';
 import { censorshipOptions, colorOptions, EditReleaseTags, ReleaseSelectionActions, ReleaseTagSummary, SelectReleaseCheckbox,
   useReleaseSelection } from './ReleaseTagsEditor';
@@ -42,6 +43,13 @@ export function VersionsTool({ roots, series, version, onSignedOut, onChanged }:
   const params = new URLSearchParams(query);
   if (root && !series) params.set('root', root);
   return <>
+    {series && <div className="grid min-w-0 gap-2">
+      <ActionLink variant="secondary" className="justify-self-start" href={duplicateCoverageHref(series)}>Open full series coverage</ActionLink>
+      <div className="surface overflow-hidden">
+        <DuplicateReview key={series.rootId + series.seriesKey} {...series} version={version}
+          onSignedOut={onSignedOut} onChanged={onChanged} showInventory={false} />
+      </div>
+    </div>}
     <form onSubmit={applyFilters} className="surface grid grid-cols-1 items-end gap-3 p-4 sm:grid-cols-2 lg:grid-cols-3">
       <SearchField name="search" aria-label="Search release versions" placeholder="Series or file name" maxLength={160} />
       <label className="grid gap-1">Language code<input name="language" maxLength={35} pattern="[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*" placeholder="en" /></label>
