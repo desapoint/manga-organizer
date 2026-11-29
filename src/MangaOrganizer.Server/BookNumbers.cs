@@ -27,6 +27,41 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
 
     public static bool IsNumber(string value) => PlainNumber().IsMatch(value);
 
+    public static string[]? ExpandChapters(string[]? values)
+    {
+        const int limit = 500;
+        if (values is null || values.Length > limit) return null;
+        var chapters = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        bool Add(string chapter)
+        {
+            if (seen.Add(chapter)) chapters.Add(chapter);
+            return chapters.Count <= limit;
+        }
+
+        foreach (var value in values)
+        {
+            if (value is null) return null;
+            var label = value.Trim();
+            if (IsNumber(label))
+            {
+                if (!Add(Canonical(label))) return null;
+                continue;
+            }
+            var range = WholeNumberRange().Match(label);
+            if (!range.Success) return null;
+            var first = int.Parse(range.Groups[1].Value, CultureInfo.InvariantCulture);
+            var last = int.Parse(range.Groups[2].Value, CultureInfo.InvariantCulture);
+            if (last < first || last - first + 1 > limit) return null;
+            for (var number = first; number <= last; number++)
+            {
+                if (!Add(number.ToString(CultureInfo.InvariantCulture))) return null;
+            }
+        }
+        return chapters.ToArray();
+    }
+
     public static string Canonical(string value)
     {
         var parts = value.Split('.', 2);
@@ -59,6 +94,9 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
 
     [GeneratedRegex(@"^[0-9]{1,6}(?:\.[0-9]{1,6})?$", RegexOptions.CultureInvariant)]
     private static partial Regex PlainNumber();
+
+    [GeneratedRegex(@"^([0-9]{1,6})\s*[-–—]\s*([0-9]{1,6})$", RegexOptions.CultureInvariant)]
+    private static partial Regex WholeNumberRange();
 }
 
 internal readonly record struct CoverOrder(decimal Number, decimal Chapter) : IComparable<CoverOrder>

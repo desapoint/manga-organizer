@@ -22,9 +22,10 @@ internal sealed record DoujinFilename(string Title, string? AlternateTitle, stri
         }
 
         var creator = DoujinPatterns.Creator().Match(remaining);
-        var creatorWithReleaseNotes = creator.Groups["creator"].Value.Contains('(') && DoujinPatterns.KnownNotes().IsMatch(remaining);
-        if (!eventPrefix.Success && (!creator.Success || !order.Success && !creatorWithReleaseNotes)) return null;
+        if (!eventPrefix.Success && !creator.Success) return null;
         if (creator.Success) remaining = remaining[creator.Length..];
+        if (!eventPrefix.Success && !order.Success && SeriesSuggestions.IsNumberOnlyRelease(remaining) &&
+            !DoujinPatterns.KnownNotes().IsMatch(remaining)) return null;
 
         var notes = new List<string>();
         var suffix = DoujinPatterns.Annotation().Match(remaining);
@@ -114,7 +115,7 @@ internal static partial class DoujinPatterns
     [GeneratedRegex(@"^\[(?<creator>[^\[\]]+)\]\s*", Options)]
     internal static partial Regex Creator();
 
-    [GeneratedRegex(@"[\[(](?:English|Japanese|French|Spanish|German|Korean|Chinese|Portuguese|RAW|DL Version|Colorized)[\])]", Options)]
+    [GeneratedRegex(@"[\[(](?:English|Japanese|French|Spanish|German|Korean|Chinese|Portuguese|en|ja|fr|es|de|ko|zh|pt|RAW|Digital|DL Version|Colorized|Oneshot)[\])]", Options)]
     internal static partial Regex KnownNotes();
 
     [GeneratedRegex(@"\s*(?:\[(?<note>[^\[\]]+)\]|\{(?<note>[^{}]+)\}|=(?<note>[^=]+)=|\((?<note>[^()]+)\))$", Options)]

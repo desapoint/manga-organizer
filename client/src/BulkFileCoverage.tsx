@@ -165,7 +165,7 @@ export function BulkCoverageRow({ file, editor }: { file: CoverageFile; editor: 
           disabled={disabled} onChange={event => editor.update(file, 'volume', event.target.value)} />
       </label>
       <label className="grid min-w-0 gap-1 text-sm">Chapters
-        <input aria-label={`Chapters for ${relativePath}`} maxLength={7500} placeholder="1, 1.5, 2"
+        <input aria-label={`Chapters for ${relativePath}`} maxLength={7500} placeholder="1-12, 5.5"
           value={draft?.chapters ?? editable.chapters.join(', ')} disabled={disabled}
           onChange={event => editor.update(file, 'chapters', event.target.value)} />
       </label>

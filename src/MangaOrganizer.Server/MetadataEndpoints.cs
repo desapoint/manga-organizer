@@ -156,7 +156,7 @@ internal static class MetadataEndpoints
             if (!IsContentId(change.ContentId) || NormalizeCoverage(change.Volume, change.Chapters) is not { } labels ||
                 change.WholeVolume && (labels.Volume.Length == 0 || labels.Chapters.Length != 0))
             {
-                return Results.BadRequest(new { message = "Use individual numeric chapter labels, such as 1, 1.5, and 2." });
+                return Results.BadRequest(new { message = InvalidCoverage });
             }
 
             return store.SaveCoverage(root, seriesKey.ToLowerInvariant(), change.ContentId!.ToLowerInvariant(),
@@ -182,7 +182,7 @@ internal static class MetadataEndpoints
                     !seen.Add(change.ContentId!))
                     return Results.BadRequest();
                 if (NormalizeCoverage(change.Volume, change.Chapters) is not { } labels)
-                    return Results.BadRequest(new { message = "Use individual numeric chapter labels, such as 1, 1.5, and 2." });
+                    return Results.BadRequest(new { message = InvalidCoverage });
 
                 edits.Add(new(change.FileId!.ToLowerInvariant(), change.ContentId!.ToLowerInvariant(), change.SeriesKey.ToLowerInvariant(),
                     revision.ToLowerInvariant(), labels.Volume, labels.Chapters));
@@ -192,14 +192,14 @@ internal static class MetadataEndpoints
         }).WithMetadata(new RequestSizeLimitAttribute(8 * 1024 * 1024));
     }
 
+    private const string InvalidCoverage = "Use chapter numbers or ascending whole-number ranges, such as 1-12, 5.5. Enter up to 500 chapters.";
+
     private static (string Volume, string[] Chapters)? NormalizeCoverage(string? input, string[]? chapters)
     {
         var volume = input?.Trim() ?? "";
-        if (volume.Length > 0 && !BookNumbers.IsNumber(volume) || chapters is not { Length: <= 500 } ||
-            chapters.Any(chapter => chapter is null || !BookNumbers.IsNumber(chapter))) return null;
+        if (volume.Length > 0 && !BookNumbers.IsNumber(volume) || BookNumbers.ExpandChapters(chapters) is not { } expanded) return null;
 
-        return (volume.Length == 0 ? "" : BookNumbers.Canonical(volume),
-            chapters.Select(BookNumbers.Canonical).Distinct(StringComparer.Ordinal).ToArray());
+        return (volume.Length == 0 ? "" : BookNumbers.Canonical(volume), expanded);
     }
 
     private static string? EmptyAsNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

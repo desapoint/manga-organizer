@@ -17,9 +17,9 @@ import { ActionLink, Button, PageHeader, SectionHeader } from './ui';
 
 export type CatalogView = FolderRole | 'settings' | 'overview' | 'collections' | 'tools';
 
-export function Catalog({ view, title, section, onSignedOut, series, tools, children }: {
+export function Catalog({ view, title, section, onSignedOut, series, intakeSeries, tools, children }: {
   view: CatalogView; title: string; section: string; onSignedOut: () => void; series?: SeriesLocation | null;
-  tools: ReturnType<typeof toolsLocation>; children?: ReactNode;
+  intakeSeries?: SeriesLocation | null; tools: ReturnType<typeof toolsLocation>; children?: ReactNode;
 }) {
   const [roots, setRoots] = useState<LibraryRoot[] | null>(null);
   const [selectedId, setSelectedId] = useState('');
@@ -30,7 +30,8 @@ export function Catalog({ view, title, section, onSignedOut, series, tools, chil
 
   const catalogView = view === 'library' || view === 'import';
   const visibleRoots = catalogView ? roots?.filter(root => root.kind === view || root.kind === 'both') : [];
-  const selected = visibleRoots?.find(root => root.id === selectedId) ?? visibleRoots?.[0];
+  const selected = intakeSeries ? visibleRoots?.find(root => root.id === intakeSeries.rootId)
+    : visibleRoots?.find(root => root.id === selectedId) ?? visibleRoots?.[0];
   const folderOptions = visibleRoots?.map(root => ({ value: root.id, label: root.name || root.path, description: root.name ? root.path : undefined })) ?? [];
   const rootId = selected?.id;
   const inventoryVersion = roots?.map(root => `${root.id}:${root.lastScannedAt}`).join('|');
@@ -104,6 +105,9 @@ export function Catalog({ view, title, section, onSignedOut, series, tools, chil
       <PageHeader id="catalog-heading" section={section} title={title} />
       {rootsError && <p role="alert" className="error">{rootsError}</p>}
       {!roots && !rootsError && <p role="status">Loading library folders…</p>}
+      {roots && intakeSeries && !selected && <div className="action-row">
+        <p className="m-0">This Import folder is unavailable.</p><ActionLink variant="secondary" href="#intake">Back to Import</ActionLink>
+      </div>}
       {view === 'overview' && roots && <Overview roots={roots} onSignedOut={onSignedOut} />}
       {view === 'collections' && <Collections version={inventoryVersion ?? ''} onSignedOut={onSignedOut} />}
       {view === 'settings' && roots && (
@@ -127,7 +131,10 @@ export function Catalog({ view, title, section, onSignedOut, series, tools, chil
             </div>
             <div className="catalog-controls">
               <Select className="flex-[1_1_13rem]" label={folderTitle} hideLabel
-                value={selected.id} options={folderOptions} onChange={setSelectedId} />
+                value={selected.id} options={folderOptions} onChange={id => {
+                  setSelectedId(id);
+                  if (intakeSeries) window.location.hash = '#intake';
+                }} />
               <div className="action-row">
                 {paused || scanActive ? <>
                   {paused ? <Button icon={Play} aria-label="Resume scan" title="Resume scan" disabled={controlPending}
@@ -148,7 +155,8 @@ export function Catalog({ view, title, section, onSignedOut, series, tools, chil
               onSignedOut={onSignedOut} onChanged={() => setRefresh(value => value + 1)} />
             <ActionLink variant="secondary" href={organizeToolsHref(selected.id)} className="justify-self-start">Organize intake in Tools</ActionLink>
           </>}
-          <CatalogInventory key={`${view}:${selected.id}`} rootId={selected.id} version={`${inventoryVersion}:${refresh}`}
+          <CatalogInventory key={`${view}:${selected.id}:${intakeSeries?.seriesKey ?? ''}`} rootId={selected.id}
+            focusSeriesKey={intakeSeries?.seriesKey} version={`${inventoryVersion}:${refresh}`}
             onSignedOut={onSignedOut} scanComplete={selected.lastScannedAt !== null} intake={view === 'import'} rootPath={selected.path}
             hasCovers={selected.hasCovers} coverVersion={`${selected.lastScannedAt ?? ''}:${refresh}`}
             managedFolders={selected.managed && view === 'import' ? [selected] : []}

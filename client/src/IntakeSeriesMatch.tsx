@@ -2,6 +2,7 @@ import { Check, ExternalLink } from 'lucide-react';
 import { useState } from 'react';
 import { getCsrfToken } from './api';
 import type { Series } from './CatalogInventory';
+import { intakeSeriesHref } from './library';
 import { CoverImage, SeriesCover, SeriesCoverDialog } from './SeriesCover';
 import { AniListSearchAction, MetadataDescription, MetadataStatus } from './SeriesInfo';
 import type { Metadata } from './SeriesInfo';
@@ -44,7 +45,7 @@ export function IntakeSeriesMatch({ series, coverVersion, onSignedOut, onSaved }
     try {
       if (await confirmMatch(review, onSignedOut, await getCsrfToken())) {
         setDetails(null);
-        notify('success', `Linked ${series.title} to AniList.`);
+        notify('success', `Linked ${series.title} to AniList.`, intakeSeriesHref(review.rootId, review.key));
         onSaved();
       }
     } catch (reason) {
@@ -74,7 +75,7 @@ export function IntakeSeriesMatch({ series, coverVersion, onSignedOut, onSaved }
       </Button>}
     </div>
     <div className="intake-series-search">
-      <AniListSearchAction rootId={series.rootId} seriesKey={series.key} title={series.title} lookupTitle={series.lookupTitle} iconOnly
+      <AniListSearchAction rootId={series.rootId} seriesKey={series.key} title={series.title} lookupTitle={series.lookupTitle} iconOnly intake
         reviewFiles={series.reviewFiles} disabled={saving} onAssigningChange={setAssigning} onChange={onSaved} onSignedOut={onSignedOut} />
     </div>
     {details?.aniList && <IntakeMatchDialog series={details} match={details.aniList} coverVersion={coverVersion} busy={busy}
@@ -128,20 +129,25 @@ export function ReviewIntakeMatches({ series, onSignedOut, onSaved, onClose }: O
   async function apply() {
     setBusy(true);
     const errors: string[] = [];
-    let saved = 0;
+    const saved: Series[] = [];
     try {
       const token = await getCsrfToken();
       for (const item of series.filter(item => selected.includes(item.key))) {
         try {
           if (!await confirmMatch(item, onSignedOut, token)) break;
-          saved++;
+          saved.push(item);
         } catch (reason) {
           const message = reason instanceof Error ? reason.message : 'Could not confirm match.';
           errors.push(`${item.title} · ${message}`);
         }
       }
-      if (saved) {
-        notify('success', `${saved} series linked to AniList.`);
+      if (saved.length) {
+        if (saved.length === 1 && saved[0]) {
+          const item = saved[0];
+          notify('success', `Linked ${item.title} to AniList.`, intakeSeriesHref(item.rootId, item.key));
+        } else {
+          notify('success', `${saved.length} series linked to AniList.`);
+        }
         onSaved();
       }
     } catch {
@@ -149,7 +155,7 @@ export function ReviewIntakeMatches({ series, onSignedOut, onSaved, onClose }: O
     } finally {
       const [firstError] = errors;
       if (firstError) notify('error', errors.length === 1 ? firstError : `${errors.length} matches could not be confirmed. ${firstError}`);
-      if (saved || !errors.length) onClose();
+      if (saved.length || !errors.length) onClose();
       setBusy(false);
     }
   }
