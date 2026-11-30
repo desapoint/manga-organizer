@@ -13,6 +13,7 @@ internal static class LibraryEndpoints
         var library = api.MapGroup("/library/roots").RequireAuthorization();
         library.MapSeriesMetadata();
         library.MapFileCoverage();
+        library.MapIntakeNaming();
         library.MapSeriesCovers();
         library.MapChapterEditions();
         api.MapCollections();
@@ -58,7 +59,7 @@ internal static class LibraryEndpoints
         });
 
         library.MapGet("/{id:guid}/files", (Guid id, int? offset, int? limit, string? seriesKey, string? search, string? volume,
-            string? view, bool? includeCoverage, bool? suggestCoverage, string[]? fileIds, LibraryStore store) =>
+            string? view, bool? includeCoverage, bool? suggestCoverage, string[]? fileIds, string? sort, LibraryStore store) =>
         {
             if (!store.TryGetRoot(id, out _))
             {
@@ -67,12 +68,13 @@ internal static class LibraryEndpoints
             if (!IsValidPage(offset, limit) || !IsCatalogView(view) || (seriesKey is not null && !IsSeriesKey(seriesKey)) || search is { Length: > 160 } ||
                 (volume is not null && (seriesKey is null || !BookNumbers.IsNumber(volume))) ||
                 fileIds is { Length: > ManagedFileOperations.MaxBatchItems } ||
-                fileIds?.Any(file => file.Length != 32 || !file.All(char.IsAsciiHexDigit)) == true)
+                fileIds?.Any(file => file.Length != 32 || !file.All(char.IsAsciiHexDigit)) == true ||
+                (sort is not null && (sort != "added" || view != "library")))
             {
                 return Results.BadRequest();
             }
             return Results.Ok(store.ReadFiles(id, offset ?? 0, limit ?? 50, seriesKey?.ToLowerInvariant(), search?.Trim() ?? "",
-                volume is null ? null : BookNumbers.Canonical(volume), view, includeCoverage == true, suggestCoverage == true, fileIds));
+                volume is null ? null : BookNumbers.Canonical(volume), view, includeCoverage == true, suggestCoverage == true, fileIds, sort));
         });
 
         library.MapGet("/{id:guid}/series/{key}/release-folders", (Guid id, string key, string? view, LibraryStore store) =>
@@ -89,7 +91,8 @@ internal static class LibraryEndpoints
 
             var query = context.Request.Query;
             var filters = SeriesFilters.FromInput(search, coverOnly == true, query["includeTag"], query["excludeTag"]);
-            return IsValidPage(offset, limit) && IsCatalogView(view) && filters is not null && sort is null or "title" or "recent" or "files" &&
+            return IsValidPage(offset, limit) && IsCatalogView(view) && filters is not null &&
+                ((sort is null or "title" or "recent" or "files") || (sort == "added" && view == "library")) &&
                 (seriesKey is null || IsSeriesKey(seriesKey))
                 ? Results.Ok(store.ReadSeries(id, offset ?? 0, limit ?? 50, filters, sort, seriesKey?.ToLowerInvariant(), view: view))
                 : Results.BadRequest();

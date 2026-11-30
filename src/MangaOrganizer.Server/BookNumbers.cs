@@ -27,6 +27,12 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
 
     public static bool IsNumber(string value) => PlainNumber().IsMatch(value);
 
+    public static bool IsChapter(string value) => IsNumber(value) || value.Length <= 80 && NamedChapter().IsMatch(value)
+        && !value.Any(char.IsControl);
+
+    public static string ChapterLabel(string value) => IsNumber(value) ? Canonical(value) :
+        string.Join(' ', value.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
     public static string[]? ExpandChapters(string[]? values)
     {
         const int limit = 500;
@@ -44,9 +50,9 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
         {
             if (value is null) return null;
             var label = value.Trim();
-            if (IsNumber(label))
+            if (IsChapter(label))
             {
-                if (!Add(Canonical(label))) return null;
+                if (!Add(ChapterLabel(label))) return null;
                 continue;
             }
             var range = WholeNumberRange().Match(label);
@@ -70,6 +76,9 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
         var fraction = parts.Length == 2 ? parts[1].TrimEnd('0') : "";
         return fraction.Length == 0 ? whole : whole + "." + fraction;
     }
+
+    [GeneratedRegex(@"^(?:[0-9]{1,7}(?:\.[0-9]{1,6})?(?:[a-z]|\s+part\s+[0-9]{1,4})|(?:extra|bonus|special|prologue|epilogue|interlude|side story|afterword)(?:[ :.-][\p{L}\p{N} .’'&:()!-]*)?)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex NamedChapter();
 
     private static string? Find(Regex pattern, string value, bool useRangeStart)
     {

@@ -2,6 +2,7 @@ import { ExternalLink, Eye, EyeOff, Link2, Search, Save, Undo2, Unlink2 } from '
 import { useEffect, useId, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { AniListComparison } from './AniListComparison';
+import { ChapterMappingEditor } from './ChapterMappingEditor';
 import type { ComparisonFile } from './AniListComparison';
 import { getCsrfToken } from './api';
 import { linkedSeriesAction, ROOTS_URL } from './library';
@@ -57,7 +58,7 @@ export type Details = {
   readableVolumes: string[];
   volumeReading: { volume: string; contentId: string; releaseCount: number }[];
   chapters: { volume: string | null; chapter: string; contentId: string | null; readableFiles: number; completed: boolean;
-    preferredContentId?: string; missing?: boolean; title?: string }[];
+    preferredContentId?: string; missing?: boolean; title?: string; mapped?: boolean }[];
   reading: { contentId: string; relativePath: string; pageIndex: number | null; pageCount: number | null; hasFinishedFile: boolean } | null;
 };
 
@@ -606,6 +607,8 @@ export function SeriesInfo({ onChange, suggestion, actions, reviewFiles, lookupT
       {details && <MetadataDialogAction {...context} intake metadata={metadata} suggestion={suggestion} reviewFiles={reviewFiles}
         lookupTitle={lookupTitle} onChange={onChange} />}
       {actions}
+      <ChapterMappingEditor rootId={context.rootId} seriesKey={context.seriesKey}
+        version={context.version} onSignedOut={context.onSignedOut} />
     </div>
   </section>;
 }

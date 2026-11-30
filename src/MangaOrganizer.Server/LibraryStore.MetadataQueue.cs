@@ -5,8 +5,9 @@ using Microsoft.Data.Sqlite;
 namespace MangaOrganizer.Server;
 
 internal sealed record MetadataProposal(MetadataMatch Match, string? MatchingTitle);
+internal sealed record MetadataQueueProposal(SeriesMetadata Match, string? MatchingTitle);
 internal sealed record MetadataQueueItem(Guid RootId, string SeriesKey, string Title, bool HasCover, bool Queued, string? Revision,
-    IReadOnlyList<MetadataProposal>? Candidates, string? Message, bool ConflictingMetadata, bool PagePriority, IReadOnlyList<SeriesFileReview> ReviewFiles)
+    IReadOnlyList<MetadataQueueProposal>? Candidates, string? Message, bool ConflictingMetadata, bool PagePriority, IReadOnlyList<SeriesFileReview> ReviewFiles)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LookupTitle => DoujinFilename.LookupOverride(Title);
@@ -97,7 +98,8 @@ internal sealed partial class LibraryStore
         using var rows = command.ExecuteReader();
         while (rows.Read())
         {
-            var candidates = ReadText(rows, 6) is { } json ? JsonSerializer.Deserialize<MetadataProposal[]>(json) : null;
+            var candidates = ReadText(rows, 6) is { } json ? JsonSerializer.Deserialize<MetadataProposal[]>(json)?
+                .Select(proposal => new MetadataQueueProposal(proposal.Match.ToMetadata(), proposal.MatchingTitle)).ToArray() : null;
             items.Add(new(rows.GetGuid(0), rows.GetString(1), rows.GetString(2), rows.GetBoolean(3), rows.GetBoolean(4),
                 ReadText(rows, 5), candidates, ReadText(rows, 7), rows.GetBoolean(8), rows.GetBoolean(9), JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(10)) ?? []));
         }
@@ -200,6 +202,8 @@ internal sealed partial class LibraryStore
         var match = JsonSerializer.Deserialize<MetadataProposal[]>(json)?.FirstOrDefault(item => item.Match.ProviderId == providerId)?.Match;
         if (match is null) return null;
         var saved = WriteMetadata(command, match.ToMetadata(), linkOnly: true, scoped: reviewFiles is not null);
+        AddWorkKey(command, root);
+        RecordChapterIdentities(database, command, GroupWorkKeys);
         transaction.Commit();
         return saved;
     }

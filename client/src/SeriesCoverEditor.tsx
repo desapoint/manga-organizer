@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { getCsrfToken } from './api';
-import { CoverImage } from './SeriesCover';
+import { CoverPreview, ProviderCoverPreview } from './SeriesCover';
 import { Button } from './ui';
 
 type Choice = { id: string; label: string };
@@ -66,7 +66,7 @@ export function SeriesCoverEditor({ url, published, onSaved, onSignedOut }: {
   return <div className="grid gap-3 py-2">
     {options && <>
       <div className="flex flex-wrap items-center gap-3">
-        <CoverImage src={url + '/cover?revision=' + revision} className="h-24 w-16 rounded-md" title="Current series cover" />
+        <CoverPreview src={url + '/cover?revision=' + revision} className="h-24 w-16 rounded-md" title="Current series" />
         <div className="min-w-0 flex-1">
           <p className="m-0 text-sm font-semibold">Current series cover</p>
           <p className="m-0 text-sm text-muted wrap-anywhere">{options.preferredLabel ?? 'Automatic cover'}</p>
@@ -75,16 +75,17 @@ export function SeriesCoverEditor({ url, published, onSaved, onSignedOut }: {
           onClick={() => void saveCover('cover-preference', null)}>Use automatic cover</Button>}
       </div>
       {(options.aniListCoverUrl || options.items.length > 0) && <ul className="m-0 grid list-none gap-2 p-0 sm:grid-cols-2" role="list" aria-label="Available covers">
-        {options.aniListCoverUrl && offset === 0 && <li>
+        {options.aniListCoverUrl && offset === 0 && <li className="flex min-w-0 items-center gap-2">
+          <ProviderCoverPreview src={options.aniListCoverUrl} title="Series" className="h-14 w-10 rounded" />
           <Button variant="secondary" align="start" className="max-w-full whitespace-normal text-start"
             disabled={busy} onClick={() => void saveCover('cover-preference', { useProvider: true })}>
-            <CoverImage src={options.aniListCoverUrl} className="h-14 w-10 shrink-0 rounded" /> Use AniList cover
+            Use AniList cover
           </Button>
         </li>}
-        {options.items.map(choice => <li key={choice.id} className="min-w-0">
+        {options.items.map(choice => <li key={choice.id} className="flex min-w-0 items-center gap-2">
+          <CoverPreview src={url + '/cover-options/' + choice.id + scope} title={choice.label} className="h-14 w-10 rounded" />
           <Button variant="secondary" align="start" className="max-w-full whitespace-normal text-start"
             disabled={busy} onClick={() => void saveCover('cover-preference', { candidateId: choice.id })}>
-            <CoverImage src={url + '/cover-options/' + choice.id + scope} className="h-14 w-10 shrink-0 rounded" />
             <span className="min-w-0 wrap-anywhere">{choice.label}</span>
           </Button>
         </li>)}

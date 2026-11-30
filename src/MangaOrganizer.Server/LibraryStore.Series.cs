@@ -61,7 +61,7 @@ internal sealed partial class LibraryStore
         command.ExecuteNonQuery();
     }
 
-    private static string SeriesQuery(string? view = null, bool review = false)
+    private static string SeriesQuery(string? view = null, bool review = false, bool sortByAdded = false)
     {
         var published = view == "library";
         var files = review ? """
@@ -73,7 +73,8 @@ internal sealed partial class LibraryStore
             SELECT f.root_id, f.series_key, MIN(COALESCE(f.series_title, f.relative_path)) AS path_title, COUNT(*) AS file_count,
                 MAX(f.series_title IS NOT NULL) AS suggested, MAX(f.modified_at) AS latest,
                 EXISTS(SELECT 1 FROM library_series_cover cover WHERE cover.root_id = f.root_id AND cover.series_key = f.series_key) AS has_cover,
-        """ + " " + SharedSeriesId + " AS linked_metadata" + files + """
+        """ + " " + SharedSeriesId + " AS linked_metadata"
+            + (sortByAdded ? ", MAX(" + LibraryAddedAt + ")" : ", NULL") + " AS latest_addition" + files + """
 
             FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
             LEFT JOIN content_metadata cm ON cm.content_id = f.content_id
@@ -86,7 +87,7 @@ internal sealed partial class LibraryStore
             GROUP BY f.root_id, f.series_key
         ), local_series AS (
             SELECT g.root_id, g.series_key, m.provider_details, m.manual_tags, COALESCE(m.manual_tags, m.provider_details -> '$.Tags') AS tags, COALESCE(m.title, g.path_title) AS title, g.path_title, m.alternate_title, m.alternate_titles, g.file_count,
-                g.suggested AND m.id IS NULL AS suggested, g.latest, g.has_cover AS has_local_cover, g.has_cover OR EXISTS(
+                g.suggested AND m.id IS NULL AS suggested, g.latest, g.latest_addition, g.has_cover AS has_local_cover, g.has_cover OR EXISTS(
                     SELECT 1 FROM series_cover_preference pref
                     WHERE pref.series_id = m.id
                 ) AS has_cover, m.id IS NOT NULL AS has_metadata,
@@ -104,12 +105,14 @@ internal sealed partial class LibraryStore
             , published_members AS (
                 SELECT s.*, MIN(series_key) OVER cohort AS library_key,
                     SUM(file_count) OVER cohort AS library_count, MAX(latest) OVER cohort AS library_latest,
+                    MAX(latest_addition) OVER cohort AS library_latest_addition,
                     MIN(CASE WHEN has_cover THEN series_key END) OVER cohort AS cover_key
                 FROM local_series s
                 WINDOW cohort AS (PARTITION BY root_id, shared_work, CASE WHEN shared_work IS NULL THEN series_key END)
             ), folder_series AS (
                 SELECT root_id, series_key, tags, title, library_count AS file_count,
-                    suggested, library_latest AS latest, cover_key IS NOT NULL AS has_cover, has_metadata, cover_key
+                    suggested, library_latest AS latest, library_latest_addition AS latest_addition,
+                    cover_key IS NOT NULL AS has_cover, has_metadata, cover_key
                 FROM published_members WHERE series_key = library_key AND ($seriesKey IS NULL OR EXISTS(
                     SELECT 1 FROM published_members member WHERE member.root_id = published_members.root_id
                         AND member.library_key = published_members.library_key AND member.series_key = $seriesKey))
@@ -153,7 +156,7 @@ internal sealed partial class LibraryStore
                     WHERE i.collection_id = $collection AND member.root_id = candidate.root_id AND member.library_key = candidate.series_key))
                 """ : " AND " + TitleMatch("candidate") + " AND " + collectionMatch);
         var includeMatches = view is "all" or "attention" or "association" or "series" or "metadata" or "cover" or "close" or "ready" or "transfer-blocked";
-        var query = SeriesQuery(view, review: includeMatches);
+        var query = SeriesQuery(view, review: includeMatches, sortByAdded: sort == "added");
         command.CommandText = query + " SELECT COUNT(*)" + filter;
         command.Parameters.AddWithValue("$id", (object?)id ?? DBNull.Value);
         command.Parameters.AddWithValue("$seriesKey", (object?)seriesKey ?? DBNull.Value);
@@ -172,7 +175,13 @@ internal sealed partial class LibraryStore
                 """;
             lookupQueued = (long)command.ExecuteScalar()! != 0;
         }
-        var order = sort switch { "recent" => "latest DESC, ", "files" => "file_count DESC, ", _ => "" };
+        var order = sort switch
+        {
+            "recent" => "latest DESC, ",
+            "files" => "file_count DESC, ",
+            "added" => "latest_addition DESC, ",
+            _ => ""
+        };
         const string matchFields = """
             , alternate_title, kind, summary, status, total_chapters, total_volumes, provider_id, provider_details,
                 (SELECT revision FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),

@@ -69,6 +69,8 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$volume", volume);
         command.Parameters.AddWithValue("$chapter", chapter);
         command.Parameters.AddWithValue("$owner", owner);
+        if (FindChapterMapping(command) is { } canonical)
+            return CanonicalChapterReleases(command, canonical, published);
         command.CommandText = "WITH covered AS (" + ScopedGroupCoverage(published) + """
             )
             SELECT f.content_id, MIN(f.relative_path), f.extension, p.page_index, p.page_count, 0,
@@ -143,6 +145,22 @@ internal sealed partial class LibraryStore
             ON CONFLICT(owner_id, work_key, volume, chapter) DO UPDATE SET completed = excluded.completed;
             """;
         var changed = command.ExecuteNonQuery() == 1;
+        if (changed) RecordChapterIdentities(database, command, GroupWorkKeys);
+        if (changed && FindChapterMapping(command) is { } canonical)
+        {
+            command.Parameters.AddWithValue("$canonical", canonical);
+            command.CommandText = """
+                INSERT INTO chapter_completion(owner_id, work_key, volume, chapter, completed)
+                SELECT $owner, chapter.work_key, chapter.volume, chapter.label, $completed
+                FROM canonical_chapter chapter LEFT JOIN canonical_chapter_mapping mapping ON mapping.source_id = chapter.id
+                WHERE chapter.source = '' AND COALESCE(mapping.target_id, chapter.id) = $canonical
+                    AND chapter.work_key IN (
+                """ + GroupWorkKeys + """
+                )
+                ON CONFLICT(owner_id, work_key, volume, chapter) DO UPDATE SET completed = excluded.completed;
+                """;
+            command.ExecuteNonQuery();
+        }
         transaction.Commit();
         return changed;
     }
@@ -158,24 +176,33 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$volume", volume);
         command.Parameters.AddWithValue("$chapter", chapter);
         command.Parameters.AddWithValue("$owner", owner);
+        var mapped = FindChapterMapping(command);
         if (contentId is null)
         {
+            command.Parameters.AddWithValue("$canonical", (object?)mapped ?? DBNull.Value);
             command.CommandText = """
                 DELETE FROM preferred_chapter_release WHERE owner_id = $owner AND work_key IN (
                 """ + " " + GroupWorkKeys + """
-                ) AND volume = $volume AND chapter = $chapter;
+                ) AND (volume = $volume AND chapter = $chapter OR EXISTS(
+                    SELECT 1 FROM canonical_chapter reference
+                    LEFT JOIN canonical_chapter_mapping mapping ON mapping.source_id = reference.id
+                    WHERE reference.source = '' AND reference.work_key = preferred_chapter_release.work_key
+                        AND reference.volume = preferred_chapter_release.volume AND reference.label = preferred_chapter_release.chapter
+                        AND COALESCE(mapping.target_id, reference.id) = $canonical));
                 """;
             command.ExecuteNonQuery();
             transaction.Commit();
             return true;
         }
 
+        var mappedRelease = mapped is not null && CanonicalChapterReleases(command, mapped, published).Any(file => file.ContentId == contentId);
+        command.Parameters.AddWithValue("$mappedRelease", mappedRelease);
         command.Parameters.AddWithValue("$content", contentId);
         command.CommandText = "WITH covered AS (" + ScopedGroupCoverage(published) + """
             )
             INSERT INTO preferred_chapter_release(owner_id, work_key, volume, chapter, content_id)
             SELECT $owner, $work, $volume, $chapter, $content
-            WHERE EXISTS(SELECT 1 FROM covered c JOIN library_file f ON f.content_id = c.content_id
+            WHERE $mappedRelease OR EXISTS(SELECT 1 FROM covered c JOIN library_file f ON f.content_id = c.content_id
                 WHERE c.content_id = $content AND c.volume = $volume AND c.chapter = $chapter
                     AND f.root_id = $root AND
             """ + " " + GroupSeriesKeys + """
@@ -185,6 +212,7 @@ internal sealed partial class LibraryStore
             ON CONFLICT(owner_id, work_key, volume, chapter) DO UPDATE SET content_id = excluded.content_id;
             """;
         var saved = command.ExecuteNonQuery() == 1;
+        if (saved) RecordChapterIdentities(database, command, GroupWorkKeys);
         transaction.Commit();
         return saved;
     }
@@ -319,6 +347,7 @@ internal sealed partial class LibraryStore
             INSERT INTO edition_volume_release(manifest_id, content_id) SELECT $manifest, value FROM json_each($releases);
             """;
         command.ExecuteNonQuery();
+        RecordChapterIdentities(database, command, GroupWorkKeys);
         transaction.Commit();
         return true;
     }

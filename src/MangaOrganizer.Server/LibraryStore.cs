@@ -8,14 +8,16 @@ internal sealed record LibraryRoot(Guid Id, string Path);
 internal sealed record LibraryRootStatus(Guid Id, string Path, string State, long FileCount,
     DateTimeOffset? LastAttemptAt, DateTimeOffset? LastScannedAt, long SkippedLinks, string? Name, string Kind, bool HasCovers,
     bool Managed, ScanSnapshot? ScanProgress = null, Guid? IntakeTargetId = null, ScanSnapshot? LastScan = null,
-    ScanLookupProgress? MetadataProgress = null);
+    ScanLookupProgress? MetadataProgress = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int IntakeRuleCount = 0);
 internal sealed record ScanLookupProgress(long Total, long Completed);
 internal sealed record CatalogEntry(string Id, string RelativePath, string Extension, long Size, DateTimeOffset ModifiedAt,
     string? ContentId, string? Sha256, long? IndexedLocations, string? Volume, string? Chapter, bool HasCover,
     string? SeriesCoverKey, string? SeriesTitle, bool HasSeriesMetadata, string SeriesKey, bool AssociationConfirmed, bool HasSeriesSuggestion,
     DoujinFilename? FilenameEvidence, string? IntakePath,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LookupTitle = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FileCoverageState? Coverage = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FileCoverageState? Coverage = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? IntakeDestinationId = null);
 internal sealed record CatalogPage<T>(long Total, IReadOnlyList<T> Items,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool LookupQueued = false);
 
@@ -86,7 +88,8 @@ internal sealed partial class LibraryStore
                             AND NOT EXISTS (SELECT 1 FROM series_metadata_binding binding WHERE binding.root_id = jobs.root_id
                                 AND binding.series_key = jobs.series_key)
                         GROUP BY candidate.series_key HAVING COUNT(DISTINCT (
-                            SELECT link.metadata_id FROM content_metadata link WHERE link.content_id = candidate.content_id)) = 0)))
+                            SELECT link.metadata_id FROM content_metadata link WHERE link.content_id = candidate.content_id)) = 0))),
+                (SELECT COUNT(*) FROM library_intake_rule rules WHERE rules.root_id = r.id)
             FROM library_folder f JOIN library_root r ON r.id = f.root_id
             LEFT JOIN library_intake_target route ON route.source_root = f.root_id
             LEFT JOIN library_scan_checkpoint checkpoint ON checkpoint.root_id = r.id AND r.state IN ('paused', 'stopped')
@@ -103,13 +106,13 @@ internal sealed partial class LibraryStore
                 ScanProgress: row.IsDBNull(13) ? null : JsonSerializer.Deserialize<ScanSnapshot>(row.GetString(13)),
                 IntakeTargetId: row.IsDBNull(11) ? null : row.GetGuid(11),
                 LastScan: row.IsDBNull(12) ? null : JsonSerializer.Deserialize<ScanSnapshot>(row.GetString(12)),
-                MetadataProgress: row.GetInt64(14) == 0 ? null : new(row.GetInt64(14), row.GetInt64(15))));
+                MetadataProgress: row.GetInt64(14) == 0 ? null : new(row.GetInt64(14), row.GetInt64(15)), IntakeRuleCount: row.GetInt32(16)));
         }
         return result;
     }
 
     public CatalogPage<CatalogEntry> ReadFiles(Guid id, int offset, int limit, string? seriesKey, string search, string? volume, string? view,
-        bool includeCoverage = false, bool suggestCoverage = false, string[]? fileIds = null)
+        bool includeCoverage = false, bool suggestCoverage = false, string[]? fileIds = null, string? sort = null)
     {
         includeCoverage |= suggestCoverage;
         using var database = OpenCoverDatabase();
@@ -146,6 +149,7 @@ internal sealed partial class LibraryStore
 
             LEFT JOIN series_metadata m ON m.id = COALESCE(linked.id, binding.metadata_id)
             """;
+        var namingPattern = view == "library" ? null : ReadIntakeNaming(command) ?? IntakeNaming.DefaultPattern;
         var searchFilter = $"""
              AND ($search = '' OR title_contains(f.relative_path, $search) OR title_contains(COALESCE(f.series_title, ''), $search)
                 OR title_contains(COALESCE(m.title, ''), $search) OR {AlternateTitleSearch("m")})
@@ -167,11 +171,19 @@ internal sealed partial class LibraryStore
             + ", " + FinishedOneShot + ", json_extract(m.provider_details, '$.StartYear'), " + InferredFileVolume + ", " + AssignedFileChapters
             + (includeCoverage ? ", c.manual_volume, " + InferredFileChapters : "")
             + (suggestCoverage ? ", m.title, m.alternate_titles, f.series_title" : "")
-            + " " + sources + scope + " ORDER BY f.relative_path LIMIT $limit OFFSET $offset;";
+            + (namingPattern is null ? "" : """
+                ,
+                (SELECT json_array(tag.language, tag.color, tag.censorship, tag.edition_name, tag.group_name)
+                    FROM release_tag tag WHERE tag.content_id = f.content_id) AS intake_release_tags,
+                """ + IntakeDestination + " AS intake_destination")
+            + " " + sources + scope + " ORDER BY " + (sort == "added" ? LibraryAddedAt + " DESC, " : "")
+            + "f.relative_path LIMIT $limit OFFSET $offset;";
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
         var items = new List<CatalogEntry>(limit);
         using var rows = command.ExecuteReader();
+        var releaseTagsColumn = namingPattern is null ? -1 : rows.GetOrdinal("intake_release_tags");
+        var destinationColumn = namingPattern is null ? -1 : rows.GetOrdinal("intake_destination");
         while (rows.Read())
         {
             var verified = !rows.IsDBNull(5);
@@ -189,10 +201,12 @@ internal sealed partial class LibraryStore
                     ReadText(rows, 24), ReadAlternateTitles(rows, 25), ReadText(rows, 26)) };
             }
             string? intakePath = null;
-            if (view != "library" && confirmed && rows.GetBoolean(17) && title is not null)
+            if (namingPattern is not null && confirmed && rows.GetBoolean(17) && title is not null)
             {
+                var fields = ReadText(rows, releaseTagsColumn) is { } json ? JsonSerializer.Deserialize<string?[]>(json)! : new string?[5];
                 intakePath = IntakeNaming.PathFor(path, title, ReadInt(rows, 19), volumeHint ?? ReadText(rows, 20),
-                    chapterHint, assigned, rows.GetBoolean(18));
+                    chapterHint, assigned, rows.GetBoolean(18), namingPattern,
+                    new(fields[0], fields[1] ?? "unknown", fields[2] ?? "unknown", fields[3], fields[4], 0));
             }
 
             // The stored assignment takes precedence over the scanned filename.
@@ -208,7 +222,8 @@ internal sealed partial class LibraryStore
                 verified ? rows.GetString(5) : null, verified ? rows.GetString(6) : null, verified ? rows.GetInt64(7) : null,
                 volumeHint, chapterHint, rows.GetBoolean(10), ReadText(rows, 11), title,
                 hasMetadata, rows.GetString(14), confirmed, rows.GetBoolean(16),
-                view == "library" ? null : DoujinFilename.Parse(Path.GetFileNameWithoutExtension(path)), intakePath, lookupTitle, coverage));
+                view == "library" ? null : DoujinFilename.Parse(Path.GetFileNameWithoutExtension(path)), intakePath, lookupTitle, coverage,
+                destinationColumn < 0 || rows.IsDBNull(destinationColumn) ? null : rows.GetGuid(destinationColumn)));
         }
         return new(total, items);
     }
@@ -370,8 +385,11 @@ internal sealed partial class LibraryStore
                                 excluded.series_title, excluded.volume_hint, excluded.chapter_hint, excluded.scan_stamp,
                                 excluded.scan_chapters, excluded.scan_chapter_source);
                 INSERT OR IGNORE INTO file_association_review(file_id, content_id)
-                SELECT f.id, f.content_id FROM scan_renamed_review moved JOIN library_file f ON f.root_id = $id
-                    AND f.relative_path = moved.relative_path AND f.content_id = moved.content_id;
+                SELECT f.id, f.content_id FROM scan_renamed_file moved JOIN library_file f ON f.root_id = $id
+                    AND f.relative_path = moved.relative_path AND f.content_id = moved.content_id WHERE moved.reviewed;
+                INSERT OR IGNORE INTO library_addition(file_id, content_id, added_at)
+                SELECT f.id, f.content_id, moved.added_at FROM scan_renamed_file moved JOIN library_file f ON f.root_id = $id
+                    AND f.relative_path = moved.relative_path AND f.content_id = moved.content_id WHERE NOT moved.reviewed;
                 DELETE FROM import_file_split WHERE EXISTS (
                     SELECT 1 FROM library_file f WHERE f.id = import_file_split.file_id AND f.root_id = $id
                         AND f.content_id IS NOT import_file_split.content_id);
@@ -423,6 +441,8 @@ internal sealed partial class LibraryStore
             command.Parameters.AddWithValue("$skipped", skippedLinks);
             command.Parameters.AddWithValue("$scan", JsonSerializer.Serialize(scan.Snapshot() with { Phase = "complete" }));
             command.ExecuteNonQuery();
+            RecordLibraryAdditions(command, "f.root_id = $id");
+            RecordChapterIdentities(database, command, "SELECT DISTINCT work_key FROM chapter_location_work WHERE root_id = $id");
         }
         command.CommandText = "DELETE FROM library_scan_checkpoint WHERE root_id = $id;";
         command.ExecuteNonQuery();

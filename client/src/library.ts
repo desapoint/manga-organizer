@@ -51,6 +51,7 @@ export type LibraryRoot = {
   lastScan: ScanSnapshot | null;
   metadataProgress?: { total: number; completed: number } | null;
   intakeTargetId: string | null;
+  intakeRuleCount?: number;
 };
 
 export function intakeTargetFor(source: LibraryRoot, folders: LibraryRoot[]) {
@@ -60,6 +61,11 @@ export function intakeTargetFor(source: LibraryRoot, folders: LibraryRoot[]) {
 export function canTransferTo(source: LibraryRoot, target: LibraryRoot | undefined): target is LibraryRoot {
   return !!target && source.id !== target.id && source.managed && target.managed &&
     !scanIsActive(source) && !scanIsActive(target) && source.state !== 'unavailable' && target.state !== 'unavailable';
+}
+
+export function availableIntakeDestinations(source: LibraryRoot, folders: LibraryRoot[]) {
+  return folders.filter(folder => folder.kind !== 'import' && canTransferTo(source, folder) &&
+    (!!source.intakeRuleCount || folder.id === source.intakeTargetId));
 }
 
 export function scanIsActive(root: LibraryRoot) {

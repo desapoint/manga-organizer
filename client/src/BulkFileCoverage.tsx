@@ -151,7 +151,7 @@ export function useBulkFileCoverage(rootId: string, published: boolean, onSigned
 export function BulkCoverageRow({ file, editor }: { file: CoverageFile; editor: ReturnType<typeof useBulkFileCoverage> }) {
   const { coverage, contentId, relativePath } = file;
   const draft = contentId ? editor.drafts?.get(contentId) : undefined;
-  const editable = coverage && !coverage.multipleVolumes ? coverage : null;
+  const editable = coverage;
   const disabled = editor.busy || editor.suggesting;
   return <li className="grid min-w-0 items-end gap-2.5 border-b border-line px-4 py-3 last:border-b-0
     @[40rem]:grid-cols-[minmax(0,1fr)_7rem_minmax(10rem,1fr)]">
@@ -170,7 +170,7 @@ export function BulkCoverageRow({ file, editor }: { file: CoverageFile; editor: 
           onChange={event => editor.update(file, 'chapters', event.target.value)} />
       </label>
     </> : <p className="m-0 text-sm text-muted @[40rem]:col-span-2">
-      {coverage?.multipleVolumes ? 'This file has chapters assigned across multiple volumes.' : 'Content identity unavailable.'}
+      Content identity unavailable.
     </p>}
   </li>;
 }

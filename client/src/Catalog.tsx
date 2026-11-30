@@ -5,7 +5,7 @@ import { getCsrfToken } from './api';
 import { IntakeTransfer } from './BatchOrganizer';
 import { CatalogInventory, SeriesPage } from './CatalogInventory';
 import { Collections } from './Collections';
-import { canTransferTo, hasPendingScanLookups, intakeTargetFor, organizeToolsHref, ROOTS_URL, scanIsActive } from './library';
+import { availableIntakeDestinations, hasPendingScanLookups, organizeToolsHref, ROOTS_URL, scanIsActive } from './library';
 import type { FolderRole, LibraryRoot, SeriesLocation, toolsLocation } from './library';
 import { LibrarySettings } from './LibrarySettings';
 import { Overview } from './Overview';
@@ -117,7 +117,6 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
   if (tools) return <ToolsHub route={tools} roots={roots} version={`${inventoryVersion}:${refresh}`} onSignedOut={onSignedOut}
     onChanged={() => setRefresh(value => value + 1)} />;
 
-  const intakeTarget = view === 'import' && selected && roots ? intakeTargetFor(selected, roots) : undefined;
   const folderTitle = view === 'import' ? 'Import folder' : 'Library folder';
   const paused = selected?.state === 'paused';
   const scanActive = selected && scanIsActive(selected);
@@ -182,9 +181,7 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
             onSignedOut={onSignedOut} scanComplete={selected.lastScannedAt !== null} intake={view === 'import'} rootPath={selected.path}
             hasCovers={selected.hasCovers} coverVersion={`${selected.lastScannedAt ?? ''}:${refresh}`}
             managedFolders={selected.managed && view === 'import' ? [selected] : []}
-            intakeTarget={canTransferTo(selected, intakeTarget) ? intakeTarget : undefined}
-            transferStatus={view === 'import' ? selected.id === intakeTarget?.id ? 'in-place' : !intakeTarget ? 'missing-target'
-              : canTransferTo(selected, intakeTarget) ? 'available' : 'unavailable' : undefined}
+            intakeDestinations={view === 'import' && roots ? availableIntakeDestinations(selected, roots) : undefined}
             onQuickScan={view === 'import' && !scanPending && !scanActive && !paused ? () => void scanRequest('quick') : undefined}
             onInventoryChanged={() => setRefresh(value => value + 1)} />
         </>

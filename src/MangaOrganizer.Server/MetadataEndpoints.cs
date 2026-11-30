@@ -192,14 +192,28 @@ internal static class MetadataEndpoints
         }).WithMetadata(new RequestSizeLimitAttribute(8 * 1024 * 1024));
     }
 
-    private const string InvalidCoverage = "Use chapter numbers or ascending whole-number ranges, such as 1-12, 5.5. Enter up to 500 chapters.";
+    private const string InvalidCoverage = "Enter up to 500 chapter labels, such as 1-12, 5.5, Extra: Afterword or 2:7 for volume 2, chapter 7.";
 
-    private static (string Volume, string[] Chapters)? NormalizeCoverage(string? input, string[]? chapters)
+    private static (string Volume, SeriesChapter[] Chapters)? NormalizeCoverage(string? input, string[]? chapters)
     {
         var volume = input?.Trim() ?? "";
-        if (volume.Length > 0 && !BookNumbers.IsNumber(volume) || BookNumbers.ExpandChapters(chapters) is not { } expanded) return null;
-
-        return (volume.Length == 0 ? "" : BookNumbers.Canonical(volume), expanded);
+        if (volume.Length > 0 && !BookNumbers.IsNumber(volume) || chapters is null || chapters.Length > 500) return null;
+        if (volume.Length > 0) volume = BookNumbers.Canonical(volume);
+        var assignments = new HashSet<SeriesChapter>();
+        foreach (var entry in chapters)
+        {
+            if (entry is null) return null;
+            var pieces = entry.Split(':', 2, StringSplitOptions.TrimEntries);
+            var hasVolume = pieces.Length == 2 && BookNumbers.IsNumber(pieces[0]);
+            var assignedVolume = hasVolume ? BookNumbers.Canonical(pieces[0]) : volume;
+            if (BookNumbers.ExpandChapters([hasVolume ? pieces[1] : entry]) is not { } expanded) return null;
+            foreach (var label in expanded)
+            {
+                assignments.Add(new(assignedVolume, label));
+                if (assignments.Count > 500) return null;
+            }
+        }
+        return (volume, assignments.ToArray());
     }
 
     private static string? EmptyAsNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

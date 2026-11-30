@@ -45,6 +45,9 @@ internal static class DatabaseMigrations
         new("0031-series-alternate-titles"),
         new("0032-series-summary-markup"),
         new("0033-alternatives-and-trash"),
+        new("0034-library-additions", (_, command, _) => LibraryStore.InitializeLibraryAdditions(command)),
+        new("0035-intake-naming"),
+        new("0036-canonical-chapters", (database, command, _) => LibraryStore.RecordChapterIdentities(database, command)),
     ];
 
     public static int Apply(string dataDirectory)

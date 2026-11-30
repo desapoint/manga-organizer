@@ -4,7 +4,7 @@ import { AniListComparison } from './AniListComparison';
 import { getCsrfToken } from './api';
 import type { Series } from './CatalogInventory';
 import { linkedSeriesAction } from './library';
-import { CoverImage, ProviderCoverPreview } from './SeriesCover';
+import { ProviderCoverPreview } from './SeriesCover';
 import { AniListSearchAction, MetadataDescription, MetadataStatus } from './SeriesInfo';
 import type { Metadata } from './SeriesInfo';
 import { useToast } from './Toast';
@@ -59,16 +59,18 @@ export function IntakeSeriesMatch({ series, onSignedOut, onSaved }: Props) {
 
   return <>
     <div className="intake-series-match flex min-w-0 items-center">
-      {metadata ? <button type="button" onClick={() => setDetails(series)} aria-label={`AniList details for ${metadata.title}`}
+      {metadata ? <div className="flex min-w-0 w-full items-center gap-2 px-1">
+        <ProviderCoverPreview title={metadata.title} src={metadata.providerDetails?.coverUrl ?? undefined}
+          largeSrc={metadata.providerDetails?.coverLargeUrl ?? undefined} className="intake-series-thumbnail shrink-0" />
+        <button type="button" onClick={() => setDetails(series)} aria-label={`AniList details for ${metadata.title}`}
         title={metadata.title} disabled={saving}
-        className="flex w-full min-w-0 cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-1 py-0 text-start text-ink
+        className="flex flex-1 min-w-0 cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-1 py-1 text-start text-ink
           enabled:hover:bg-nav-hover disabled:cursor-default">
-        <CoverImage src={metadata.providerDetails?.coverUrl ?? undefined} className="intake-series-thumbnail" />
         <span className="min-w-0">
           <strong className="block truncate text-sm">{metadata.title}</strong>
           <span className="block truncate text-xs text-muted">{match.revision ? match.close ? 'Close AniList match' : 'AniList suggestion' : 'Linked to AniList'}</span>
         </span>
-      </button> : series.lookupQueued && <span className="truncate px-1 text-xs text-muted">AniList lookup queued</span>}
+      </button></div> : series.lookupQueued && <span className="truncate px-1 text-xs text-muted">AniList lookup queued</span>}
     </div>
     <div className="intake-series-confirm grid min-w-0 justify-items-end">
       {(match?.revision || saving) && <Button icon={Check} variant="secondary" className="w-full max-w-39 px-2"

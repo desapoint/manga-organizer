@@ -155,7 +155,7 @@ internal sealed partial class LibraryStore
                     OR op.intake_transfer = 1 AND EXISTS (
             """ + " " + IntakeTransferCandidates + """
 
-                        AND f.root_id = op.source_root AND route.target_root = op.target_root
+                        AND f.root_id = op.source_root AND target.root_id = op.target_root
                         AND f.id = op.file_id AND f.content_id = op.content_id AND f.series_key = op.series_key));
             """;
         command.Parameters.AddWithValue("$id", id);
@@ -325,6 +325,7 @@ internal sealed partial class LibraryStore
         {
             RefreshManagedArchiveCover(database, transaction, operation.TargetRoot, operation.SeriesKey);
         }
+        if (publishToCatalog) RecordLibraryAdditions(command, "f.root_id = $root AND f.relative_path = $path AND f.content_id = $content");
         transaction.Commit();
     }
 
