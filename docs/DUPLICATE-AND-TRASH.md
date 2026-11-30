@@ -2,6 +2,10 @@
 
 This specification owns expanded duplicate review and the F34 managed-trash lifecycle. F32 covers classification, F70 owns the review workflow, and F33/F69 provide storage safety and reviewed mutation. Keep the existing exact-copy path until the managed-trash replacement is qualified. [Current file operations](FILE-ORGANIZATION.md)
 
+Exact duplicate review accepts verified ZIP/CBZ and RAR/CBR pairs with compatible coverage. Choosing an intentional alternative records the reason and removes the unchanged release from pending overlap results. Exact-byte findings remain visible. Changes to coverage or release tags reopen the alternative. The batch quarantine preview shows the verified copies, known coverage, language and edition that will remain, and checks that each survivor is outside the batch.
+
+During exact-copy review, choose managed trash to track retention and protection for completed operations. Open **Tools → Organize → Managed trash** to edit retention and restore selected files to their original paths. Recovery copies remain available through the operation journal. Expiration, manual purge and automatic transfers require storage qualification before activation.
+
 ## Findings and persistent alternatives
 
 Derive groups from indexed locations, physical keys, verified content hashes, release and chapter links, and versioned evidence. A group may have several labels and overlapping subgroups. Use reason codes, evidence references and confidence for each relationship. Keep unavailable paths, unresolved mappings and stale analysis visible with their state. Recompute affected findings on scan, release edit and coverage correction.

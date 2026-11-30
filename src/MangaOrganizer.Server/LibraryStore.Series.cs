@@ -6,15 +6,35 @@ using Microsoft.Data.Sqlite;
 namespace MangaOrganizer.Server;
 
 internal sealed record CatalogAniList(SeriesMetadata Metadata, string? Revision, bool Close);
+internal sealed record LibrarySeriesLocation(Guid RootId, string SeriesKey);
 internal sealed record CatalogSeries(Guid RootId, string Key, string Title, long FileCount, bool Suggested, bool HasCover, bool HasMetadata,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CatalogAniList? AniList = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool LookupQueued = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CoverSeriesKey = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LookupTitle = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SeriesFileReview>? ReviewFiles = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SeriesFileReview>? ReviewFiles = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HasLocalCover = false);
 
 internal sealed partial class LibraryStore
 {
+    public LibrarySeriesLocation? FindPublishedSeries(Guid root, string seriesKey)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, seriesKey);
+        command.CommandText = "SELECT " + MetadataIdForGroup;
+        if (command.ExecuteScalar() is not string metadataId) return null;
+        command.Parameters.AddWithValue("$metadataId", metadataId);
+        command.CommandText = """
+            SELECT f.root_id, f.series_key FROM library_file f JOIN content_metadata cm ON cm.content_id = f.content_id
+            WHERE cm.metadata_id = $metadataId
+            """ + " " + LibraryVisibility + """
+
+            ORDER BY (f.root_id = $root) DESC, (f.series_key = $series) DESC, f.root_id, f.series_key LIMIT 1;
+            """;
+        using var reader = command.ExecuteReader();
+        return reader.Read() ? new(reader.GetGuid(0), reader.GetString(1)) : null;
+    }
     internal static void InitializeSeries(SqliteConnection database, SqliteCommand command)
     {
         command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('library_file') WHERE name = 'series_key';";
@@ -66,7 +86,7 @@ internal sealed partial class LibraryStore
             GROUP BY f.root_id, f.series_key
         ), local_series AS (
             SELECT g.root_id, g.series_key, m.provider_details, m.manual_tags, COALESCE(m.manual_tags, m.provider_details -> '$.Tags') AS tags, COALESCE(m.title, g.path_title) AS title, g.path_title, m.alternate_title, m.alternate_titles, g.file_count,
-                g.suggested AND m.id IS NULL AS suggested, g.latest, g.has_cover OR EXISTS(
+                g.suggested AND m.id IS NULL AS suggested, g.latest, g.has_cover AS has_local_cover, g.has_cover OR EXISTS(
                     SELECT 1 FROM series_cover_preference pref
                     WHERE pref.series_id = m.id
                 ) AS has_cover, m.id IS NOT NULL AS has_metadata,
@@ -132,7 +152,7 @@ internal sealed partial class LibraryStore
                     ON member.root_id = i.root_id AND member.series_key = i.series_key
                     WHERE i.collection_id = $collection AND member.root_id = candidate.root_id AND member.library_key = candidate.series_key))
                 """ : " AND " + TitleMatch("candidate") + " AND " + collectionMatch);
-        var includeMatches = view is "all" or "attention" or "association" or "series" or "metadata" or "cover" or "close";
+        var includeMatches = view is "all" or "attention" or "association" or "series" or "metadata" or "cover" or "close" or "ready" or "transfer-blocked";
         var query = SeriesQuery(view, review: includeMatches);
         command.CommandText = query + " SELECT COUNT(*)" + filter;
         command.Parameters.AddWithValue("$id", (object?)id ?? DBNull.Value);
@@ -158,7 +178,7 @@ internal sealed partial class LibraryStore
                 (SELECT revision FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
                 (SELECT candidates FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
                 COALESCE((SELECT queued FROM metadata_suggestion s WHERE s.series_key = candidate.series_key), 0), can_confirm_match, manual_tags, review_files,
-                alternate_titles, summary_markup
+                alternate_titles, summary_markup, has_local_cover
             """;
         command.CommandText = query + " SELECT root_id, series_key, title, file_count, suggested, has_cover, has_metadata"
             + (includeMatches ? matchFields : ", cover_key") + filter +
@@ -183,7 +203,8 @@ internal sealed partial class LibraryStore
             items.Add(new(rows.GetGuid(0), rows.GetString(1), displayTitle, rows.GetInt64(3), suggested, rows.GetBoolean(5),
                 hasMetadata, matched, includeMatches && rows.GetBoolean(18) && rows.GetBoolean(17),
                 published ? ReadText(rows, 7) : null, lookupTitle,
-                includeMatches ? JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(20)) ?? [] : null));
+                includeMatches ? JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(20)) ?? [] : null,
+                includeMatches && rows.GetBoolean(23)));
         }
 
         return new(total, items, lookupQueued);

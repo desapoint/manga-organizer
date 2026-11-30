@@ -13,6 +13,7 @@ internal sealed partial class LibraryStore
             FROM library_file_numbered f JOIN library_folder folder ON folder.root_id = f.root_id
             WHERE f.content_id IS NOT NULL AND ($root IS NULL OR f.root_id = $root)
                 AND ($series IS NULL OR f.series_key = $series)
+                AND ($scopedFile IS NULL OR f.id = $scopedFile)
         ), chapter_labels AS (
             SELECT f.id, f.root_id, f.series_key, c.chapter, c.volume
             FROM scoped f JOIN content_chapter c ON c.content_id = f.content_id
@@ -57,7 +58,11 @@ internal sealed partial class LibraryStore
           , status_reasons AS (
               SELECT r.id, r.reason FROM reasons r JOIN scoped f ON f.id = r.id
               JOIN review_status s ON s.root_id = f.root_id AND s.series_key = f.series_key AND s.reason = r.reason
-              WHERE s.status = $status
+          WHERE s.status = $status
+              AND ($status <> 'pending' OR r.reason = 'bytes' OR NOT EXISTS (
+                  SELECT 1 FROM release_alternative a WHERE a.content_id = f.content_id AND
+          """ + AlternativeScope + " AND a.evidence = " + AlternativeEvidence + """
+              ))
           ), matching AS (SELECT DISTINCT id FROM status_reasons)
           """);
 
@@ -122,6 +127,7 @@ internal sealed partial class LibraryStore
         command.Transaction = transaction;
         command.Parameters.AddWithValue("$root", (object?)root ?? DBNull.Value);
         command.Parameters.AddWithValue("$series", (object?)series ?? DBNull.Value);
+        command.Parameters.AddWithValue("$scopedFile", DBNull.Value);
         command.Parameters.AddWithValue("$kind", (object?)kind ?? DBNull.Value);
         command.Parameters.AddWithValue("$offset", offset);
         command.Parameters.AddWithValue("$limit", limit);

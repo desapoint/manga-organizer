@@ -2,14 +2,15 @@ import { ArrowRightLeft, History } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
-import { formatSize } from './library';
+import { formatSize, seriesHref } from './library';
 import type { LibraryRoot } from './library';
 import { Select } from './Select';
+import { useToast } from './Toast';
 import { Button, Modal, SectionHeader } from './ui';
 
 const url = '/api/file-operations';
 export type Operation = { id: string; kind: 'move' | 'quarantine'; state: 'planned' | 'applying' | 'completed' | 'restoring' | 'restored' | 'review';
-  source: string; target: string; size: number; sha256: string; recovery: string | null; message: string | null;
+  source: string; target: string; size: number; sha256: string; recovery: string | null; message: string | null; seriesKey: string;
   covers: { source: string; target: string; published: boolean }[] };
 
 const stateLabel: Record<Operation['state'], string> = {
@@ -55,6 +56,7 @@ export function FileMove({ rootId, fileId, relativePath, folders, intakeTarget, 
   intakePath?: string | null;
   onSignedOut: () => void; onApplying: (busy: boolean) => void; onApplied: () => void;
 }) {
+  const notify = useToast();
   const [targetRoot, setTargetRoot] = useState(rootId);
   const [targetPath, setTargetPath] = useState(intakeTarget ? intakePath ?? relativePath : relativePath);
   const [keepBoth, setKeepBoth] = useState(!!intakeTarget);
@@ -85,7 +87,11 @@ export function FileMove({ rootId, fileId, relativePath, folders, intakeTarget, 
     onApplying(true);
     setError('');
     try {
-      if (await postFileOperation('/' + plan.id + '/apply', onSignedOut)) onApplied();
+      const result = await postFileOperation('/' + plan.id + '/apply', onSignedOut);
+      if (result?.state === 'completed') {
+        if (intakeTarget) notify('success', 'Transferred to Library.', { href: seriesHref(intakeTarget.id, result.seriesKey), label: 'Open in Library' });
+        onApplied();
+      }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Check the operation history before retrying.');
       setPlan(null);

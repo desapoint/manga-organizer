@@ -1,9 +1,10 @@
 import { Check, ExternalLink } from 'lucide-react';
 import { useState } from 'react';
+import { AniListComparison } from './AniListComparison';
 import { getCsrfToken } from './api';
 import type { Series } from './CatalogInventory';
-import { intakeSeriesAction } from './library';
-import { CoverImage, SeriesCover, SeriesCoverDialog } from './SeriesCover';
+import { linkedSeriesAction } from './library';
+import { CoverImage, ProviderCoverPreview } from './SeriesCover';
 import { AniListSearchAction, MetadataDescription, MetadataStatus } from './SeriesInfo';
 import type { Metadata } from './SeriesInfo';
 import { useToast } from './Toast';
@@ -31,7 +32,7 @@ async function confirmMatch(series: Series, onSignedOut: () => void, token: stri
   return await response.json() as Metadata;
 }
 
-export function IntakeSeriesMatch({ series, coverVersion, onSignedOut, onSaved }: Props & { coverVersion: string }) {
+export function IntakeSeriesMatch({ series, onSignedOut, onSaved }: Props) {
   const match = series.aniList;
   const metadata = match?.metadata;
   const [details, setDetails] = useState<Series | null>(null);
@@ -46,7 +47,7 @@ export function IntakeSeriesMatch({ series, coverVersion, onSignedOut, onSaved }
       const saved = await confirmMatch(review, onSignedOut, await getCsrfToken());
       if (saved) {
         setDetails(null);
-        notify('success', `Linked ${saved.title} to AniList.`, intakeSeriesAction(review.rootId, review.key));
+        notify('success', `Linked ${saved.title} to AniList.`, linkedSeriesAction(review.rootId, review.key));
         onSaved();
       }
     } catch (reason) {
@@ -79,46 +80,41 @@ export function IntakeSeriesMatch({ series, coverVersion, onSignedOut, onSaved }
       <AniListSearchAction rootId={series.rootId} seriesKey={series.key} title={series.title} lookupTitle={series.lookupTitle} iconOnly intake
         reviewFiles={series.reviewFiles} disabled={saving} onAssigningChange={setAssigning} onChange={onSaved} onSignedOut={onSignedOut} />
     </div>
-    {details?.aniList && <IntakeMatchDialog series={details} match={details.aniList} coverVersion={coverVersion} busy={busy}
+    {details?.aniList && <IntakeMatchDialog series={details} match={details.aniList} busy={busy} onSignedOut={onSignedOut}
       onClose={() => { if (!busy) setDetails(null); }} onConfirm={() => void apply(details)} />}
   </>;
 }
 
-function IntakeMatchDialog({ series, match, coverVersion, busy, onClose, onConfirm }: {
-  series: Series; match: IntakeAniListMatch; coverVersion: string; busy: boolean; onClose: () => void; onConfirm: () => void;
+function IntakeMatchDialog({ series, match, busy, onClose, onConfirm, onSignedOut }: {
+  series: Series; match: IntakeAniListMatch; busy: boolean; onClose: () => void; onConfirm: () => void; onSignedOut: () => void;
 }) {
-  const [coverOpen, setCoverOpen] = useState(false);
+  const [comparing, setComparing] = useState(false);
   const { metadata } = match;
-  const preferredSrc = metadata.providerDetails?.coverUrl ?? undefined;
-  const artwork = { rootId: series.rootId, seriesKey: series.key, available: series.hasCover, preferredSrc,
-    preferredLargeSrc: metadata.providerDetails?.coverLargeUrl ?? undefined, revision: coverVersion };
-  const canEnlarge = !!preferredSrc || series.hasCover;
-  const cover = <SeriesCover {...artwork}
-    className="h-36 max-h-[45dvh] w-24 rounded-lg sm:h-54 sm:w-36 [&_img]:object-top" />;
 
   return <>
     <Modal title={metadata.title} wide onClose={onClose}
       headerClassName="border-b border-line pb-3 sm:pb-4 [&_h2]:wrap-anywhere [&_h2]:text-xl sm:[&_h2]:text-2xl">
       <div className="grid gap-5 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-6">
         <aside aria-label="Cover and publication status" className="grid min-w-0 justify-items-start self-start gap-2.5">
-          {canEnlarge ? <button type="button" aria-label={`Enlarge cover for ${metadata.title}`}
-            className="group block cursor-pointer rounded-lg border-0 bg-transparent p-0" onClick={() => setCoverOpen(true)}>
-            {cover}
-          </button> : cover}
+          <ProviderCoverPreview src={metadata.providerDetails?.coverUrl ?? undefined}
+            largeSrc={metadata.providerDetails?.coverLargeUrl ?? undefined} title={metadata.title}
+            className="h-36 max-h-[45dvh] w-24 rounded-lg sm:h-54 sm:w-36 [&_img]:object-top" />
           {metadata.providerUrl && <ActionLink variant="secondary" icon={ExternalLink} href={metadata.providerUrl}
             target="_blank" rel="noreferrer">Open AniList</ActionLink>}
           <MetadataStatus metadata={metadata} />
         </aside>
         <MetadataDescription metadata={metadata} layout="preview" />
       </div>
-      {match.revision && <footer className="action-row mt-4 justify-end border-t border-line pt-4">
-        {series.reviewFiles && <p className="m-0 text-end text-sm text-muted">
+      <footer className="action-row mt-4 justify-end border-t border-line pt-4">
+        {match.revision && series.reviewFiles && <p className="m-0 text-end text-sm text-muted">
           This confirms {series.reviewFiles.length.toLocaleString()} reviewed {series.reviewFiles.length === 1 ? 'file' : 'files'}.
         </p>}
-        <Button icon={Check} disabled={busy} onClick={onConfirm}>{busy ? 'Confirming…' : 'Confirm match'}</Button>
-      </footer>}
+        <Button variant="secondary" disabled={busy} onClick={() => setComparing(true)}>Compare</Button>
+        {match.revision && <Button icon={Check} disabled={busy} onClick={onConfirm}>{busy ? 'Confirming…' : 'Confirm match'}</Button>}
+      </footer>
     </Modal>
-    {coverOpen && <SeriesCoverDialog {...artwork} title={`${metadata.title} cover`} wide onClose={() => setCoverOpen(false)} />}
+    {comparing && <AniListComparison rootId={series.rootId} seriesKey={series.key} title={series.title}
+      candidate={metadata} onSignedOut={onSignedOut} onClose={() => setComparing(false)} />}
   </>;
 }
 
@@ -146,10 +142,10 @@ export function ReviewIntakeMatches({ series, onSignedOut, onSaved, onClose }: O
       if (saved.length) {
         if (saved.length === 1 && saved[0]) {
           const item = saved[0];
-          notify('success', `Linked ${item.title} to AniList.`, intakeSeriesAction(item.rootId, item.key));
+          notify('success', `Linked ${item.title} to AniList.`, linkedSeriesAction(item.rootId, item.key));
         } else {
           notify('success', `${saved.length} series linked to AniList.`,
-            saved.map(item => intakeSeriesAction(item.rootId, item.key, `Open ${item.title}`)));
+            saved.map(item => linkedSeriesAction(item.rootId, item.key, `Open ${item.title}`)));
         }
         onSaved();
       }

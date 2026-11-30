@@ -156,6 +156,7 @@ export function sameVolume(a: CoverageFile, b: CoverageFile) {
 }
 
 export function matchingCoverage(a: CoverageFile, b: CoverageFile) {
-  return a.format === b.format && a.volume === b.volume &&
+  const format = (extension: string) => extension === 'cbz' ? 'zip' : extension === 'cbr' ? 'rar' : extension;
+  return format(a.format) === format(b.format) && a.volume === b.volume &&
     a.volumeArchive === b.volumeArchive && sameChapterList(a, b);
 }

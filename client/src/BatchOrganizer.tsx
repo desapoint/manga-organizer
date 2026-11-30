@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { postFileOperation } from './FileOperations';
 import type { Operation } from './FileOperations';
-import { canTransferTo, intakeTargetFor, ROOTS_URL } from './library';
+import { canTransferTo, intakeTargetFor, ROOTS_URL, seriesHref } from './library';
 import type { LibraryRoot } from './library';
 import { Select } from './Select';
 import { FileCover } from './SeriesCover';
@@ -13,7 +13,7 @@ type BatchFile = { id: string; contentId: string | null; relativePath: string; s
   volume: string | null; chapter: string | null; hasCover: boolean; seriesCoverKey: string | null; associationConfirmed: boolean;
   intakePath: string | null };
 type Choice = { file: BatchFile; target: string };
-type Preview = { index: number; plan: Operation | null; error: string | null };
+type Preview = { index: number; plan: Operation | null; error: string | null; indexedCopies?: string[] };
 type Result = { id: string; result: Operation | null; error: string | null };
 
 function suggestedPath(file: BatchFile) {
@@ -42,32 +42,50 @@ export function IntakeTransfer({ folders, ...context }: BatchContext & { folders
   </div>;
 }
 
-export function BatchOrganizer({ source, targets, version, onSignedOut, onChanged, seriesKey, intakeTransfer = false }:
-  BatchContext & { targets: LibraryRoot[]; intakeTransfer?: boolean }) {
+type BatchDialogProps = Omit<BatchContext, 'source'> & {
+  source: Pick<LibraryRoot, 'id'>; targets: LibraryRoot[]; onClose: () => void; intakeTransfer: boolean;
+};
+
+export function BatchOrganizer({ selectedIds, source, targets, version, onSignedOut, onChanged, seriesKey, intakeTransfer = false }:
+  Omit<BatchDialogProps, 'onClose' | 'intakeTransfer'> & { intakeTransfer?: boolean; selectedIds?: string[] }) {
   const [opened, setOpened] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [selection, setSelection] = useState<string[]>([]);
+  const dialog = { source, targets, version, onSignedOut, seriesKey, intakeTransfer, onChanged: () => setDirty(true),
+    onClose: () => { setOpened(false); if (dirty) onChanged(); } };
 
   return <>
-    <Button icon={ListChecks} variant="secondary" className="justify-self-start" onClick={() => { setOpened(true); setDirty(false); }}>
-      {intakeTransfer ? 'Review intake transfer' : 'Organize files'}</Button>
-    {opened && <BatchDialog source={source} targets={targets} version={version} onSignedOut={onSignedOut} seriesKey={seriesKey}
-      intakeTransfer={intakeTransfer}
-      onChanged={() => setDirty(true)} onClose={() => { setOpened(false); if (dirty) onChanged(); }} />}
+    <Button icon={ListChecks} variant="secondary" className="justify-self-start"
+      disabled={selectedIds !== undefined && (!selectedIds.length || selectedIds.length > 50)}
+      onClick={() => { setSelection(selectedIds ?? []); setOpened(true); setDirty(false); }}>
+      {selectedIds ? 'Review selected transfers' : intakeTransfer ? 'Review intake transfer' : 'Organize files'}</Button>
+    {selectedIds && selectedIds.length > 50 && <span className="text-sm text-muted">Select up to 50 files for a transfer.</span>}
+    {opened && (selection.length ? <SelectedBatch {...dialog} ids={selection} /> : <BatchDialog {...dialog} />)}
   </>;
 }
 
-function BatchDialog({ source, targets, version, onSignedOut, onChanged, onClose, seriesKey, intakeTransfer }:
-  BatchContext & { targets: LibraryRoot[]; onClose: () => void; intakeTransfer: boolean }) {
+function SelectedBatch({ ids, ...props }: BatchDialogProps & { ids: string[] }) {
+  const params = new URLSearchParams(ids.map(id => ['fileIds', id]));
+  const { page, error, retry } = useInventoryPage<BatchFile>(`${ROOTS_URL}/${props.source.id}/files`, props.version, props.onSignedOut, params);
+  if (page) return <BatchDialog {...props} initialFiles={page.items} missingFiles={ids.length - page.items.length} />;
+  return <Modal title="Review intake transfer" onClose={props.onClose}>
+    {error ? <div className="action-row"><p role="alert">Could not load selected files.</p><Button onClick={retry}>Retry</Button></div>
+      : <p role="status">Loading selected files…</p>}
+  </Modal>;
+}
+
+function BatchDialog({ source, targets, version, onSignedOut, onChanged, onClose, seriesKey, intakeTransfer, initialFiles, missingFiles }:
+  BatchDialogProps & { initialFiles?: BatchFile[]; missingFiles?: number }) {
   const [search, setSearch] = useState('');
   const [targetRoot, setTargetRoot] = useState(targets[0]?.id ?? '');
   const [keepBoth, setKeepBoth] = useState(intakeTransfer);
-  const [choices, setChoices] = useState<Choice[]>([]);
+  const [choices, setChoices] = useState<Choice[]>(() => initialFiles?.map(file => ({ file, target: file.intakePath ?? file.relativePath })) ?? []);
   const [plans, setPlans] = useState<Preview[] | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [results, setResults] = useState<Result[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const files = useInventoryPage<BatchFile>(ROOTS_URL + '/' + source.id + '/files', version, onSignedOut,
+  const files = useInventoryPage<BatchFile>(initialFiles ? '' : ROOTS_URL + '/' + source.id + '/files', version, onSignedOut,
     seriesKey ? { search, seriesKey } : { search });
 
   async function preview() {
@@ -104,6 +122,17 @@ function BatchDialog({ source, targets, version, onSignedOut, onChanged, onClose
     }
   }
 
+  function retryFailures() {
+    const rejected = new Set(plans?.filter(item => item.error || item.plan &&
+      results?.some(result => result.id === item.plan?.id && result.result?.state !== 'completed')).map(item => item.index));
+    setChoices(current => current.filter((_, index) => rejected.has(index)));
+    setPlans(null);
+    setResults(null);
+  }
+
+  const failures = plans?.some(item => item.error || item.plan &&
+    results?.some(result => result.id === item.plan?.id && result.result?.state !== 'completed'));
+
   return <Modal title={intakeTransfer ? 'Review intake transfer' : 'Organize selected files'} wide onClose={() => { if (!busy) onClose(); }}>
     <div className="grid gap-4">
       {error && <p role="alert" className="m-0 text-danger">{error}</p>}
@@ -126,27 +155,33 @@ function BatchDialog({ source, targets, version, onSignedOut, onChanged, onClose
               {plan && !results && <label className="flex items-center gap-2"><input type="checkbox" disabled={busy} checked={selected.includes(plan.id)}
                 onChange={event => setSelected(current => event.target.checked ? [...current, plan.id] : current.filter(id => id !== plan.id))} /> Apply this move</label>}
               {(item.error || result?.error) && <p role="alert" className="m-0 text-sm text-danger">{item.error || result?.error}</p>}
-              {result?.result && <p role="status" className="m-0 text-sm text-positive">Moved · Recovery copy retained</p>}
+              {!!item.indexedCopies?.length && <p className="m-0 text-sm text-warning">The target library has the same indexed bytes at {item.indexedCopies.join(', ')}.</p>}
+              {result?.result?.state === 'completed' && <div className="action-row">
+                <p role="status" className="m-0 text-sm text-positive">Moved · Recovery copy retained</p>
+                {intakeTransfer && <ActionLink variant="secondary" href={seriesHref(targetRoot, result.result.seriesKey)} onClick={onClose}>Open in Library</ActionLink>}
+              </div>}
               {results && plan && !result && <p className="m-0 text-sm text-muted">Skipped</p>}
             </li>;
           })}
         </ul>
         <div className="action-row">
           {!results && <Button disabled={!selected.length || busy} onClick={() => void apply()}>{busy ? 'Applying changes…' : `Apply ${selected.length} selected`}</Button>}
+          {results && failures && <Button disabled={busy} onClick={retryFailures}>Retry failed files</Button>}
           <Button variant="secondary" disabled={busy} onClick={results ? onClose : () => setPlans(null)}>{results ? 'Done' : 'Edit destinations'}</Button>
         </div>
       </> : <>
         <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
-          <SearchField aria-label="Find batch files" placeholder="Find batch files" maxLength={160} value={search}
-            onChange={event => { setSearch(event.target.value); files.setOffset(0); }} />
+          {!initialFiles && <SearchField aria-label="Find batch files" placeholder="Find batch files" maxLength={160} value={search}
+            onChange={event => { setSearch(event.target.value); files.setOffset(0); }} />}
           {intakeTransfer ? <p className="m-0 text-sm">Target library · {targets[0]?.name || targets[0]?.path}</p> :
             <Select label="Destination library" value={targetRoot} onChange={setTargetRoot}
               options={targets.map(root => ({ value: root.id, label: root.name || root.path }))} />}
         </div>
         <label className="flex items-center gap-2"><input type="checkbox" checked={keepBoth} onChange={event => setKeepBoth(event.target.checked)} />
           Keep both on a destination conflict</label>
+        {!!missingFiles && <p role="status">{missingFiles} selected {missingFiles === 1 ? 'file is' : 'files are'} no longer indexed in this folder.</p>}
         {files.error && <div className="action-row"><p role="alert">Could not load files.</p><Button variant="secondary" onClick={files.retry}>Retry</Button></div>}
-        {!files.page && !files.error && <p role="status">Loading files…</p>}
+        {!initialFiles && !files.page && !files.error && <p role="status">Loading files…</p>}
         <ul role="list" className="m-0 grid list-none divide-y divide-line p-0" aria-label="Batch files to organize">
           {files.page?.items.map(file => <li key={file.id} className="flex items-center gap-2 py-1">
             <FileCover rootId={source.id} fileId={file.id} available={file.hasCover} seriesCoverKey={file.seriesCoverKey}

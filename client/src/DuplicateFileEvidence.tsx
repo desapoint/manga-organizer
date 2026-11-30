@@ -5,6 +5,7 @@ import { fileName, filePattern } from './duplicateCoverage';
 import type { CoverageFile } from './duplicateCoverage';
 import { formatSize } from './library';
 import { EditReleaseTags } from './ReleaseTagsEditor';
+import { ReleaseAlternative } from './ReleaseAlternative';
 import { FileCover } from './SeriesCover';
 import { Button } from './ui';
 import { useArchiveEvidence } from './useArchiveEvidence';
@@ -29,7 +30,9 @@ function FileEvidence({ file, color, note, onSignedOut, version, actions }: {
     </div>
     <code className="text-xs text-muted wrap-anywhere">{file.fullPath}</code>
     {note && <p className="m-0 text-xs text-muted">{note}</p>}
-    {file.sha256 && <div className="action-row">{actions}<EditReleaseTags rootId={rootId} fileId={fileId} onSignedOut={onSignedOut} /></div>}
+    {file.sha256 && <div className="action-row">{actions}
+      <ReleaseAlternative rootId={rootId} fileId={fileId} onSignedOut={onSignedOut} />
+      <EditReleaseTags rootId={rootId} fileId={fileId} onSignedOut={onSignedOut} /></div>}
     <details open={Boolean(evidence?.comicInfo.length)} className="border-t border-line">
       <summary className="min-h-9 cursor-pointer py-2 text-xs font-semibold">ComicInfo and indexed hash</summary>
       {evidence?.comicInfo.length ? <dl className="m-0 grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 text-xs">

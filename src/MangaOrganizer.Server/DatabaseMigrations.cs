@@ -44,6 +44,7 @@ internal static class DatabaseMigrations
         new("0030-review-file-associations"),
         new("0031-series-alternate-titles"),
         new("0032-series-summary-markup"),
+        new("0033-alternatives-and-trash"),
     ];
 
     public static int Apply(string dataDirectory)

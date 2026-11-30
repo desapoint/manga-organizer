@@ -18,7 +18,7 @@ import { ActionLink, Button, PageHeader, SectionHeader } from './ui';
 export type CatalogView = FolderRole | 'settings' | 'overview' | 'collections' | 'tools';
 
 export function Catalog({ view, title, section, onSignedOut, series, intakeSeries, tools, children }: {
-  view: CatalogView; title: string; section: string; onSignedOut: () => void; series?: SeriesLocation | null;
+  view: CatalogView; title: string; section: string; onSignedOut: () => void; series?: (SeriesLocation & { linked?: boolean }) | null;
   intakeSeries?: SeriesLocation | null; tools: ReturnType<typeof toolsLocation>; children?: ReactNode;
 }) {
   const [roots, setRoots] = useState<LibraryRoot[] | null>(null);
@@ -26,6 +26,7 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
   const [refresh, setRefresh] = useState(0);
   const [scanPending, setScanPending] = useState(false);
   const [rootsError, setRootsError] = useState('');
+  const [linkedResult, setLinkedResult] = useState<{ key: string; series: SeriesLocation | null; error?: boolean } | null>(null);
   const notify = useToast();
 
   const catalogView = view === 'library' || view === 'import';
@@ -35,6 +36,21 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
   const folderOptions = visibleRoots?.map(root => ({ value: root.id, label: root.name || root.path, description: root.name ? root.path : undefined })) ?? [];
   const rootId = selected?.id;
   const inventoryVersion = roots?.map(root => `${root.id}:${root.lastScannedAt}`).join('|');
+  const linkedKey = series?.linked ? `${series.rootId}/series/${series.seriesKey}` : '';
+
+  useEffect(() => {
+    if (!linkedKey) return;
+    const request = new AbortController();
+    async function load() {
+      const response = await fetch(`${ROOTS_URL}/${linkedKey}/published-location`, { signal: request.signal });
+      if (response.status === 401) return onSignedOut();
+      if (!response.ok) throw new Error();
+      const location = response.status === 204 ? null : await response.json() as SeriesLocation;
+      if (!request.signal.aborted) setLinkedResult({ key: linkedKey, series: location });
+    }
+    void load().catch(() => { if (!request.signal.aborted) setLinkedResult({ key: linkedKey, series: null, error: true }); });
+    return () => request.abort();
+  }, [linkedKey, refresh, onSignedOut]);
 
   useEffect(() => {
     const request = new AbortController();
@@ -86,8 +102,14 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
   }
 
   if (series) {
-    const seriesRoot = roots?.find(root => root.id === series.rootId);
-    return <SeriesPage key={`${series.rootId}/${series.seriesKey}`} {...series} onSignedOut={onSignedOut}
+    if (linkedKey && linkedResult?.key !== linkedKey) return <p role="status">Opening series in Library…</p>;
+    if (linkedKey && linkedResult?.error) return <div className="action-row"><p role="alert">Could not find this series in Library.</p>
+      <Button onClick={() => { setLinkedResult(null); setRefresh(value => value + 1); }}>Retry</Button></div>;
+    const location = (linkedKey && linkedResult?.series) || series;
+    const seriesRoot = roots?.find(root => root.id === location.rootId);
+    const intakePreview = linkedKey ? !linkedResult?.series : seriesRoot?.kind === 'import';
+    return <SeriesPage key={`${location.rootId}/${location.seriesKey}:${intakePreview}:${!!linkedKey}`} {...location} onSignedOut={onSignedOut}
+      intakePreview={intakePreview} openFiles={!!linkedKey}
       version={`${inventoryVersion}:${refresh}`} coverVersion={`${seriesRoot?.lastScannedAt ?? ''}:${refresh}`}
       rootPath={seriesRoot?.path} onInventoryChanged={() => setRefresh(value => value + 1)} />;
   }
@@ -161,6 +183,9 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
             hasCovers={selected.hasCovers} coverVersion={`${selected.lastScannedAt ?? ''}:${refresh}`}
             managedFolders={selected.managed && view === 'import' ? [selected] : []}
             intakeTarget={canTransferTo(selected, intakeTarget) ? intakeTarget : undefined}
+            transferStatus={view === 'import' ? selected.id === intakeTarget?.id ? 'in-place' : !intakeTarget ? 'missing-target'
+              : canTransferTo(selected, intakeTarget) ? 'available' : 'unavailable' : undefined}
+            onQuickScan={view === 'import' && !scanPending && !scanActive && !paused ? () => void scanRequest('quick') : undefined}
             onInventoryChanged={() => setRefresh(value => value + 1)} />
         </>
       )}

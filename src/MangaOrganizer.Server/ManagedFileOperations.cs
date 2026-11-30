@@ -6,7 +6,7 @@ internal sealed record FileOperationRequest(Guid SourceRoot, string? FileId, Gui
     bool KeepBoth = false, bool CopyFolderCovers = false, bool IntakeTransfer = false);
 internal sealed record FileOperationCoverView(string Source, string Target, bool Published);
 internal sealed record FileOperationView(Guid Id, string State, string Source, string Target, long Size, string Sha256,
-    string? Recovery, string? Message, IReadOnlyList<FileOperationCoverView> Covers, string Kind);
+    string? Recovery, string? Message, IReadOnlyList<FileOperationCoverView> Covers, string Kind, string SeriesKey);
 internal sealed class FileOperationException(string message) : Exception(message);
 
 internal sealed partial class ManagedFileOperations(LibraryStore store, string dataDirectory) : IDisposable
@@ -199,6 +199,8 @@ internal sealed partial class ManagedFileOperations(LibraryStore store, string d
         var backup = Backup(operation);
         var sourcePark = ParkPath(original, operation.Id, "original");
         var usableBackup = Matches(backup, operation) ? backup : Matches(sourcePark, operation) ? sourcePark : null;
+        if (usableBackup is null && operation.TrashRetentionDays is not null && !samePathOnDisk && Matches(target, operation))
+            usableBackup = target;
         var removeTarget = operation.State == "completed" && Matches(target, operation);
         if (samePathOnDisk && !removeTarget && PathExists(original.FullName))
         {
@@ -298,7 +300,7 @@ internal sealed partial class ManagedFileOperations(LibraryStore store, string d
             Convert.ToHexStringLower(operation.Sha256), File.Exists(recovery) ? recovery : null, operation.Message,
             operation.Covers.Select(cover => new FileOperationCoverView(Path.Combine(operation.SourceBase, cover.SourcePath),
                 Path.Combine(operation.TargetBase, cover.TargetPath), cover.Published)).ToArray(),
-            operation.QuarantineKeepFile is null ? "move" : "quarantine");
+            operation.QuarantineKeepFile is null ? "move" : "quarantine", operation.SeriesKey);
     }
 
     private static FileInfo Source(FileOperation operation) =>

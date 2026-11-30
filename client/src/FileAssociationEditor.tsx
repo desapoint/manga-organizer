@@ -3,7 +3,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import { PageControls, useInventoryPage } from './CatalogInventory';
-import { intakeSeriesAction } from './library';
+import { linkedSeriesAction } from './library';
 import { useToast } from './Toast';
 import { Button, Modal, SearchField } from './ui';
 
@@ -61,7 +61,7 @@ function AssociationDialog({ rootId, fileId, contentId, seriesKey, relativePath,
       const response = await write(url, 'PUT', { contentId, seriesKey, metadataId: preview.target.id, revision: preview.revision });
       if (response.status === 401) return onSignedOut();
       await ensureSuccess(response);
-      if (intake) notify('success', `Linked file to ${preview.target.title}.`, intakeSeriesAction(rootId, preview.seriesKey));
+      if (intake) notify('success', `Linked file to ${preview.target.title}.`, linkedSeriesAction(rootId, preview.seriesKey));
       onSaved();
     } catch (reason) {
       setPreview(null);

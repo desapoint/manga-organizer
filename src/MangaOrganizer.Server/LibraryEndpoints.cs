@@ -58,19 +58,21 @@ internal static class LibraryEndpoints
         });
 
         library.MapGet("/{id:guid}/files", (Guid id, int? offset, int? limit, string? seriesKey, string? search, string? volume,
-            string? view, bool? includeCoverage, bool? suggestCoverage, LibraryStore store) =>
+            string? view, bool? includeCoverage, bool? suggestCoverage, string[]? fileIds, LibraryStore store) =>
         {
             if (!store.TryGetRoot(id, out _))
             {
                 return Results.NotFound();
             }
             if (!IsValidPage(offset, limit) || !IsCatalogView(view) || (seriesKey is not null && !IsSeriesKey(seriesKey)) || search is { Length: > 160 } ||
-                (volume is not null && (seriesKey is null || !BookNumbers.IsNumber(volume))))
+                (volume is not null && (seriesKey is null || !BookNumbers.IsNumber(volume))) ||
+                fileIds is { Length: > ManagedFileOperations.MaxBatchItems } ||
+                fileIds?.Any(file => file.Length != 32 || !file.All(char.IsAsciiHexDigit)) == true)
             {
                 return Results.BadRequest();
             }
             return Results.Ok(store.ReadFiles(id, offset ?? 0, limit ?? 50, seriesKey?.ToLowerInvariant(), search?.Trim() ?? "",
-                volume is null ? null : BookNumbers.Canonical(volume), view, includeCoverage == true, suggestCoverage == true));
+                volume is null ? null : BookNumbers.Canonical(volume), view, includeCoverage == true, suggestCoverage == true, fileIds));
         });
 
         library.MapGet("/{id:guid}/series/{key}/release-folders", (Guid id, string key, string? view, LibraryStore store) =>
@@ -117,8 +119,12 @@ internal static class LibraryEndpoints
         library.MapGet("/{id:guid}/tags", (Guid id, LibraryStore store) =>
             store.TryGetRoot(id, out _) ? Results.Ok(store.ReadSeriesTags(id)) : Results.NotFound());
 
-        library.MapGet("/{id:guid}/series/{seriesKey}/cover", (Guid id, string seriesKey, bool? highResolution, LibraryStore store, HttpContext context) =>
-            IsSeriesKey(seriesKey) && store.ReadCover(id, seriesKey.ToLowerInvariant(), highResolution == true) is { } cover
+        library.MapGet("/{id:guid}/series/{seriesKey}/published-location", (Guid id, string seriesKey, LibraryStore store) =>
+            !IsSeriesKey(seriesKey) ? Results.BadRequest() : store.FindPublishedSeries(id, seriesKey.ToLowerInvariant()) is { } location
+                ? Results.Ok(location) : Results.NoContent());
+
+        library.MapGet("/{id:guid}/series/{seriesKey}/cover", (Guid id, string seriesKey, bool? highResolution, bool? localOnly, LibraryStore store, HttpContext context) =>
+            IsSeriesKey(seriesKey) && store.ReadCover(id, seriesKey.ToLowerInvariant(), highResolution == true, localOnly == true) is { } cover
                 ? SeriesCoverResult(context, cover) : Results.NotFound());
 
         library.MapGet("/{id:guid}/files/{fileId}/cover", (Guid id, string fileId, LibraryStore store, HttpContext context) =>
@@ -162,7 +168,7 @@ internal static class LibraryEndpoints
     internal static bool IsValidPage(int? offset, int? limit) => offset is not < 0 && limit is not (< 1 or > 100);
     internal static bool IsSeriesKey(string value) => value.Length == 64 && value.All(char.IsAsciiHexDigit);
     private static bool IsCatalogView(string? view) =>
-        view is null or "all" or "library" or "attention" or "unassociated" or "association" or "series" or "metadata" or "cover" or "close";
+        view is null or "all" or "library" or "attention" or "unassociated" or "association" or "series" or "metadata" or "cover" or "close" or "ready" or "transfer-blocked";
 
     private static IResult SeriesCoverResult(HttpContext context, SeriesCoverPicture cover)
     {

@@ -109,7 +109,7 @@ internal sealed partial class LibraryStore
     }
 
     public CatalogPage<CatalogEntry> ReadFiles(Guid id, int offset, int limit, string? seriesKey, string search, string? volume, string? view,
-        bool includeCoverage = false, bool suggestCoverage = false)
+        bool includeCoverage = false, bool suggestCoverage = false, string[]? fileIds = null)
     {
         includeCoverage |= suggestCoverage;
         using var database = OpenCoverDatabase();
@@ -124,6 +124,11 @@ internal sealed partial class LibraryStore
             BindSeriesGroup(command, seriesKey, view == "library");
         }
         var scope = " WHERE f.root_id = $root" + (seriesKey is null ? "" : " AND " + GroupSeriesKeys) + CatalogVisibility(view);
+        if (fileIds is { Length: > 0 })
+        {
+            scope += " AND f.id IN (SELECT lower(value) FROM json_each($fileIds))";
+            command.Parameters.AddWithValue("$fileIds", JsonSerializer.Serialize(fileIds));
+        }
         var volumeCoverage = "";
         if (volume is not null && seriesKey is not null)
         {

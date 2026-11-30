@@ -6,7 +6,11 @@ internal sealed record DuplicateComparison(DuplicateFileView Candidate, string K
     IReadOnlyList<SeriesChapter> Shared, IReadOnlyList<SeriesChapter> SourceOnly, IReadOnlyList<SeriesChapter> CandidateOnly,
     bool CanQuarantineCandidate, string CandidateQuarantineReason);
 internal sealed record DuplicateReview(DuplicateFileView Source, IReadOnlyList<DuplicateComparison> Comparisons, bool CanReviewQuarantine);
-internal sealed record QuarantineRequest(Guid RootId, string? SourceFile, string? KeepFile, Guid? KeepRootId = null);
+internal sealed record QuarantineRequest(Guid RootId, string? SourceFile, string? KeepFile, Guid? KeepRootId = null, int? TrashRetentionDays = null);
+internal sealed record QuarantineBatchRequest(QuarantineRequest[]? Items);
+internal sealed record QuarantineImpact(string RetainedPath, string? Volume, IReadOnlyList<SeriesChapter> Chapters,
+    string? Language, string? Edition);
+internal sealed record QuarantineBatchItem(int Index, FileOperationView? Plan, QuarantineImpact? Impact, string? Error);
 
 internal sealed partial class ManagedFileOperations
 {
@@ -22,20 +26,57 @@ internal sealed partial class ManagedFileOperations
         return new(FileView(source), comparisons, source.Managed && source.State == "complete");
     }
 
-    public FileOperationView PreviewQuarantine(Guid root, string sourceId, Guid keepRoot, string keepId)
+    public FileOperationView PreviewQuarantine(QuarantineRequest request)
     {
-        var (source, keep) = QuarantineFiles(root, sourceId, keepRoot, keepId);
+        var (operation, _) = BuildQuarantinePlan(request);
+        store.RecordFileOperation(operation);
+        return View(operation);
+    }
+
+    public IReadOnlyList<QuarantineBatchItem> PreviewQuarantineBatch(IReadOnlyList<QuarantineRequest> requests)
+    {
+        var removed = requests.Select(request => request.SourceFile).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string?>(StringComparer.OrdinalIgnoreCase);
+        var result = new List<QuarantineBatchItem>(requests.Count);
+        for (var index = 0; index < requests.Count; index++)
+        {
+            var request = requests[index];
+            if (!seen.Add(request.SourceFile) || removed.Contains(request.KeepFile))
+            {
+                result.Add(new(index, null, null, "Choose a retained copy outside the selected files and select each source once."));
+                continue;
+            }
+            try
+            {
+                var (operation, keep) = BuildQuarantinePlan(request);
+                var tags = store.ReadStoredRelease(keep.RootId, keep.FileId)?.Tags;
+                var impact = new QuarantineImpact(Path.Combine(keep.RootPath, keep.RelativePath), keep.VolumeHint, keep.Coverage,
+                    tags?.Language, tags?.Edition);
+                store.RecordFileOperation(operation);
+                result.Add(new(index, View(operation), impact, null));
+            }
+            catch (Exception error) when (error is FileOperationException or IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                result.Add(new(index, null, null, error is FileOperationException ? error.Message : "The source or retained file could not be verified."));
+            }
+        }
+        return result;
+    }
+
+    private (FileOperation Operation, DuplicateFile Keep) BuildQuarantinePlan(QuarantineRequest request)
+    {
+        var root = request.RootId;
+        var (source, keep) = QuarantineFiles(root, request.SourceFile!.ToLowerInvariant(), request.KeepRootId ?? root, request.KeepFile!.ToLowerInvariant());
         VerifyExactCopy(source, keep);
         var id = Guid.NewGuid();
         var targetPath = QuarantineDirectory + "/" + id.ToString("N") + ".recovery";
         var operation = new FileOperation(id, "planned", root, root, source.RootPath, source.RootPath,
             source.RelativePath, targetPath, source.FileId, source.ContentId, source.Size, source.Sha256, source.SeriesKey,
             source.SeriesTitle, source.VolumeHint, source.ChapterHint, null, [], keep.FileId, keep.RelativePath,
-            QuarantineKeepRoot: keep.RootId, QuarantineKeepBase: keep.RootPath);
+            QuarantineKeepRoot: keep.RootId, QuarantineKeepBase: keep.RootPath, TrashRetentionDays: request.TrashRetentionDays);
         ValidateRoots(operation);
         ValidateTargetParents(Target(operation), operation.TargetBase);
-        store.RecordFileOperation(operation);
-        return View(operation);
+        return (operation, keep);
     }
 
     private (DuplicateFile Source, DuplicateFile Keep) QuarantineFiles(Guid root, string sourceId, Guid keepRoot, string keepId)
@@ -107,13 +148,15 @@ internal sealed partial class ManagedFileOperations
         }
 
         var matchingAssignments = source.VolumeHint == candidate.VolumeHint && source.ChapterHint == candidate.ChapterHint &&
-            source.Format == candidate.Format && sourceOnly.Length == 0 && candidateOnly.Length == 0;
+            ArchiveFormat(source.Format) == ArchiveFormat(candidate.Format) && sourceOnly.Length == 0 && candidateOnly.Length == 0;
         var sourceBlock = QuarantineBlock(source, candidate, sourceIdentity, matchingAssignments);
         var candidateBlock = QuarantineBlock(candidate, source, candidateIdentity, matchingAssignments);
         const string verified = "Both files have equal indexed hashes and the same chapter coverage. Quarantine preview checks both files again.";
         return new(FileView(candidate), kind, sourceBlock is null, sourceBlock ?? verified, shared, sourceOnly, candidateOnly,
             candidateBlock is null, candidateBlock ?? verified);
     }
+
+    private static string ArchiveFormat(string extension) => extension switch { "cbz" => "zip", "cbr" => "rar", _ => extension };
 
     private static string? QuarantineBlock(DuplicateFile source, DuplicateFile keep, PhysicalFile identity, bool matchingAssignments)
     {

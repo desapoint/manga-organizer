@@ -2,7 +2,7 @@ namespace MangaOrganizer.Server;
 
 internal sealed record BatchPreviewRequest(FileOperationRequest?[]? Items);
 internal sealed record BatchApplyRequest(Guid[]? Ids);
-internal sealed record BatchPreviewItem(int Index, FileOperationView? Plan, string? Error);
+internal sealed record BatchPreviewItem(int Index, FileOperationView? Plan, string? Error, IReadOnlyList<string>? IndexedCopies = null);
 internal sealed record BatchApplyItem(Guid Id, FileOperationView? Result, string? Error);
 
 internal sealed partial class ManagedFileOperations
@@ -48,7 +48,8 @@ internal sealed partial class ManagedFileOperations
             else if (plans[index] is { } operation)
             {
                 store.RecordFileOperation(operation);
-                results[index] = new(index, View(operation), null);
+                results[index] = new(index, View(operation), null, operation.IntakeTransfer
+                    ? store.ReadIndexedCopies(operation.TargetRoot, operation.ContentId) : null);
             }
         }
         return results;
@@ -57,9 +58,21 @@ internal sealed partial class ManagedFileOperations
     public async Task<IReadOnlyList<BatchApplyItem>> ApplyBatch(IReadOnlyList<Guid> ids, CancellationToken cancellationToken)
     {
         var items = new List<BatchApplyItem>(ids.Count);
+        var planned = ids.Select(store.ReadFileOperation).OfType<FileOperation>().Where(operation => operation.State == "planned").ToArray();
+        var removed = planned.Select(operation => operation.FileId).ToHashSet(StringComparer.Ordinal);
+        var conflictingSurvivors = planned.Select(operation => operation.QuarantineKeepFile).OfType<string>()
+            .Where(removed.Contains).ToHashSet(StringComparer.Ordinal);
+        var conflicts = planned.Where(operation => conflictingSurvivors.Contains(operation.FileId)
+            || operation.QuarantineKeepFile is { } keep && conflictingSurvivors.Contains(keep))
+            .Select(operation => operation.Id).ToHashSet();
         foreach (var id in ids)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (conflicts.Contains(id))
+            {
+                items.Add(new(id, null, "The batch includes a retained copy. Choose a survivor outside the selected files and preview again."));
+                continue;
+            }
             try
             {
                 var result = await Run(id, false, cancellationToken);

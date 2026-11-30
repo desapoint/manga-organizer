@@ -9,7 +9,7 @@ internal sealed record FileOperation(Guid Id, string State, Guid SourceRoot, Gui
     string SourcePath, string TargetPath, string FileId, string ContentId, long Size, byte[] Sha256, string SeriesKey,
     string? SeriesTitle, string? Volume, string? Chapter, string? Message, FileOperationCover[] Covers,
     string? QuarantineKeepFile = null, string? QuarantineKeepPath = null, bool IntakeTransfer = false,
-    Guid? QuarantineKeepRoot = null, string? QuarantineKeepBase = null);
+    Guid? QuarantineKeepRoot = null, string? QuarantineKeepBase = null, int? TrashRetentionDays = null);
 internal sealed record FileOperationCover(string SourcePath, string TargetPath, long Size, byte[] Sha256, bool Published = false);
 
 internal sealed partial class LibraryStore
@@ -17,7 +17,7 @@ internal sealed partial class LibraryStore
     private const string OperationColumns = """
         id, state, source_root, target_root, source_base, target_base, source_path, target_path,
         file_id, content_id, size, sha256, series_key, series_title, volume_hint, chapter_hint, message,
-        cover_plan, quarantine_keep_file, quarantine_keep_path, intake_transfer, quarantine_keep_root, quarantine_keep_base
+        cover_plan, quarantine_keep_file, quarantine_keep_path, intake_transfer, quarantine_keep_root, quarantine_keep_base, trash_retention_days
         """;
 
     public ManagedFile? ReadManagedFile(Guid root, string fileId)
@@ -97,10 +97,10 @@ internal sealed partial class LibraryStore
             INSERT INTO file_operation(id, state, source_root, target_root, source_base, target_base, source_path,
                 target_path, file_id, content_id, size, sha256, series_key, series_title, volume_hint, chapter_hint,
                 created_at, updated_at, cover_plan, quarantine_keep_file, quarantine_keep_path, intake_transfer,
-                quarantine_keep_root, quarantine_keep_base)
+                quarantine_keep_root, quarantine_keep_base, trash_retention_days)
             VALUES($id, 'planned', $sourceRoot, $targetRoot, $sourceBase, $targetBase, $sourcePath,
                 $targetPath, $file, $content, $size, $sha256, $series, $title, $volume, $chapter, $now, $now,
-                $covers, $keepFile, $keepPath, $intake, $keepRoot, $keepBase);
+                $covers, $keepFile, $keepPath, $intake, $keepRoot, $keepBase, $retention);
             """;
         command.Parameters.AddWithValue("$id", operation.Id);
         command.Parameters.AddWithValue("$sourceRoot", operation.SourceRoot);
@@ -121,6 +121,7 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$intake", operation.IntakeTransfer);
         command.Parameters.AddWithValue("$keepRoot", (object?)operation.QuarantineKeepRoot ?? DBNull.Value);
         command.Parameters.AddWithValue("$keepBase", (object?)operation.QuarantineKeepBase ?? DBNull.Value);
+        command.Parameters.AddWithValue("$retention", (object?)operation.TrashRetentionDays ?? DBNull.Value);
         command.ExecuteNonQuery();
     }
 
@@ -311,6 +312,14 @@ internal sealed partial class LibraryStore
             """;
         command.ExecuteNonQuery();
         if (sidecar is not null) UpsertManagedCover(database, transaction, root, operation.SeriesKey, sidecar);
+        if (!restore && operation.TrashRetentionDays is { } days)
+        {
+            var now = DateTimeOffset.UtcNow;
+            command.Parameters.AddWithValue("$added", now);
+            command.Parameters.AddWithValue("$expires", days == 0 ? DBNull.Value : now.AddDays(days));
+            command.CommandText = "INSERT INTO managed_trash_entry(operation_id, added_at, expires_at) VALUES ($id, $added, $expires);";
+            command.ExecuteNonQuery();
+        }
         RefreshManagedArchiveCover(database, transaction, operation.SourceRoot, operation.SeriesKey);
         if (operation.SourceRoot != operation.TargetRoot)
         {
@@ -324,7 +333,7 @@ internal sealed partial class LibraryStore
         rows.GetInt64(10), rows.GetFieldValue<byte[]>(11), rows.GetString(12), ReadText(rows, 13), ReadText(rows, 14),
         ReadText(rows, 15), ReadText(rows, 16), JsonSerializer.Deserialize<FileOperationCover[]>(rows.GetString(17)) ?? [],
         ReadText(rows, 18), ReadText(rows, 19), rows.GetBoolean(20),
-        rows.IsDBNull(21) ? null : rows.GetGuid(21), ReadText(rows, 22));
+        rows.IsDBNull(21) ? null : rows.GetGuid(21), ReadText(rows, 22), ReadInt(rows, 23));
 
     private static void AddSeriesParameters(SqliteCommand command, FileOperation operation)
     {

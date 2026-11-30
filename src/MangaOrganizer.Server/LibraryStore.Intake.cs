@@ -6,23 +6,37 @@ internal sealed partial class LibraryStore
 {
     private static string IntakeNumbered => """
         (f.volume_hint IS NOT NULL OR f.chapter_hint IS NOT NULL
+            OR EXISTS(SELECT 1 FROM library_content content WHERE content.id = f.content_id AND content.manual_volume IS NOT NULL)
             OR EXISTS(SELECT 1 FROM content_chapter chapter WHERE chapter.content_id = f.content_id)
             OR EXISTS(SELECT 1 FROM active_inferred_volume_chapters volume WHERE volume.content_id = f.content_id)
             OR (
         """ + " " + FinishedOneShot + "))";
 
-    private static string IntakeTransferCandidates => """
-        SELECT 1 FROM library_file_numbered f JOIN library_intake_target route ON route.source_root = f.root_id
+    private const string IntakeRouteFolders = """
         JOIN library_folder source ON source.root_id = route.source_root
         JOIN library_folder target ON target.root_id = route.target_root
         JOIN library_root source_status ON source_status.id = source.root_id
         JOIN library_root target_status ON target_status.id = target.root_id
-        WHERE source.kind IN ('import', 'both') AND target.kind IN ('library', 'both')
+        """;
+
+    private const string AvailableIntakeRoute = """
+        source.kind IN ('import', 'both') AND target.kind IN ('library', 'both')
             AND source.managed = 1 AND target.managed = 1
             AND source_status.state NOT IN ('queued', 'scanning', 'unavailable')
             AND target_status.state NOT IN ('queued', 'scanning', 'unavailable')
-            AND
-        """ + " " + ConfirmedSeries + " AND " + IntakeNumbered;
+        """;
+
+    private static string IntakeTransferCandidates => """
+        SELECT 1 FROM library_file_numbered f JOIN library_intake_target route ON route.source_root = f.root_id
+        """ + " " + IntakeRouteFolders + " WHERE " + AvailableIntakeRoute + " AND " + ConfirmedSeries + " AND " + IntakeNumbered;
+
+    private static string ReadyIntakeTransfer => "(" + ConfirmedSeries + " AND " + IntakeNumbered + """
+
+        AND EXISTS (SELECT 1 FROM library_intake_target route
+        """ + " " + IntakeRouteFolders + " WHERE " + AvailableIntakeRoute + """
+
+        AND route.source_root = f.root_id AND route.source_root <> route.target_root))
+        """;
 
     public bool SetIntakeTarget(Guid source, Guid? target)
     {
@@ -78,6 +92,22 @@ internal sealed partial class LibraryStore
         command.CommandText = "SELECT 1 FROM library_folder WHERE root_id = $source AND kind = 'import';";
         command.Parameters.AddWithValue("$source", source);
         return command.ExecuteScalar() is not null;
+    }
+
+    public IReadOnlyList<string> ReadIndexedCopies(Guid root, string content)
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.CommandText = """
+            SELECT relative_path FROM library_file WHERE root_id = $root AND content_id = $content
+            ORDER BY relative_path LIMIT 5;
+            """;
+        command.Parameters.AddWithValue("$root", root);
+        command.Parameters.AddWithValue("$content", content);
+        using var rows = command.ExecuteReader();
+        var paths = new List<string>();
+        while (rows.Read()) paths.Add(rows.GetString(0));
+        return paths;
     }
 
     private static bool GroupHasActiveIntakeTransfer(SqliteCommand command)
