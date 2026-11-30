@@ -88,17 +88,18 @@ export function seriesHref(rootId: string, seriesKey: string) {
   return `#series/${rootId}/${seriesKey}`;
 }
 
-export function intakeSeriesAction(rootId: string, seriesKey: string, label = 'Open series') {
-  return { href: `#intake/${rootId}/${seriesKey}`, label };
+export function linkedSeriesAction(rootId: string, seriesKey: string, label = 'Open series') {
+  return { href: seriesHref(rootId, seriesKey) + '/linked', label };
 }
 
 export function seriesReaderHref(contentId: string, rootId: string, seriesKey: string) {
   return `#read/${contentId}/series/${rootId}/${seriesKey}`;
 }
 
-export function seriesLocation(hash: string, view: 'series' | 'intake' = 'series'): SeriesLocation | null {
-  const [, location, rootId, seriesKey] = /^#(series|intake)\/([a-f0-9-]{36})\/([a-f0-9]{64})$/i.exec(hash) ?? [];
-  return location?.toLowerCase() === view && rootId && seriesKey ? { rootId: rootId.toLowerCase(), seriesKey: seriesKey.toLowerCase() } : null;
+export function seriesLocation(hash: string, view: 'series' | 'intake' = 'series'): (SeriesLocation & { linked?: boolean }) | null {
+  const [, location, rootId, seriesKey, linked] = /^#(series|intake)\/([a-f0-9-]{36})\/([a-f0-9]{64})(\/linked)?$/i.exec(hash) ?? [];
+  return location?.toLowerCase() === view && rootId && seriesKey && (!linked || view === 'series')
+    ? { rootId: rootId.toLowerCase(), seriesKey: seriesKey.toLowerCase(), linked: Boolean(linked) } : null;
 }
 
 export function duplicateToolsHref(location?: SeriesLocation, fileId?: string) {

@@ -211,6 +211,8 @@ def verify_web_setup(executable, fixture, media):
     with closing(sqlite3.connect(appdata / "organizer.sqlite")) as database:
         database.executescript("""
             DROP TABLE schema_migration;
+            DROP TABLE release_alternative;
+            DROP TABLE managed_trash_entry;
             DROP TABLE file_association_review;
             DROP TABLE library_scan_metadata;
             DROP TABLE library_scan_checkpoint;
@@ -825,6 +827,7 @@ def verify_external_metadata(executable, fixture):
     (media / "primary").mkdir(parents=True)
     (media / "archive").mkdir()
     (media / "primary" / "Issue 01.pdf").write_bytes(b"Unique synthetic issue for matching tests")
+    (media / "primary" / "cover.png").write_bytes(synthetic_png(160, 40, 65, 80, 120))
     cover = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/medium/fixture.jpg"
     larger_cover = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/fixture.jpg"
     media_result = {"id": 123, "title": {"english": "Synthetic provider title", "romaji": "Hon", "native": "本"},
@@ -903,6 +906,7 @@ def verify_external_metadata(executable, fixture):
                 assert not any(row["queued"] for row in suggestions)
                 (series,) = browser.series(root_id, "?search=Issue+01")["items"]
                 url = f"{LIBRARY_ROOTS}/{root_id}/series/{series['key']}"
+                local_cover = browser.request(url + "/cover", 200)
                 result, fallback = json.loads(browser.request(f"{url}/metadata/search?title=Issue+01", 200))
                 assert result["providerId"] == 123 and result["kind"] == "doujin" and result["totalChapters"] == 12
                 assert result["providerUrl"] == "https://anilist.co/manga/123"
@@ -922,6 +926,9 @@ def verify_external_metadata(executable, fixture):
                 cached_cover = browser.request(url + "/cover", 200)
                 assert cached_cover.startswith(b"RIFF") and cached_cover[8:12] == b"WEBP"
                 assert browser.request(url + "/cover?highResolution=true", 200) == cached_cover
+                assert browser.request(url + "/cover?localOnly=true", 200) == local_cover != cached_cover
+                (imported,) = browser.series(root_id, "?view=all&search=Synthetic+provider+title")["items"]
+                assert imported["hasLocalCover"] and imported["aniList"]["metadata"]["providerId"] == 123
                 assert cover_requests == ["/file/anilistcdn/media/manga/cover/large/fixture.jpg"]
                 assert browser.series(root_id, "?view=library&search=fixture+alias")["total"] == 1
                 assert browser.files(root_id, "?view=library&search=legacy+alternate")["total"] == 1
@@ -1994,7 +2001,10 @@ def verify_routed_intake(owner, media, source, target):
         archive.writestr("01.png", synthetic_png(90, 110, 140))
     ready.write_bytes(b"Confirmed routed fixture")
     pending.write_bytes(b"Unconfirmed routed fixture")
+    indexed_copy = media / "archive" / "Routed identical copy.pdf"
+    indexed_copy.write_bytes(ready.read_bytes())
     owner.scan(source_id)
+    owner.scan(target_id)
     indexed = {file["relativePath"]: file for file in owner.files(source_id)["items"]}
     ready_plan = {
         "sourceRoot": source_id, "targetRoot": target_id, "intakeTransfer": True,
@@ -2013,8 +2023,14 @@ def verify_routed_intake(owner, media, source, target):
     key = indexed[ready.name]["seriesKey"]
     owner.request(f"{LIBRARY_ROOTS}/{source_id}/series/{key}/metadata", 200, method="PUT", token=owner.csrf(),
                   body={"title": "Routed Release", "kind": "manga"})
+    published_url = f"{LIBRARY_ROOTS}/{source_id}/series/{key}/published-location"
+    assert json.loads(owner.request(published_url, 200)) == {"rootId": source_id, "seriesKey": key}
+    assert owner.files(source_id, "?view=transfer-blocked&search=Routed+Release")["total"] == 1
     preview(ready_plan, 409)
     set_target(target_id)
+    selected = owner.files(source_id, f"?view=ready&fileIds={ready_plan['fileId']}&fileIds={pending_plan['fileId']}")
+    assert [item["id"] for item in selected["items"]] == [ready_plan["fileId"]]
+    assert owner.files(source_id, "?view=transfer-blocked&search=Waiting+Release")["total"] == 1
     preview(pending_plan, 409)
     ready_item = owner.files(source_id, "?search=Routed+Release")["items"][0]
     assert ready_item["intakePath"] == "Routed Release/Routed Release Vol.1.pdf"
@@ -2046,12 +2062,16 @@ def verify_routed_intake(owner, media, source, target):
     assert not unnumbered.exists() and volume_target.is_file()
     (transferred,) = owner.files(target_id, f"?seriesKey={no_number['seriesKey']}&volume=7&view=library")["items"]
     assert transferred["contentId"] == volume_item["contentId"]
+    assert json.loads(owner.request(volume_url + "/published-location", 200)) == {
+        "rootId": target_id, "seriesKey": no_number["seriesKey"],
+    }
     owner.request(f"{operations}/{volume_plan['id']}/restore", 200, method="POST", token=owner.csrf())
     assert unnumbered.is_file() and not volume_target.exists()
     unnumbered.unlink()
     mixed = json.loads(owner.request(f"{operations}/batch-preview", 200, method="POST", token=owner.csrf(),
                                      body={"items": [ready_plan, pending_plan]}))
     assert mixed[0]["plan"]["target"].endswith(ready.name) and mixed[1]["plan"] is None
+    assert mixed[0]["indexedCopies"] == [indexed_copy.name]
     assert ready.exists() and pending.exists() and not destination.exists()
     stale_id = mixed[0]["plan"]["id"]
 
@@ -2078,8 +2098,12 @@ def verify_routed_intake(owner, media, source, target):
     operation = f"{operations}/{accepted['id']}"
     applied = json.loads(owner.request(f"{operation}/apply", 200, method="POST", token=owner.csrf()))
     assert applied["state"] == "completed" and applied["recovery"]
+    assert applied["seriesKey"] == key
     assert not ready.exists() and destination.read_bytes() == b"Confirmed routed fixture" and pending.exists()
-    assert owner.files(target_id, "?view=library&search=Routed+Release")["total"] == 1
+    published = owner.files(target_id, f"?view=library&fileIds={ready_plan['fileId']}")["items"]
+    assert [item["relativePath"] for item in published] == [ready.name]
+    indexed_copy.unlink()
+    owner.scan(target_id)
     set_target(source_id)
     owner.request(f"{operation}/restore", 200, method="POST", token=owner.csrf())
     assert ready.read_bytes() == b"Confirmed routed fixture" and not destination.exists()
@@ -2299,7 +2323,7 @@ def review_duplicates(owner, root, directory, *, shared_permissions=False):
     volume = directory / "Safety Fixture Vol.01 Ch.1-3.cbz"
     chapter = directory / "Safety Fixture Vol.01 Ch.1.cbz"
     unrelated_chapter = directory / "Safety Fixture Vol.01 Ch.9.cbz"
-    copy = directory / "Safety Fixture Vol.01 Ch.1-3 [Variant 1].cbz"
+    copy = directory / "Safety Fixture Vol.01 Ch.1-3 [Variant 1].zip"
     alias = directory / "Safety Fixture Vol.01 Ch.1 [Variant 1].cbz"
     for index, path in enumerate((volume, chapter, unrelated_chapter)):
         with ZipFile(path, "w", compression=ZIP_DEFLATED) as archive:
@@ -2364,8 +2388,19 @@ def review_duplicates(owner, root, directory, *, shared_permissions=False):
     assert copy.read_bytes() == backup_source
     volume.write_bytes(backup_source)
     owner.scan(root)
-    confirmed = quarantine(copy, volume, 200)
-    url = f"{operations}/{confirmed['id']}"
+    reverse = quarantine(volume, copy, 200)
+    forward = quarantine(copy, volume, 200)
+    conflicts = json.loads(owner.request(operations + "/batch-apply", 200, method="POST", token=owner.csrf(),
+                                        body={"ids": [reverse["id"], forward["id"]]}))
+    assert all(item["result"] is None and "retained copy" in item["error"] for item in conflicts)
+    assert copy.is_file() and volume.is_file()
+    trash_url = operations + "/trash"
+    (confirmed,) = json.loads(owner.request(operations + "/quarantine-batch-preview", 200, method="POST", token=owner.csrf(),
+                                           body={"items": [{"rootId": root, "sourceFile": files[copy.name]["id"],
+                                                           "keepFile": files[volume.name]["id"], "trashRetentionDays": 30}]}))
+    assert confirmed["plan"] and confirmed["impact"]
+    assert json.loads(owner.request(trash_url, 200))["total"] == 0
+    confirmed = confirmed["plan"]
     (batch_item,) = json.loads(owner.request(operations + "/batch-apply", 200, method="POST", token=owner.csrf(), body={"ids": [confirmed["id"]]}))
     result = batch_item["result"]
     assert result["kind"] == "quarantine" and result["state"] == "completed"
@@ -2374,7 +2409,17 @@ def review_duplicates(owner, root, directory, *, shared_permissions=False):
     assert copy.name not in {item["relativePath"] for item in owner.files(root)["items"]}
     owner.scan(root)
     assert owner.files(root, "?search=recovery")["total"] == 0
-    owner.request(url + "/restore", 200, method="POST", token=owner.csrf())
+    (entry,) = json.loads(owner.request(trash_url, 200))["items"]
+    assert entry["id"] == confirmed["id"] and entry["state"] == "completed" and entry["expiresAt"]
+    assert Path(entry["originalPath"]).name == copy.name and Path(entry["trashPath"]).name.endswith(".recovery")
+    settings = {"revision": entry["revision"], "protected": True, "retentionDays": 0}
+    owner.request(f"{trash_url}/{entry['id']}", 204, method="PUT", token=owner.csrf(), body=settings)
+    owner.request(f"{trash_url}/{entry['id']}", 409, method="PUT", token=owner.csrf(), body=settings)
+    (updated,) = json.loads(owner.request(trash_url, 200))["items"]
+    assert updated["protected"] and updated["expiresAt"] is None
+    (restored,) = json.loads(owner.request(trash_url + "/restore", 200, method="POST", token=owner.csrf(),
+                                          body={"ids": [entry["id"]]}))
+    assert restored["result"]["state"] == "restored"
     assert copy.read_bytes() == volume.read_bytes() == backup_source
 
     unassigned = directory / "Safety Fixture Vol.02.cbz"
@@ -2398,6 +2443,15 @@ def review_duplicates(owner, root, directory, *, shared_permissions=False):
     narrowed = json.loads(owner.request(f"{queue}?kind=volume", 200))
     assert narrowed["total"] == 2
     assert {item["relativePath"] for item in narrowed["items"]} == {unassigned.name, alternate.name}
+    alternative_url = f"{operations}/duplicates/{root}/{files[alternate.name]['id']}/alternative"
+    decision = json.loads(owner.request(alternative_url, 200))
+    assert decision["decision"] is None
+    change = {"revision": decision["revision"], "reason": "edition", "note": "Keep the alternate release."}
+    owner.request(alternative_url, 204, method="PUT", token=owner.csrf(), body=change)
+    owner.request(alternative_url, 409, method="PUT", token=owner.csrf(), body=change)
+    assert json.loads(owner.request(alternative_url, 200))["decision"]["current"]
+    pending = json.loads(owner.request(f"{queue}?kind=volume&status=pending", 200))
+    assert [item["relativePath"] for item in pending["items"]] == [unassigned.name]
     evidence = json.loads(owner.request(f"{operations}/duplicates/{root}/{files[unassigned.name]['id']}/archive", 200))
     assert evidence["imagePages"] == 2
     assert {field["label"]: field["value"] for field in evidence["comicInfo"]} == {
@@ -2418,6 +2472,7 @@ def review_duplicates(owner, root, directory, *, shared_permissions=False):
     owner.request(release_url, 400, method="PUT", token=owner.csrf(), body={**tags, "language": "en @invalid"})
     owner.request(release_url, 409, method="PUT", token=owner.csrf(), body={**tags, "contentId": uuid4().hex})
     owner.request(release_url, 204, method="PUT", token=owner.csrf(), body=tags)
+    assert not json.loads(owner.request(alternative_url, 200))["decision"]["current"]
     owner.request(release_url, 409, method="PUT", token=owner.csrf(), body=tags)
     owner.scan(root)
     filtered = json.loads(owner.request(version_series + "?language=en-US&color=full-color&censorship=mixed&edition=digital"

@@ -2,14 +2,16 @@ import { Archive, ShieldCheck } from 'lucide-react';
 import { useState } from 'react';
 import { DuplicateFileEvidence } from './DuplicateFileEvidence';
 import { byteGroups, chapterKey, fileName, isBundle, matchingCoverage, sameVolume } from './duplicateCoverage';
-import type { CoverageChapter, CoverageFile, CoverageVolume } from './duplicateCoverage';
+import type { Chapter, CoverageChapter, CoverageFile, CoverageVolume } from './duplicateCoverage';
 import { postFileOperation } from './FileOperations';
 import type { Operation } from './FileOperations';
 import { Button, Modal } from './ui';
 
 const MAX_MARKED_FILES = 50;
 type Pair = { source: CoverageFile; keep: CoverageFile };
-type Preview = Pair & { plan?: Operation; error?: string };
+type Impact = { retainedPath: string; volume: string | null; chapters: Chapter[]; language: string | null; edition: string | null };
+type Preview = Pair & { plan?: Operation | null; impact?: Impact | null; error?: string | null };
+type BatchPreview = Pick<Preview, 'plan' | 'impact' | 'error'> & { index: number };
 type BatchResult = { id: string; result: Operation | null; error: string | null };
 export type DuplicateScope = { kind: 'file'; file: CoverageFile } | { kind: 'chapter'; chapter: CoverageChapter } | { kind: 'volume'; volume: CoverageVolume } |
   { kind: 'copies'; pairs: Pair[] };
@@ -60,6 +62,8 @@ export function DuplicateBatch({ scope, files, chapters, colors, version, rootId
   const volume = file && isBundle(file);
   const [marked, setMarked] = useState<string[]>(() => scope.kind === 'copies'
     ? scope.pairs.slice(0, MAX_MARKED_FILES).map(item => item.source.fileId) : []);
+  const [useTrash, setUseTrash] = useState(false);
+  const [retention, setRetention] = useState('30');
   const [previews, setPreviews] = useState<Preview[] | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
   const [results, setResults] = useState<BatchResult[] | null>(null);
@@ -71,25 +75,31 @@ export function DuplicateBatch({ scope, files, chapters, colors, version, rootId
   const candidates = !canReview ? [] : scope.kind === 'copies' ? scope.pairs : quarantineCandidates(reviewFiles, covered, file?.rootId ?? rootId, file);
   const volumeFiles = file && volume ? [file, ...files.filter(other => other.fileId !== file.fileId && sameVolume(file, other))] : volumeCell?.files ?? [];
   const ids = previews?.flatMap(item => item.plan ? [item.plan.id] : []) ?? [];
+  const retainedPaths = new Set(previews?.flatMap(item => item.impact ? [item.impact.retainedPath] : []));
+  const retentionDays = Number(retention);
+  const validRetention = !useTrash || /^\d+$/.test(retention) && retentionDays >= 0 && retentionDays <= 3650;
 
   async function preview() {
     setBusy(true);
     setError('');
-    const items: Preview[] = [];
-    for (const pair of candidates.filter(item => marked.includes(item.source.fileId))) {
-      try {
-        const plan = await postFileOperation('/quarantine-preview', onSignedOut, {
-          rootId: pair.source.rootId, sourceFile: pair.source.fileId, keepRootId: pair.keep.rootId, keepFile: pair.keep.fileId,
-        });
-        if (!plan) break;
-        items.push({ ...pair, plan });
-      } catch (reason) {
-        items.push({ ...pair, error: reason instanceof Error ? reason.message : 'Could not verify these copies.' });
+    const pairs = candidates.filter(item => marked.includes(item.source.fileId));
+    try {
+      const preview = await postFileOperation<BatchPreview[]>('/quarantine-batch-preview', onSignedOut, {
+        items: pairs.map(pair => ({ rootId: pair.source.rootId, sourceFile: pair.source.fileId, keepRootId: pair.keep.rootId,
+          keepFile: pair.keep.fileId, trashRetentionDays: useTrash ? retentionDays : undefined })),
+      });
+      if (preview) {
+        setAcknowledged(false);
+        setPreviews(preview.flatMap(result => {
+          const pair = pairs[result.index];
+          return pair ? [{ ...pair, plan: result.plan, impact: result.impact, error: result.error }] : [];
+        }));
       }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not verify these copies.');
+    } finally {
+      setBusy(false);
     }
-    setAcknowledged(false);
-    setPreviews(items);
-    setBusy(false);
   }
 
   async function apply() {
@@ -160,17 +170,31 @@ export function DuplicateBatch({ scope, files, chapters, colors, version, rootId
               </label>
             </li>)}
           </ul>
-          <Button icon={ShieldCheck} className="justify-self-start" disabled={busy || !marked.length} onClick={() => void preview()}>Preview removal of {marked.length} {marked.length === 1 ? 'copy' : 'copies'}</Button>
+          <label className="flex items-center gap-2"><input type="checkbox" checked={useTrash} disabled={busy}
+            onChange={event => setUseTrash(event.target.checked)} /> Track these copies in Managed trash</label>
+          {useTrash && <label className="grid max-w-xs gap-1">Retention days (0 keeps indefinitely)
+            <input type="number" value={retention} min={0} max={3650} disabled={busy} onChange={event => setRetention(event.target.value)} />
+          </label>}
+          <Button icon={ShieldCheck} className="justify-self-start" disabled={busy || !marked.length || !validRetention} onClick={() => void preview()}>Preview removal of {marked.length} {marked.length === 1 ? 'copy' : 'copies'}</Button>
         </> : <p className="m-0 text-sm text-muted">{canReview ? 'No exact copies with matching whole-file coverage in this review.' : 'Quarantine is available in scanned folders with managed file operations enabled.'}</p>}
       </>}
       {previews && <section aria-label="Confirm quarantine" className="grid gap-3">
+        {ids.length > 0 && <div className="surface grid gap-1 p-3" aria-label="Batch impact" role="region">
+          <strong>{ids.length} {ids.length === 1 ? 'copy' : 'copies'} to move · {retainedPaths.size} verified retained {retainedPaths.size === 1 ? 'path' : 'paths'}</strong>
+          <p className="m-0 text-sm text-muted">Each approved copy keeps an identical release outside the batch. The retained files preserve their indexed chapter coverage, language and edition.</p>
+        </div>}
         <ul role="list" className="m-0 grid list-none gap-2 p-0">
-          {previews.map(({ source, keep, plan, error: problem }) => {
+          {previews.map(({ source, keep, plan, impact, error: problem }) => {
             const result = results?.find(item => item.id === plan?.id);
             return <li key={source.fileId} className="grid gap-1 rounded-lg border border-line p-3 text-sm wrap-anywhere">
               <strong>Move to quarantine · {comparisonPath(source, keep)}</strong>
               <span className="text-muted">Keep · {comparisonPath(keep, source)}</span>
-              <span className="text-muted">{source.chapters.length ? `Whole-file coverage · ${source.chapters.map(chapter => chapter.chapter).join(', ')}` : 'Chapter coverage unknown'}</span>
+              {impact && <span className="text-muted">{[
+                impact.volume && `Volume ${impact.volume}`,
+                impact.chapters.length ? `Chapters ${impact.chapters.map(chapter => chapter.chapter).join(', ')}` : 'Chapter coverage unknown',
+                impact.language ? `Language ${impact.language}` : 'Language unknown',
+                impact.edition ? `Edition ${impact.edition}` : 'Edition unknown',
+              ].filter(Boolean).join(' · ')}</span>}
               {plan && <span className="font-mono text-xs text-muted">{plan.target}</span>}
               {(problem || result?.error) && <span role="status" className="text-warning">{problem ?? result?.error}</span>}
               {result?.result?.state === 'completed' && <span className="text-positive">Quarantined · Restore from file operation history</span>}

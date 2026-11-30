@@ -4,7 +4,7 @@ import type { FormEvent, ReactNode } from 'react';
 import { AniListComparison } from './AniListComparison';
 import type { ComparisonFile } from './AniListComparison';
 import { getCsrfToken } from './api';
-import { intakeSeriesAction, ROOTS_URL } from './library';
+import { linkedSeriesAction, ROOTS_URL } from './library';
 import { MultiValueField } from './MultiValueField';
 import { Select } from './Select';
 import { ProviderCoverPreview } from './SeriesCover';
@@ -380,7 +380,7 @@ function MetadataDraftDialog({ onClose, suggestion, linkSuggestion, ...props }: 
         const saved = await saveMetadata(props, values);
         const linked = saved.providerId && saved.providerId !== props.metadata?.providerId;
         notify('success', linked ? `Linked ${saved.title} to AniList.` : 'Series metadata saved.',
-          props.intake ? intakeSeriesAction(props.rootId, props.seriesKey) : undefined);
+          props.intake ? linkedSeriesAction(props.rootId, props.seriesKey) : undefined);
         onClose();
         props.onChange();
       }} />
@@ -477,7 +477,7 @@ function AniListSearch({ onPick, onReview, onAssigningChange, lookupTitle, autoS
     try {
       const saved = await saveMetadata(props, { providerId: candidate.providerId, kind: candidate.kind });
       notify('success', `Linked ${saved.title} to AniList.`,
-        props.intake ? intakeSeriesAction(props.rootId, props.seriesKey) : undefined);
+        props.intake ? linkedSeriesAction(props.rootId, props.seriesKey) : undefined);
       onChange();
     } catch (reason) {
       notify('error', reason instanceof Error ? reason.message : 'Could not save series metadata.');

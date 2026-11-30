@@ -82,6 +82,7 @@ internal sealed partial class LibraryStore
         command.Transaction = transaction;
         command.Parameters.AddWithValue("$root", (object?)root ?? DBNull.Value);
         command.Parameters.AddWithValue("$series", (object?)series ?? DBNull.Value);
+        command.Parameters.AddWithValue("$scopedFile", DBNull.Value);
         command.Parameters.AddWithValue("$search", filters.Search);
         command.Parameters.AddWithValue("$reviewed", (object?)filters.Reviewed ?? DBNull.Value);
         BindTagValues(command, filters.Language, filters.Color, filters.Censorship, filters.Edition, filters.Group);

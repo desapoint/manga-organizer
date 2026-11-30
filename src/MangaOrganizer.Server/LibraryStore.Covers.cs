@@ -38,13 +38,13 @@ internal sealed partial class LibraryStore
         return cleared;
     }
 
-    public SeriesCoverPicture? ReadCover(Guid rootId, string seriesKey, bool highResolution = false)
+    public SeriesCoverPicture? ReadCover(Guid rootId, string seriesKey, bool highResolution = false, bool localOnly = false)
     {
         using var database = OpenCoverDatabase();
         using var command = database.CreateCommand();
         command.Parameters.AddWithValue("$root", rootId);
         command.Parameters.AddWithValue("$series", seriesKey);
-        if (GroupExists(command) && ReadPreferredCover(command) is { } preferred)
+        if (!localOnly && GroupExists(command) && ReadPreferredCover(command) is { } preferred)
         {
             return highResolution && preferred.ProviderUrl is not null &&
                 MetadataAgent.CoverUrl(ReadMetadata(command)?.ProviderDetails?.CoverLargeUrl) is { } larger

@@ -5,6 +5,7 @@ import { PageControls, useInventoryPage } from './CatalogInventory';
 import { DuplicateReview } from './DuplicateReview';
 import { duplicateCoverageHref, duplicateToolsHref, versionsToolsHref } from './library';
 import type { LibraryRoot, SeriesLocation } from './library';
+import { ReleaseAlternative } from './ReleaseAlternative';
 import { censorshipOptions, colorOptions, EditReleaseTags, ReleaseSelectionActions, ReleaseTagSummary, SelectReleaseCheckbox,
   useReleaseSelection } from './ReleaseTagsEditor';
 import type { ReleaseTags } from './ReleaseTagsEditor';
@@ -113,6 +114,7 @@ function ReleaseList({ params, series, version, onSignedOut, onChanged }: ToolPr
           </div>
         </div>
         <div className="action-row">
+          <ReleaseAlternative rootId={file.rootId} fileId={file.fileId} onSignedOut={onSignedOut} onChanged={onChanged} />
           <EditReleaseTags rootId={file.rootId} fileId={file.fileId} onSignedOut={onSignedOut} onSaved={onChanged} />
           <ActionLink variant="ghost" href={duplicateToolsHref(series, file.fileId)}>Compare releases</ActionLink>
         </div>

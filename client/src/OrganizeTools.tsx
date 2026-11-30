@@ -6,6 +6,7 @@ import { EditionCoverage } from './EditionCoverage';
 import { FileOperationHistory } from './FileOperations';
 import { canTransferTo, intakeTargetFor, organizeToolsHref, ROOTS_URL, seriesHref } from './library';
 import type { LibraryRoot } from './library';
+import { ManagedTrash } from './ManagedTrash';
 import { Select } from './Select';
 import { ActionLink, SearchField, SectionHeader } from './ui';
 
@@ -30,6 +31,7 @@ export function OrganizeTools({ rootId, seriesKey, roots, version, onSignedOut, 
       <OrganizeInventory key={source.id + (seriesKey ?? '')} source={source} seriesKey={seriesKey} folders={roots} version={version}
         onSignedOut={onSignedOut} onChanged={onChanged} />
     </>}
+    <ManagedTrash version={version} onSignedOut={onSignedOut} onChanged={onChanged} />
     <FileOperationHistory version={version} onSignedOut={onSignedOut} onChanged={onChanged} />
   </>;
 }
