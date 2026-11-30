@@ -42,6 +42,9 @@ internal sealed partial class LibraryStore
         new("library_scan_checkpoint", "Saved scan progress", SelectedRoot, "root_id"),
         new("library_scan_metadata", "Scan lookup progress", SelectedRoot, "root_id, series_key"),
         new("import_file_split", "Import grouping decisions", "file_id IN (SELECT id FROM library_file WHERE " + SelectedRoot + ")", "file_id"),
+        new("library_addition", "Library addition records",
+            "file_id IN (SELECT id FROM library_file WHERE " + SelectedRoot + ") OR file_id IN (SELECT file_id FROM file_operation WHERE "
+                + SelectedSource + ")", "file_id, content_id"),
         new("library_file", "Indexed files", SelectedRoot, "root_id, relative_path"),
         new("library_root", "Folder scan records", SelectedState, "id",
             "state = 'idle', file_count = 0, last_attempt_at = NULL, last_scanned_at = NULL, last_scan = NULL, skipped_links = 0"),
@@ -57,6 +60,8 @@ internal sealed partial class LibraryStore
     private static readonly ResetStep[] ConfigurationReset =
     [
         new("library_intake_target", "Saved intake targets for selected source folders", SelectedSource, "source_root"),
+        new("library_intake_naming", "Intake naming patterns", SelectedRoot, "root_id"),
+        new("library_intake_rule", "Intake routing rules", SelectedRoot, "root_id, priority"),
         new("library_folder", "Folder names, roles and managed access",
             SelectedRoot + " AND (name IS NOT NULL OR kind <> 'library' OR managed <> 0)", "root_id",
             "name = NULL, kind = 'library', managed = 0"),
@@ -94,6 +99,8 @@ internal sealed partial class LibraryStore
             command.CommandText = step.ApplySql;
             command.ExecuteNonQuery();
         }
+        if (scope.Level == "configuration")
+            RecordLibraryAdditions(command, "lower(f.root_id) IN (SELECT value FROM json_each($roots))");
 
         var completed = new CompletedReset(Guid.NewGuid(), scope.Level, plan.Affected, Path.GetFileName(backup), DateTimeOffset.UtcNow);
         command.CommandText = """

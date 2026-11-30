@@ -211,6 +211,14 @@ def verify_web_setup(executable, fixture, media):
     with closing(sqlite3.connect(appdata / "organizer.sqlite")) as database:
         database.executescript("""
             DROP TABLE schema_migration;
+            DROP VIEW existing_chapter_labels;
+            DROP VIEW canonical_legacy_coverage;
+            DROP VIEW chapter_location_work;
+            DROP TABLE canonical_chapter_mapping;
+            DROP TABLE canonical_chapter;
+            DROP TABLE library_intake_rule;
+            DROP TABLE library_intake_naming;
+            DROP TABLE library_addition;
             DROP TABLE release_alternative;
             DROP TABLE managed_trash_entry;
             DROP TABLE file_association_review;
@@ -843,11 +851,12 @@ def verify_external_metadata(executable, fixture):
 
     shared_work = {"id": 789, "title": {"english": "Shared work fixture"}, "chapters": 4, "volumes": 2}
     cover_requests = []
+    reject_cover = threading.Event()
 
     class Provider(BaseHTTPRequestHandler):
         def do_GET(self):
             cover_requests.append(self.path)
-            if not self.path.endswith("/large/fixture.jpg"):
+            if reject_cover.is_set() or not self.path.endswith("/large/fixture.jpg"):
                 self.send_error(404)
                 return
             data = synthetic_png(35, 65, 120)
@@ -920,9 +929,27 @@ def verify_external_metadata(executable, fixture):
                     "credits": [{"name": "Fixture Author", "role": "Story & Art"}],
                 }
                 assert fallback["providerDetails"]["coverUrl"] is None and fallback["providerDetails"]["tags"] == []
-                saved = json.loads(browser.request(f"{url}/metadata", 200, method="PUT", token=browser.csrf(), body={"providerId": 123}))
+                endpoint = f"{url}/metadata"
+                browser.request(endpoint, 400, method="PUT", token=browser.csrf(),
+                                body={"providerId": 123, "cover": {"kind": "anilist", "providerId": 456}})
+                browser.request(endpoint, 409, method="PUT", token=browser.csrf(),
+                                body={"providerId": 123, "cover": {"kind": "local", "candidateId": "0" * 64}})
+                options = json.loads(browser.request(url + "/cover-options", 200))
+                assert not options["hasMetadata"] and options["guessedCover"] is not None
+                browser.request(endpoint, 409, method="PUT", token=browser.csrf(),
+                                body={"providerId": 456, "cover": {"kind": "anilist", "providerId": 456}})
+                reject_cover.set()
+                browser.request(endpoint, 502, method="PUT", token=browser.csrf(),
+                                body={"providerId": 123, "cover": {"kind": "anilist", "providerId": 123}})
+                assert json.loads(browser.request(f"{url}/details", 200))["metadata"] is None
+                assert cover_requests == ["/file/anilistcdn/media/manga/cover/large/fixture.jpg",
+                                          "/file/anilistcdn/media/manga/cover/medium/fixture.jpg"]
+                reject_cover.clear()
+                cover_requests.clear()
+                saved = json.loads(browser.request(endpoint, 200, method="PUT", token=browser.csrf(),
+                    body={"providerId": 123, "cover": {"kind": "anilist", "providerId": 123}}))
                 assert saved == result and json.loads(browser.request(f"{url}/details", 200))["metadata"] == result
-                browser.request(url + "/cover-preference", 204, method="PUT", token=browser.csrf(), body={"useProvider": True})
+                assert json.loads(browser.request(url + "/cover-options", 200))["hasCachedAniListCover"]
                 cached_cover = browser.request(url + "/cover", 200)
                 assert cached_cover.startswith(b"RIFF") and cached_cover[8:12] == b"WEBP"
                 assert browser.request(url + "/cover?highResolution=true", 200) == cached_cover
@@ -1552,9 +1579,15 @@ def verify_catalog_visibility(owner, root, path):
 
     metadata = {"title": "Published Parchment", "alternateTitle": "Opposite Title", "kind": "manga", "totalChapters": 9}
     owner.request(url + "/metadata", 200, method="PUT", token=owner.csrf(), body=metadata)
+    time.sleep(0.02)
     no_cover_url = f"{LIBRARY_ROOTS}/{root}/series/{group('Unillustrated+Periodical')}"
     owner.request(no_cover_url + "/metadata", 200, method="PUT", token=owner.csrf(),
                   body={"title": "Unillustrated Periodical", "kind": "manga"})
+    added = "?view=library&sort=added"
+    owner.request(f"{LIBRARY_ROOTS}/{root}/files?view=all&sort=added", 400)
+    owner.request(f"{LIBRARY_ROOTS}/{root}/series?view=all&sort=added", 400)
+    assert owner.series(root, added + "&limit=1")["items"][0]["title"] == "Unillustrated Periodical"
+    assert owner.files(root, added + "&limit=1")["items"][0]["relativePath"] == no_cover
     assert first not in files("attention", "search=Published+Parchment")[1]
     assert no_cover in files("library", "search=Unillustrated+Periodical")[1]
     assert no_cover in files("cover", "search=Unillustrated+Periodical")[1]
@@ -1562,8 +1595,10 @@ def verify_catalog_visibility(owner, root, path):
     assert files("library", "search=Unillustrated+Periodical")[1][no_cover]["id"] == files("all", "search=Unillustrated+Periodical")[1][no_cover]["id"]
 
     comic(later, (91, 120, 150))
+    os.utime(path / later, (1_600_000_000, 1_600_000_000))
     owner.scan(root)
     owner.request(url + "/metadata?published=true", 200, method="PUT", token=owner.csrf(), body={**metadata, "totalChapters": 10})
+    assert owner.series(root, added + "&limit=1")["items"][0]["title"] == "Unillustrated Periodical"
     assert files("library", f"seriesKey={parchment}", "limit=1")[0] == 1
     assert owner.series(root, f"?seriesKey={parchment}&view=library")["items"][0]["fileCount"] == 1
     assert owner.series(root, f"?seriesKey={parchment}&view=attention")["items"][0]["fileCount"] == 1
@@ -1582,6 +1617,14 @@ def verify_catalog_visibility(owner, root, path):
     owner.request(url + "/association", 409, method="POST", token=owner.csrf(), body={**confirmation, "contentId": uuid4().hex})
     owner.request(url + "/association", 204, method="POST", token=owner.csrf(), body=confirmation)
     owner.request(url + "/association", 204, method="POST", token=owner.csrf(), body=confirmation)
+    assert owner.files(root, added + "&limit=1")["items"][0]["relativePath"] == later
+    assert owner.series(root, added + "&limit=1")["items"][0]["title"] == "Published Parchment"
+    renamed = "Published Parchment Vol.01 Ch.01 [Renamed].cbz"
+    (path / first).rename(path / renamed)
+    owner.scan(root)
+    assert owner.files(root, added + "&limit=1")["items"][0]["relativePath"] == later
+    (path / renamed).rename(path / first)
+    owner.scan(root)
     total, page = files("library", f"seriesKey={parchment}", "limit=1", "offset=1")
     assert total == 2 and page[later]["id"] == release["id"]
     assert page[later]["associationConfirmed"]
@@ -1608,6 +1651,40 @@ def verify_catalog_visibility(owner, root, path):
     assert volume_chapters[0]["completed"] and all(item["missing"] for item in volume_chapters)
     details = json.loads(owner.request(url + "/details?published=true", 200))
     assert details["readCatalogChapters"] == 1 and "4" in details["volumes"] and "4" not in details["readableVolumes"]
+    owner.request(url + "/coverage", 204, method="PUT", token=owner.csrf(), body={
+        "contentId": release["contentId"], "chapters": ["2:2", "3:7-8", "3:8a", "3:Extra: Afterword"],
+    })
+    resolved = json.loads(owner.request(url + f"/coverage?contentId={release['contentId']}", 200))
+    assert {(row["volume"], row["chapter"]) for row in resolved} == {
+        ("2", "2"), ("3", "7"), ("3", "8"), ("3", "8a"), ("3", "Extra: Afterword"),
+    }
+    for edition in ("First edition", "Second edition"):
+        owner.request(url + "/edition-volumes", 204, method="PUT", token=owner.csrf(),
+                      body={"edition": edition, "volume": "3", "chapters": ["7"], "contentIds": []})
+    model = url + "/chapter-model"
+    labels = json.loads(owner.request(model, 200))["items"]
+    first_edition = next(row for row in labels if row["edition"] == "First edition")
+    second_edition = next(row for row in labels if row["edition"] == "Second edition")
+    extra = next(row for row in labels if row["label"] == "Extra: Afterword")
+    assert extra["kind"] == "extra" and extra["releases"] == 1
+    assert first_edition["canonicalId"] != second_edition["canonicalId"]
+    mapping = {"referenceId": first_edition["id"], "expectedId": first_edition["id"], "canonicalId": extra["id"]}
+    owner.request(model, 204, method="PUT", token=owner.csrf(), body=mapping)
+    owner.request(model, 409, method="PUT", token=owner.csrf(), body=mapping)
+    owner.scan(root)
+    after = {row["id"]: row for row in json.loads(owner.request(model, 200))["items"]}
+    assert after[first_edition["id"]]["canonicalId"] == extra["id"]
+    assert after[second_edition["id"]]["canonicalId"] == second_edition["id"]
+    (matched_release,) = json.loads(owner.request(model + f"/{first_edition['id']}/releases?published=true", 200))
+    assert matched_release["contentId"] == release["contentId"]
+    earlier = next(row for row in labels if row["volume"] == "1" and row["label"] == "1")
+    owner.request(model, 204, method="PUT", token=owner.csrf(),
+                  body={"referenceId": earlier["id"], "expectedId": earlier["id"], "canonicalId": extra["id"]})
+    mapped_releases = json.loads(owner.request(url + "/chapter-releases?published=true&volume=1&chapter=1", 200))
+    assert {row["relativePath"] for row in mapped_releases} == {first, later}
+    owner.request(url + "/chapter-progress?published=true", 204, method="PUT", token=owner.csrf(),
+                  body={"volume": "1", "chapter": "1", "completed": True})
+    assert next(row for row in json.loads(owner.request(model, 200))["items"] if row["id"] == extra["id"])["completed"]
     verify_file_association(owner, root, path, pending, ordinary, parchment, version)
 
 
@@ -2033,7 +2110,35 @@ def verify_routed_intake(owner, media, source, target):
     assert owner.files(source_id, "?view=transfer-blocked&search=Waiting+Release")["total"] == 1
     preview(pending_plan, 409)
     ready_item = owner.files(source_id, "?search=Routed+Release")["items"][0]
-    assert ready_item["intakePath"] == "Routed Release/Routed Release Vol.1.pdf"
+    assert ready_item["intakePath"] == "Routed Release/Routed Release - Vol.1.pdf"
+    naming = f"{LIBRARY_ROOTS}/{source_id}/intake-naming"
+    routing = f"{LIBRARY_ROOTS}/{source_id}/intake-rules"
+    default_pattern = json.loads(owner.request(naming, 200))["pattern"]
+    assert default_pattern == "{group}{title}{numbering}{language}"
+    owner.request(naming, 400, method="PUT", token=owner.csrf(), body={"pattern": "../{title}"})
+    pattern = "{group}{title}{numbering}{edition}{language}"
+    sample = json.loads(owner.request(f"{naming}/preview?" + urlencode({"pattern": pattern}), 200))
+    assert sample["example"] == "Northbound (2024)/[Blue Harbor] Northbound - Vol.3 Ch.24 (Digital) (English).cbz"
+    owner.request(naming, 204, method="PUT", token=owner.csrf(), body={"pattern": pattern})
+    tags = f"/api/versions/{source_id}/files/{ready_item['id']}"
+    owner.request(tags, 204, method="PUT", token=owner.csrf(), body={
+        "contentId": ready_item["contentId"], "revision": 0, "language": "fr", "group": "Blue Harbor", "edition": "Digital",
+    })
+    ready_item = owner.files(source_id, "?search=Routed+Release")["items"][0]
+    assert ready_item["intakePath"] == "Routed Release/[Blue Harbor] Routed Release - Vol.1 (Digital) (French).pdf"
+    saved_routes = [{"field": "language", "value": "fr", "destination": source_id},
+                    {"field": "series", "value": "Routed Release", "destination": target_id}]
+    owner.request(routing, 204, method="PUT", token=owner.csrf(), body={"rules": saved_routes})
+    assert json.loads(owner.request(routing, 200)) == saved_routes
+    assert owner.files(source_id, "?search=Routed+Release")["items"][0]["intakeDestinationId"] == source_id
+    preview(ready_plan, 409)
+    owner.request(routing, 204, method="PUT", token=owner.csrf(), body={"rules": list(reversed(saved_routes))})
+    assert owner.files(source_id, "?view=ready&search=Routed+Release")["items"][0]["intakeDestinationId"] == target_id
+    routed_plan = preview(ready_plan)
+    owner.request(routing, 204, method="PUT", token=owner.csrf(), body={"rules": saved_routes})
+    owner.request(f"{operations}/{routed_plan['id']}/apply", 409, method="POST", token=owner.csrf())
+    owner.request(routing, 204, method="PUT", token=owner.csrf(), body={"rules": []})
+    owner.request(naming, 204, method="PUT", token=owner.csrf(), body={"pattern": default_pattern})
     no_number = indexed[unnumbered.name]
     volume_url = f"{LIBRARY_ROOTS}/{source_id}/series/{no_number['seriesKey']}"
     owner.request(volume_url + "/metadata", 200, method="PUT", token=owner.csrf(),
@@ -2045,7 +2150,7 @@ def verify_routed_intake(owner, media, source, target):
     owner.scan(source_id)
     (volume_item,) = owner.files(source_id, f"?seriesKey={no_number['seriesKey']}&volume=7")["items"]
     assert volume_item["volume"] == "7" and volume_item["chapter"] is None
-    assert volume_item["intakePath"] == "Unnumbered Fixture/Unnumbered Fixture Vol.7.cbz"
+    assert volume_item["intakePath"] == "Unnumbered Fixture/Unnumbered Fixture - Vol.7.cbz"
     details = json.loads(owner.request(volume_url + "/details?published=true", 200))
     assert details["volumes"] == details["readableVolumes"] == ["7"] and details["availableChapters"] == 0
     (release,) = json.loads(owner.request(volume_url + "/volume-releases?volume=7&published=true", 200))
@@ -2119,6 +2224,37 @@ def verify_routed_intake(owner, media, source, target):
     ready.unlink()
     pending.unlink()
     owner.scan(source_id)
+
+    # Confirming files in an Import-only folder leaves them undated until Library admission.
+    source_settings = {"path": source["path"], "name": source["name"], "kind": "import", "managed": True}
+    owner.request(f"{LIBRARY_ROOTS}/{source_id}", 200, method="PUT", token=owner.csrf(), body=source_settings)
+    first_import = media / "primary" / "Older queue acceptance Vol.01.pdf"
+    final_import = media / "primary" / "Newest library admission Vol.01.pdf"
+    first_import.write_bytes(b"First in queue, transferred second")
+    final_import.write_bytes(b"Second in queue, transferred first")
+    owner.scan(source_id)
+    staged = {item["relativePath"]: item for item in owner.files(source_id)["items"]}
+    for path in (first_import, final_import):
+        item = staged[path.name]
+        owner.request(f"{LIBRARY_ROOTS}/{source_id}/series/{item['seriesKey']}/metadata", 200,
+                      method="PUT", token=owner.csrf(), body={"title": item["seriesTitle"], "kind": "manga"})
+    assert owner.files(source_id, "?view=library&sort=added")["total"] == 0
+    imported_operations = []
+    for path in (final_import, first_import):
+        planned = preview({**ready_plan, "fileId": staged[path.name]["id"], "targetPath": path.name})
+        imported_operations.append(f"{operations}/{planned['id']}")
+        owner.request(imported_operations[-1] + "/apply", 200, method="POST", token=owner.csrf())
+        time.sleep(0.02)
+    assert [item["relativePath"] for item in owner.files(target_id, "?view=library&sort=added&limit=2")["items"]] == [
+        first_import.name, final_import.name,
+    ]
+    for operation in imported_operations:
+        owner.request(operation + "/restore", 200, method="POST", token=owner.csrf())
+    for path in (first_import, final_import):
+        path.unlink()
+    owner.scan(source_id)
+    owner.request(f"{LIBRARY_ROOTS}/{source_id}", 200, method="PUT", token=owner.csrf(),
+                  body={**source_settings, "kind": "both"})
 
 
 def verify_managed_files(start, media, *, shared_permissions=False, data_directory=None):
@@ -2423,14 +2559,15 @@ def review_duplicates(owner, root, directory, *, shared_permissions=False):
     assert copy.read_bytes() == volume.read_bytes() == backup_source
 
     unassigned = directory / "Safety Fixture Vol.02.cbz"
-    alternate = directory / "Safety Fixture Vol.02 [Alternate].zip"
+    alternate = directory / "Safety Fixture Vol.02 [Alternate] [French].zip"
     translated = directory / "Safety Fixture Vol.01 Ch.1 [Translated].cbz"
     for path, count in ((unassigned, 2), (alternate, 3)):
         with ZipFile(path, "w", compression=ZIP_DEFLATED) as archive:
             for page in range(count):
                 archive.writestr(f"{page + 1}.png", synthetic_png(125, 25, page + 5))
+            language_and_group = "<LanguageISO>en</LanguageISO><ScanlationGroup>Fixture Press</ScanlationGroup>" if path == alternate else ""
             archive.writestr("ComicInfo.xml", "<ComicInfo><Series>Safety Fixture</Series><Volume>2</Volume>"
-                             "<Publisher>Fixture press</Publisher><PageCount>50</PageCount></ComicInfo>")
+                             f"<Publisher>Fixture press</Publisher><PageCount>50</PageCount>{language_and_group}</ComicInfo>")
     with ZipFile(translated, "w") as archive:
         archive.writestr("01.png", synthetic_png(192, 140, 122))
     owner.scan(root)
@@ -2467,11 +2604,16 @@ def review_duplicates(owner, root, directory, *, shared_permissions=False):
     assert len({file["contentId"] for file in rows}) == 4
     release = next(file for file in rows if file["relativePath"] == alternate.name)
     release_url = f"{versions}/{root}/files/{release['fileId']}"
+    observations = json.loads(owner.request(release_url + "/evidence", 200))
+    assert {(item["field"], item["value"], item["source"]) for item in observations} == {
+        ("language", "fr", "Filename"), ("language", "en", "ComicInfo"), ("group", "Fixture Press", "ComicInfo"),
+    }
     tags = {"contentId": release["contentId"], "revision": 0, "language": "en-US", "color": "full-color",
             "censorship": "mixed", "edition": "Digital edition", "group": "Fixture group"}
     owner.request(release_url, 400, method="PUT", token=owner.csrf(), body={**tags, "language": "en @invalid"})
     owner.request(release_url, 409, method="PUT", token=owner.csrf(), body={**tags, "contentId": uuid4().hex})
-    owner.request(release_url, 204, method="PUT", token=owner.csrf(), body=tags)
+    owner.request(release_url, 204, method="PUT", token=owner.csrf(), body={**tags, "recordEvidence": True})
+    assert json.loads(owner.request(release_url, 200))["sourceEvidence"] == observations
     assert not json.loads(owner.request(alternative_url, 200))["decision"]["current"]
     owner.request(release_url, 409, method="PUT", token=owner.csrf(), body=tags)
     owner.scan(root)
@@ -2599,6 +2741,10 @@ def verify_metadata_queue(executable, fixture):
     (media / "archive").mkdir()
     for index, name in enumerate(("Alpha Shelf Vol.01", "Alpha Shelf Vol.02", "Beta Shelf Vol.01", "Gamma Shelf Vol.01")):
         (media / "primary" / f"{name}.pdf").write_bytes(f"Queue fixture {index}".encode())
+    alpha_archive = media / "primary" / "Alpha Shelf Vol.01.cbz"
+    alpha_archive.with_suffix(".pdf").unlink()
+    with ZipFile(alpha_archive, "w") as archive:
+        archive.writestr("01.png", synthetic_png(10, 20, 30))
     calls = []
     page_started = threading.Event()
     release_page = threading.Event()
@@ -2696,19 +2842,31 @@ def verify_metadata_queue(executable, fixture):
                 assert len(match["reviewFiles"]) == 2 and close["items"][0]["reviewFiles"] == match["reviewFiles"]
                 primary = media / "primary"
                 newcomer = primary / "Alpha Shelf Vol.03.pdf"
-                copy = primary / "Alpha Shelf Vol.04.pdf"
+                copy = primary / "Alpha Shelf Vol.04.cbz"
                 newcomer.write_bytes(b"Unreviewed third volume")
-                copy.write_bytes((primary / "Alpha Shelf Vol.01.pdf").read_bytes())
+                copy.write_bytes(alpha_archive.read_bytes())
                 browser.scan(root)
                 updated = browser.series(root, f"?view=all&seriesKey={alpha['seriesKey']}")["items"][0]
                 assert len(updated["reviewFiles"]) == 4 and updated["aniList"]["revision"] == match["revision"]
+                alpha_url = f"{LIBRARY_ROOTS}/{root}/series/{alpha['seriesKey']}"
+                first_file = next(file for file in browser.files(root, "?search=Alpha+Shelf")["items"] if file["relativePath"] == alpha_archive.name)
+                options = json.loads(browser.request(alpha_url + f"/cover-options?fileId={first_file['id']}", 200))
+                chosen_cover = options["releaseCover"]
+                assert chosen_cover and chosen_cover == options["guessedCover"]
                 token = browser.csrf()
+                browser.request(target, 409, method="POST", token=token,
+                                body={**match, "cover": {"kind": "local", "candidateId": "0" * 64}})
+                assert not browser.files(root, "?view=library")["total"]
+                match["cover"] = {"kind": "local", "candidateId": chosen_cover["id"]}
                 with closing(sqlite3.connect(data / "organizer.sqlite")) as publisher, publisher:
                     publisher.execute("BEGIN IMMEDIATE")
                     busy = json.loads(browser.request(target, 503, method="POST", token=token, body=match))
                     assert "Try confirming again" in busy["message"]
                 saved = json.loads(browser.request(target, 200, method="POST", token=token, body=match))
                 assert saved["title"] == "Alpha release" and saved["providerId"] == 21
+                choices = json.loads(browser.request(alpha_url + "/cover-options", 200))
+                assert choices["preferredCandidateId"] == chosen_cover["id"] and not choices["hasCachedAniListCover"]
+                assert browser.request(alpha_url + "/cover", 200) == browser.request(alpha_url + "/cover-options/" + chosen_cover["id"], 200)
                 published = browser.files(root, f"?view=library&seriesKey={alpha['seriesKey']}")
                 assert published["total"] == 2 and all(file["associationConfirmed"] for file in published["items"])
                 pending = browser.files(root, f"?view=association&seriesKey={alpha['seriesKey']}")["items"]
@@ -2720,7 +2878,7 @@ def verify_metadata_queue(executable, fixture):
                 original.rename(moved)
                 browser.scan(root)
                 published = browser.files(root, f"?view=library&seriesKey={alpha['seriesKey']}")
-                assert {file["relativePath"] for file in published["items"]} == {"Alpha Shelf Vol.01.pdf", moved.name}
+                assert {file["relativePath"] for file in published["items"]} == {alpha_archive.name, moved.name}
                 (duplicate,) = [file for file in pending if file["relativePath"] == copy.name]
                 browser.request(f"{LIBRARY_ROOTS}/{root}/series/{alpha['seriesKey']}/association", 204,
                                 method="POST", token=browser.csrf(), body={"fileId": duplicate["id"], "contentId": duplicate["contentId"]})

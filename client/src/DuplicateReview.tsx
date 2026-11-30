@@ -10,7 +10,7 @@ import { byteGroups, chapterCoverage, coverageLabels, coverageNumber, coverageSt
 import type { Chapter, CoverageCell, CoverageFile, CoverageState } from './duplicateCoverage';
 import { duplicateCoverageHref, duplicateToolsHref, formatSize } from './library';
 import { Select } from './Select';
-import { FileCover } from './SeriesCover';
+import { FileCoverPreview } from './SeriesCover';
 import { ActionLink, Button, SearchField, SectionHeader, SegmentedControl } from './ui';
 
 type Review = { files: CoverageFile[]; expected: Chapter[]; canReviewQuarantine: boolean };
@@ -262,7 +262,7 @@ export function DuplicateReview({ rootId, seriesKey, fileId, version, onSignedOu
           </> : !inspected && <p className="m-0 text-sm text-muted">{cells.length ? `Select a ${kind} to review its files.` : 'Select a file from the inventory to review it.'}</p>}
           {inspected && <div className="grid min-w-0 gap-2 rounded-md border border-line bg-panel p-2.5">
             <div className="flex min-w-0 items-start gap-2">
-              <FileCover rootId={inspected.rootId} fileId={inspected.fileId} available={inspected.hasCover} seriesCoverKey={inspected.seriesCoverKey}
+              <FileCoverPreview title={fileName(inspected)} rootId={inspected.rootId} fileId={inspected.fileId} available={inspected.hasCover} seriesCoverKey={inspected.seriesCoverKey}
                 revision={version} className="h-14 w-9 shrink-0 rounded" />
               <div className="min-w-0 wrap-anywhere"><strong className="block text-sm">{fileName(inspected)}</strong>
                 <span className="text-xs text-muted">{inspected.format.toUpperCase()} · {formatSize(inspected.size)} · {fileKind(inspected)}</span></div>

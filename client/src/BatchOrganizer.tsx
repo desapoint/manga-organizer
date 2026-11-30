@@ -3,15 +3,15 @@ import { useState } from 'react';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { postFileOperation } from './FileOperations';
 import type { Operation } from './FileOperations';
-import { canTransferTo, intakeTargetFor, ROOTS_URL, seriesHref } from './library';
+import { availableIntakeDestinations, intakeTargetFor, ROOTS_URL, seriesHref } from './library';
 import type { LibraryRoot } from './library';
 import { Select } from './Select';
-import { FileCover } from './SeriesCover';
+import { FileCoverPreview } from './SeriesCover';
 import { ActionLink, Button, Modal, SearchField } from './ui';
 
 type BatchFile = { id: string; contentId: string | null; relativePath: string; seriesTitle: string | null; hasSeriesMetadata: boolean;
   volume: string | null; chapter: string | null; hasCover: boolean; seriesCoverKey: string | null; associationConfirmed: boolean;
-  intakePath: string | null };
+  intakePath: string | null; intakeDestinationId?: string };
 type Choice = { file: BatchFile; target: string };
 type Preview = { index: number; plan: Operation | null; error: string | null; indexedCopies?: string[] };
 type Result = { id: string; result: Operation | null; error: string | null };
@@ -29,6 +29,12 @@ type BatchContext = {
 
 export function IntakeTransfer({ folders, ...context }: BatchContext & { folders: LibraryRoot[] }) {
   const target = intakeTargetFor(context.source, folders);
+  const destinations = availableIntakeDestinations(context.source, folders);
+  if (context.source.intakeRuleCount) return <div className="action-row">
+    <span className="text-sm text-muted">Routing rules choose the target library for each file.</span>
+    {destinations.length ? <BatchOrganizer {...context} targets={destinations} intakeTransfer /> :
+      <ActionLink variant="ghost" href="#settings">Check transfer folder settings</ActionLink>}
+  </div>;
   if (!target) return <div className="action-row">
     <span className="text-sm text-muted">Choose a target library for reviewed transfers.</span>
     <ActionLink variant="ghost" href="#settings">Folder settings</ActionLink>
@@ -37,7 +43,7 @@ export function IntakeTransfer({ folders, ...context }: BatchContext & { folders
     return <p className="m-0 text-sm text-muted">Target library · This folder. Confirmed files appear in Library in place.</p>;
   return <div className="action-row">
     <span className="text-sm text-muted">Target library · {target.name || target.path}</span>
-    {canTransferTo(context.source, target) ? <BatchOrganizer {...context} targets={[target]} intakeTransfer /> :
+    {destinations.length ? <BatchOrganizer {...context} targets={destinations} intakeTransfer /> :
       <span className="text-sm text-muted">Transfers require two available folders with managed access.</span>}
   </div>;
 }
@@ -87,13 +93,14 @@ function BatchDialog({ source, targets, version, onSignedOut, onChanged, onClose
   const [error, setError] = useState('');
   const files = useInventoryPage<BatchFile>(initialFiles ? '' : ROOTS_URL + '/' + source.id + '/files', version, onSignedOut,
     seriesKey ? { search, seriesKey } : { search });
+  const destinationFor = (file: BatchFile) => intakeTransfer ? file.intakeDestinationId ?? source.id : targetRoot;
 
   async function preview() {
     setBusy(true);
     setError('');
     try {
       const plans = await postFileOperation<Preview[]>('/batch-preview', onSignedOut, { items: choices.map(item => ({
-        sourceRoot: source.id, fileId: item.file.id, targetRoot, targetPath: item.target, keepBoth, intakeTransfer,
+        sourceRoot: source.id, fileId: item.file.id, targetRoot: destinationFor(item.file), targetPath: item.target, keepBoth, intakeTransfer,
       })) });
       if (!plans) return;
       setPlans(plans);
@@ -158,7 +165,7 @@ function BatchDialog({ source, targets, version, onSignedOut, onChanged, onClose
               {!!item.indexedCopies?.length && <p className="m-0 text-sm text-warning">The target library has the same indexed bytes at {item.indexedCopies.join(', ')}.</p>}
               {result?.result?.state === 'completed' && <div className="action-row">
                 <p role="status" className="m-0 text-sm text-positive">Moved · Recovery copy retained</p>
-                {intakeTransfer && <ActionLink variant="secondary" href={seriesHref(targetRoot, result.result.seriesKey)} onClick={onClose}>Open in Library</ActionLink>}
+                {intakeTransfer && <ActionLink variant="secondary" href={seriesHref(destinationFor(choice.file), result.result.seriesKey)} onClick={onClose}>Open in Library</ActionLink>}
               </div>}
               {results && plan && !result && <p className="m-0 text-sm text-muted">Skipped</p>}
             </li>;
@@ -173,7 +180,8 @@ function BatchDialog({ source, targets, version, onSignedOut, onChanged, onClose
         <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
           {!initialFiles && <SearchField aria-label="Find batch files" placeholder="Find batch files" maxLength={160} value={search}
             onChange={event => { setSearch(event.target.value); files.setOffset(0); }} />}
-          {intakeTransfer ? <p className="m-0 text-sm">Target library · {targets[0]?.name || targets[0]?.path}</p> :
+          {intakeTransfer ? <p className="m-0 text-sm">{targets.length === 1 ? `Target library · ${targets[0]?.name || targets[0]?.path}`
+            : 'The target library is shown for each selected file.'}</p> :
             <Select label="Destination library" value={targetRoot} onChange={setTargetRoot}
               options={targets.map(root => ({ value: root.id, label: root.name || root.path }))} />}
         </div>
@@ -184,11 +192,11 @@ function BatchDialog({ source, targets, version, onSignedOut, onChanged, onClose
         {!initialFiles && !files.page && !files.error && <p role="status">Loading files…</p>}
         <ul role="list" className="m-0 grid list-none divide-y divide-line p-0" aria-label="Batch files to organize">
           {files.page?.items.map(file => <li key={file.id} className="flex items-center gap-2 py-1">
-            <FileCover rootId={source.id} fileId={file.id} available={file.hasCover} seriesCoverKey={file.seriesCoverKey}
+            <FileCoverPreview title={file.relativePath} rootId={source.id} fileId={file.id} available={file.hasCover} seriesCoverKey={file.seriesCoverKey}
               revision={version} className="h-12 w-8 shrink-0 rounded" />
             <label className="flex min-h-11 items-center gap-2 wrap-anywhere">
               <input type="checkbox" checked={choices.some(choice => choice.file.id === file.id)}
-                disabled={!file.contentId || intakeTransfer && !file.intakePath ||
+                disabled={!file.contentId || intakeTransfer && (!file.intakePath || !targets.some(target => target.id === file.intakeDestinationId)) ||
                   choices.length >= 50 && !choices.some(choice => choice.file.id === file.id)}
                 onChange={event => setChoices(current => event.target.checked
                   ? [...current, { file, target: intakeTransfer ? file.intakePath ?? file.relativePath : suggestedPath(file) }]
@@ -208,6 +216,10 @@ function BatchDialog({ source, targets, version, onSignedOut, onChanged, onClose
             <input value={item.target} maxLength={4096}
               onChange={event => setChoices(current => current.map((choice, row) => row === index ? { ...choice, target: event.target.value } : choice))} />
             <span className="text-sm text-muted">{item.file.seriesTitle ? `${item.file.hasSeriesMetadata ? 'Matched series' : 'Suggested series'} · ${item.file.seriesTitle}` : 'Association needs review'}</span>
+            {intakeTransfer && <span className="text-sm text-muted">
+              {targets.find(target => target.id === item.file.intakeDestinationId)?.name ||
+                targets.find(target => target.id === item.file.intakeDestinationId)?.path || 'Transfer destination needs attention'}
+            </span>}
           </label>)}
         </section>}
         <Button className="justify-self-start" disabled={busy || !targetRoot || !choices.length || choices.some(item => !item.target.trim())}

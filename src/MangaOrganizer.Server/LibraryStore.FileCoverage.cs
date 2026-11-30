@@ -9,7 +9,7 @@ internal sealed record FileCoverageSuggestion(string? Volume, string[] Chapters)
 internal sealed record FileCoverageState(string? Volume, string[] Chapters, bool MultipleVolumes, string Revision,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FileCoverageSuggestion? Suggestion = null);
 internal sealed record FileCoverageEdit(string FileId, string ContentId, string SeriesKey, string Revision,
-    string Volume, string[] Chapters);
+    string Volume, SeriesChapter[] Chapters);
 
 internal sealed partial class LibraryStore
 {
@@ -38,7 +38,8 @@ internal sealed partial class LibraryStore
         {
             var volumes = assigned.Select(pair => pair[0]).Distinct(StringComparer.Ordinal).ToArray();
             var volume = volumes is [var single] && single.Length > 0 ? single : null;
-            return new(volume, assigned.Select(pair => pair[1]).ToArray(), volumes.Length > 1, revision);
+            return new(volume, assigned.Select(pair => volumes.Length > 1 && pair[0].Length > 0 ? pair[0] + ":" + pair[1] : pair[1]).ToArray(),
+                volumes.Length > 1, revision);
         }
         if (manualVolume is not null) return new(manualVolume, [], false, revision);
         if (inferredChapters is not null)
@@ -86,7 +87,7 @@ internal sealed partial class LibraryStore
             if (!rows.Read()) return false;
             var current = FileCoverage(ReadText(rows, 0), ReadText(rows, 1), rows.GetBoolean(2), ReadText(rows, 3),
                 JsonSerializer.Deserialize<string[][]>(rows.GetString(4)) ?? [], ReadText(rows, 5), ReadText(rows, 6));
-            if (current.MultipleVolumes || current.Revision != edit.Revision) return false;
+            if (current.Revision != edit.Revision) return false;
         }
 
         using var write = database.CreateCommand();
@@ -97,6 +98,7 @@ internal sealed partial class LibraryStore
             write.Parameters.AddWithValue("$content", edit.ContentId);
             WriteCoverage(write, edit.Volume, edit.Chapters, edit.Volume.Length > 0 && edit.Chapters.Length == 0);
         }
+        RecordChapterIdentities(database, write);
         transaction.Commit();
         return true;
     }

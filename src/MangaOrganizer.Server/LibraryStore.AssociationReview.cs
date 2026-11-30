@@ -55,19 +55,26 @@ internal sealed partial class LibraryStore
         // A single missing reviewed location with one new path for the same bytes is a rename.
         // Existing unreviewed copies and ambiguous moves remain pending.
         command.CommandText = """
-            CREATE TEMP TABLE scan_renamed_review AS
-            WITH vanished AS (
-                SELECT previous.content_id FROM library_file previous
-                JOIN file_association_review review ON review.file_id = previous.id AND review.content_id = previous.content_id
+            CREATE TEMP TABLE scan_renamed_file AS
+            WITH missing AS (
+                SELECT previous.id, previous.content_id FROM library_file previous
                 WHERE previous.root_id = $id AND NOT EXISTS (
                     SELECT 1 FROM scan_file candidate WHERE candidate.relative_path = previous.relative_path)
-                GROUP BY previous.content_id HAVING COUNT(*) = 1
+            ), tracked AS (
+                SELECT missing.content_id, 1 AS reviewed, NULL AS added_at FROM missing
+                JOIN file_association_review review ON review.file_id = missing.id AND review.content_id = missing.content_id
+                UNION ALL
+                SELECT missing.content_id, 0, added.added_at FROM missing
+                JOIN library_addition added ON added.file_id = missing.id AND added.content_id = missing.content_id
+            ), vanished AS (
+                SELECT content_id, reviewed, MIN(added_at) AS added_at FROM tracked
+                GROUP BY content_id, reviewed HAVING COUNT(*) = 1
             )
-            SELECT MIN(h.relative_path) AS relative_path, c.id AS content_id FROM vanished
+            SELECT MIN(h.relative_path) AS relative_path, c.id AS content_id, vanished.reviewed, vanished.added_at FROM vanished
             JOIN library_content c ON c.id = vanished.content_id
             JOIN scan_hash h ON h.sha256 = c.sha256
             WHERE NOT EXISTS (SELECT 1 FROM library_file previous WHERE previous.root_id = $id AND previous.relative_path = h.relative_path)
-            GROUP BY c.id HAVING COUNT(*) = 1;
+            GROUP BY c.id, vanished.reviewed HAVING COUNT(*) = 1;
             """;
         command.ExecuteNonQuery();
     }

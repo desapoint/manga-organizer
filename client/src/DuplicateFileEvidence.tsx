@@ -6,7 +6,7 @@ import type { CoverageFile } from './duplicateCoverage';
 import { formatSize } from './library';
 import { EditReleaseTags } from './ReleaseTagsEditor';
 import { ReleaseAlternative } from './ReleaseAlternative';
-import { FileCover } from './SeriesCover';
+import { FileCoverPreview } from './SeriesCover';
 import { Button } from './ui';
 import { useArchiveEvidence } from './useArchiveEvidence';
 
@@ -18,7 +18,7 @@ function FileEvidence({ file, color, note, onSignedOut, version, actions }: {
 
   return <article className="grid min-w-0 content-start gap-2.5 rounded-lg border border-line bg-inset p-3">
     <div className="flex min-w-0 items-start gap-2.5">
-      <FileCover rootId={rootId} fileId={fileId} available={file.hasCover} seriesCoverKey={null} revision={version}
+      <FileCoverPreview title={fileName(file)} rootId={rootId} fileId={fileId} available={file.hasCover} seriesCoverKey={null} revision={version}
         className="h-20 w-[3.375rem] shrink-0 rounded" />
       <div className="min-w-0 wrap-anywhere">
         <h4 className="m-0 flex items-baseline gap-1.5 text-sm font-semibold"><CoverageMark pattern={filePattern(file)} color={color} />{fileName(file)}</h4>

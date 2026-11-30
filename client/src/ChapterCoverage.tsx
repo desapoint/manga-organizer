@@ -20,8 +20,10 @@ export function ChapterCoverage({ url, contentId, volumeHint, chapterHint, onSav
       if (!response.ok) throw new Error();
       const chapters = await response.json() as { volume: string | null; chapter: string; source?: string }[];
       if (request.signal.aborted) return;
-      setStart({ volume: chapters.length ? chapters[0]?.volume ?? '' : volumeHint ?? '',
-        chapters: chapters.length ? chapters.map(item => item.chapter).join(', ') : chapterHint ?? '', source: chapters[0]?.source });
+      const multipleVolumes = new Set(chapters.map(item => item.volume)).size > 1;
+      setStart({ volume: multipleVolumes ? '' : chapters.length ? chapters[0]?.volume ?? '' : volumeHint ?? '',
+        chapters: chapters.length ? chapters.map(item => multipleVolumes && item.volume ? item.volume + ':' + item.chapter : item.chapter).join(', ')
+          : chapterHint ?? '', source: chapters[0]?.source });
     }
     void load().catch(() => { if (!request.signal.aborted) setError('Could not load chapter coverage.'); });
     return () => request.abort();

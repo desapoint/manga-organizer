@@ -247,7 +247,7 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
     {query.page?.items.length ? <ul aria-label="Series chapters" role="list" className="m-0 list-none divide-y divide-line p-0">
       {query.page.items.map(chapter => <li key={`${chapter.volume ?? ''}:${chapter.chapter}`}
         className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
-        <div className="grid min-w-0"><strong>Chapter {chapter.chapter}</strong>
+        <div className="grid min-w-0"><strong>{/^\d/.test(chapter.chapter) ? `Chapter ${chapter.chapter}` : chapter.chapter}</strong>
           {chapter.title && <span className="wrap-anywhere">{chapter.title}</span>}
           <span className="text-sm text-muted">
           {chapter.volume ? `Volume ${chapter.volume} · ` : ''}{chapter.completed ? 'Read' : 'Unread'}
@@ -256,7 +256,9 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
         <div className="action-row">
           {chapter.preferredContentId && chapter.readableFiles > 1 && <ActionLink icon={BookOpen} variant="secondary"
             href={seriesReaderHref(chapter.preferredContentId, rootId, seriesKey)}>Read preferred</ActionLink>}
-          {chapter.readableFiles > 1 ? <Button variant="secondary" onClick={() => setChosen(chapter)}>Choose release ({chapter.readableFiles})</Button> :
+          {chapter.mapped || chapter.readableFiles > 1 ? <Button variant="secondary" onClick={() => setChosen(chapter)}>
+            {chapter.mapped ? 'Choose release' : `Choose release (${chapter.readableFiles})`}
+          </Button> :
             chapter.contentId && <ActionLink variant="ghost" icon={BookOpen} href={seriesReaderHref(chapter.contentId, rootId, seriesKey)}>Read file</ActionLink>}
           <Button variant="ghost" icon={chapter.completed ? undefined : Check} disabled={busy}
             onClick={() => void mark(chapter)}>{chapter.completed ? 'Mark unread' : 'Mark read'}</Button>

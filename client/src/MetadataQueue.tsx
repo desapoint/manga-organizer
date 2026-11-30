@@ -1,11 +1,14 @@
 import { Check, ExternalLink, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
+import { AniListComparison } from './AniListComparison';
+import { coverForMatch } from './SeriesCoverPicker';
+import type { CoverChoice } from './SeriesCoverPicker';
 import { getCsrfToken } from './api';
 import { FileInventory, PageControls, useInventoryPage } from './CatalogInventory';
 import type { LibraryRoot } from './library';
 import { Select } from './Select';
-import { CoverImage, SeriesCover } from './SeriesCover';
+import { ProviderCoverPreview, SeriesCoverPreview } from './SeriesCover';
 import { AniListSearchAction, MetadataDialogAction } from './SeriesInfo';
 import type { Metadata, ReviewedFile } from './SeriesInfo';
 import { ActionLink, Button, Modal, SearchField, SegmentedControl } from './ui';
@@ -130,6 +133,9 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
 }) {
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<QueueRow | null>(null);
+  const [comparison, setComparison] = useState<Proposal | null>(null);
+  const [coverDraft, setCoverDraft] = useState<CoverChoice>();
+  const draft = { coverDraft, onCoverDraftChange: setCoverDraft };
   const [error, setError] = useState('');
   const exact = item.candidates?.filter(candidate => candidate.matchingTitle !== null) ?? [];
   const suggestion = exact.length === 1 ? exact[0] : undefined;
@@ -139,9 +145,11 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
     setError('');
     try {
       const saved = await post<Metadata>(`${endpoint}/${snapshot.rootId}/${snapshot.seriesKey}`,
-        { revision: snapshot.revision, providerId: proposal.match.providerId, reviewFiles: snapshot.reviewFiles }, onSignedOut);
+        { revision: snapshot.revision, providerId: proposal.match.providerId, reviewFiles: snapshot.reviewFiles,
+          cover: coverForMatch(coverDraft, proposal.match.providerId) }, onSignedOut);
       if (saved) {
         setReview(null);
+        setCoverDraft(undefined);
         onSaved();
       }
     } catch (reason) {
@@ -156,9 +164,9 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
       item.candidates?.length === 0 ? 'No AniList matches found.' :
       item.candidates ? suggestion ? 'One exact title match' : 'Choose a candidate or search manually.' : 'No AniList lookup yet.');
 
-  return <li className="surface grid min-w-0 gap-3 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] sm:items-start sm:p-4">
+  return <li className="surface grid min-w-0 gap-3 p-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)] sm:items-center sm:p-4">
     <div className="flex min-w-0 items-center gap-3">
-      <SeriesCover rootId={item.rootId} seriesKey={item.seriesKey} available={item.hasCover} revision={version}
+      <SeriesCoverPreview title={item.title} rootId={item.rootId} seriesKey={item.seriesKey} available={item.hasCover} revision={version}
         className="h-16 w-11 shrink-0 rounded-md" />
       <div className="min-w-0">
         <strong className="block">{item.title}</strong>
@@ -168,15 +176,15 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
     </div>
     <div className="grid min-w-0 gap-2">
       {error && <p role="alert" className="m-0 text-danger">{error}</p>}
-      {!item.conflictingMetadata && suggestion && <ProposalSummary proposal={suggestion} />}
-      <div className="action-row">
+      {!item.conflictingMetadata && suggestion && <div className="justify-self-end"><ProposalSummary proposal={suggestion} /></div>}
+      <div className="action-row justify-end">
         {!item.conflictingMetadata && suggestion && <Button variant="primary" icon={Check} disabled={busy}
           onClick={() => void confirm(suggestion)}>Confirm match</Button>}
         {!item.conflictingMetadata && !!item.candidates?.length && (item.candidates.length > 1 || !suggestion) &&
           <Button variant="secondary" disabled={busy} onClick={() => setReview(item)}>Review matches ({item.candidates.length})</Button>}
-        <AniListSearchAction rootId={item.rootId} seriesKey={item.seriesKey} title={item.title} lookupTitle={item.lookupTitle} reviewFiles={item.reviewFiles}
+        <AniListSearchAction {...draft} rootId={item.rootId} seriesKey={item.seriesKey} title={item.title} lookupTitle={item.lookupTitle} reviewFiles={item.reviewFiles}
           onSignedOut={onSignedOut} onChange={onSaved} />
-        <MetadataDialogAction rootId={item.rootId} seriesKey={item.seriesKey} title={item.title} lookupTitle={item.lookupTitle} metadata={null} reviewFiles={item.reviewFiles}
+        <MetadataDialogAction {...draft} rootId={item.rootId} seriesKey={item.seriesKey} title={item.title} lookupTitle={item.lookupTitle} metadata={null} reviewFiles={item.reviewFiles}
           onSignedOut={onSignedOut} onChange={onSaved} actionLabel="Assign manually" />
       </div>
     </div>
@@ -185,16 +193,22 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
       <ul className="m-0 list-none divide-y divide-line p-0" role="list">
         {review.candidates?.map(proposal => <li key={proposal.match.providerId} className="flex flex-wrap items-center justify-between gap-2 py-3">
           <ProposalSummary proposal={proposal} />
-          <Button variant="secondary" icon={Check} disabled={busy} onClick={() => void confirm(proposal, review)}>Choose match</Button>
+          <div className="action-row ml-auto justify-end">
+            <Button variant="secondary" disabled={busy} onClick={() => setComparison(proposal)}>Compare</Button>
+            <Button variant="secondary" icon={Check} disabled={busy} onClick={() => void confirm(proposal, review)}>Choose match</Button>
+          </div>
         </li>)}
       </ul>
     </Modal>}
+    {review && comparison && <AniListComparison {...draft} stage onChange={onSaved} rootId={review.rootId} seriesKey={review.seriesKey} title={review.title}
+      candidate={comparison.match} onSignedOut={onSignedOut} onClose={() => setComparison(null)} />}
   </li>;
 }
 
 function ProposalSummary({ proposal: { match, matchingTitle } }: { proposal: Proposal }) {
   return <div className="flex min-w-0 items-center gap-3">
-    <CoverImage src={match.providerDetails?.coverUrl ?? undefined} className="h-16 w-11 shrink-0 rounded-md" />
+    <ProviderCoverPreview title={match.title} src={match.providerDetails?.coverUrl ?? undefined}
+      largeSrc={match.providerDetails?.coverLargeUrl ?? undefined} className="h-16 w-11 shrink-0 rounded-md" />
     <div className="min-w-0">
       <strong className="block">{match.title}</strong>
       {matchingTitle && matchingTitle !== match.title && <p className="m-0 text-sm text-muted">Matched title {matchingTitle}</p>}

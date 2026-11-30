@@ -6,7 +6,7 @@ namespace MangaOrganizer.Server;
 internal sealed record MetadataChange(int? ProviderId, string? Title, string? Kind, string? AlternateTitle, string? Summary,
     string? Status, int? TotalChapters, int? TotalVolumes, bool UseEditedFields = false, SeriesTag?[]? Tags = null, bool UseProviderTags = false,
     bool RemoveAniListLink = false, int? ExpectedAniListId = null, SeriesFileReview[]? ReviewFiles = null, string?[]? AlternateTitles = null,
-    string? SummaryMarkup = null);
+    string? SummaryMarkup = null, ReviewedCoverChoice? Cover = null);
 internal sealed record CoverageChange(string? ContentId, string? Volume, string[]? Chapters, bool WholeVolume = false);
 internal sealed record FileCoverageChange(string? FileId, string? ContentId, string? SeriesKey, string? Revision, string? Volume, string[]? Chapters);
 internal sealed record FileCoverageBatch(FileCoverageChange?[]? Changes);
@@ -79,7 +79,8 @@ internal static class MetadataEndpoints
             if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !store.TryGetRoot(root, out _)) return Results.NotFound();
             if (change.Kind is not (null or "manga" or "doujin") ||
                 change.RemoveAniListLink && (change.ProviderId is not null || change.UseProviderTags || change.ExpectedAniListId is <= 0) ||
-                !change.RemoveAniListLink && change.ExpectedAniListId is not null)
+                !change.RemoveAniListLink && change.ExpectedAniListId is not null ||
+                change.Cover is { } invalidChoice && !invalidChoice.IsValid(change.ProviderId))
                 return Results.BadRequest();
 
             if (!SeriesTag.TryNormalize(change.Tags, out var tags) || change.UseProviderTags && tags is not null)
@@ -137,10 +138,20 @@ internal static class MetadataEndpoints
                 metadata = edited!;
             }
 
+            PreparedSeriesCover? cover = null;
+            if (change.Cover is { } selection)
+            {
+                var preparation = await selection.Prepare(metadata, agent, cancellationToken);
+                if (preparation.Error is { } error) return error;
+                cover = preparation.Cover;
+            }
+
             if (tags is not null) metadata = metadata with { ManualTags = tags };
             return store.SaveMetadata(root, seriesKey.ToLowerInvariant(), metadata, published == true, change.UseProviderTags,
-                linkOnly, change.RemoveAniListLink, change.ExpectedAniListId, change.ReviewFiles) is { } saved
-                ? Results.Ok(saved) : change.RemoveAniListLink
+                linkOnly, change.RemoveAniListLink, change.ExpectedAniListId, change.ReviewFiles, cover) is { } saved
+                ? Results.Ok(saved) : cover is not null
+                    ? Results.Conflict(new { message = "The reviewed files or cover changed. Refresh the inventory and review again." })
+                    : change.RemoveAniListLink
                     ? Results.Conflict(new { message = "The series or its AniList link changed. Reopen the editor to review the current link." })
                     : change.ReviewFiles is not null
                         ? Results.Conflict(new { message = "The reviewed files changed. Refresh the inventory and review the files again." })
@@ -192,14 +203,28 @@ internal static class MetadataEndpoints
         }).WithMetadata(new RequestSizeLimitAttribute(8 * 1024 * 1024));
     }
 
-    private const string InvalidCoverage = "Use chapter numbers or ascending whole-number ranges, such as 1-12, 5.5. Enter up to 500 chapters.";
+    private const string InvalidCoverage = "Enter up to 500 chapter labels, such as 1-12, 5.5, Extra: Afterword or 2:7 for volume 2, chapter 7.";
 
-    private static (string Volume, string[] Chapters)? NormalizeCoverage(string? input, string[]? chapters)
+    private static (string Volume, SeriesChapter[] Chapters)? NormalizeCoverage(string? input, string[]? chapters)
     {
         var volume = input?.Trim() ?? "";
-        if (volume.Length > 0 && !BookNumbers.IsNumber(volume) || BookNumbers.ExpandChapters(chapters) is not { } expanded) return null;
-
-        return (volume.Length == 0 ? "" : BookNumbers.Canonical(volume), expanded);
+        if (volume.Length > 0 && !BookNumbers.IsNumber(volume) || chapters is null || chapters.Length > 500) return null;
+        if (volume.Length > 0) volume = BookNumbers.Canonical(volume);
+        var assignments = new HashSet<SeriesChapter>();
+        foreach (var entry in chapters)
+        {
+            if (entry is null) return null;
+            var pieces = entry.Split(':', 2, StringSplitOptions.TrimEntries);
+            var hasVolume = pieces.Length == 2 && BookNumbers.IsNumber(pieces[0]);
+            var assignedVolume = hasVolume ? BookNumbers.Canonical(pieces[0]) : volume;
+            if (BookNumbers.ExpandChapters([hasVolume ? pieces[1] : entry]) is not { } expanded) return null;
+            foreach (var label in expanded)
+            {
+                assignments.Add(new(assignedVolume, label));
+                if (assignments.Count > 500) return null;
+            }
+        }
+        return (volume, assignments.ToArray());
     }
 
     private static string? EmptyAsNull(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();

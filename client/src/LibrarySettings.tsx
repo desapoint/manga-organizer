@@ -3,6 +3,8 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import { FolderField } from './FolderField';
+import { IntakeNamingEditor } from './IntakeNamingEditor';
+import { IntakeRoutingEditor } from './IntakeRoutingEditor';
 import { intakeTargetFor, ROOTS_URL } from './library';
 import type { FolderKind, LibraryRoot } from './library';
 import { Select } from './Select';
@@ -31,6 +33,8 @@ export function LibrarySettings({ folders, onChange, onSignedOut }: {
   const [draft, setDraft] = useState<FolderDraft | null>(null);
   const [remove, setRemove] = useState<LibraryRoot | null>(null);
   const [routing, setRouting] = useState<LibraryRoot | null>(null);
+  const [naming, setNaming] = useState<LibraryRoot | null>(null);
+  const [rules, setRules] = useState<LibraryRoot | null>(null);
   const [targetRoot, setTargetRoot] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -117,6 +121,12 @@ export function LibrarySettings({ folders, onChange, onSignedOut }: {
               </div>
               <div className="action-row">
                 {folder.kind !== 'library' && <Button variant="secondary" disabled={busy}
+                  aria-label={`File naming for ${folder.name || folder.path}`} onClick={() => setNaming(folder)}>File naming</Button>}
+                {folder.kind !== 'library' && <Button variant="secondary" disabled={busy}
+                  aria-label={`Routing rules for ${folder.name || folder.path}`} onClick={() => setRules(folder)}>
+                  Routing rules{folder.intakeRuleCount ? ` (${folder.intakeRuleCount})` : ''}
+                </Button>}
+                {folder.kind !== 'library' && <Button variant="secondary" disabled={busy}
                   aria-label={`Set intake target for ${folder.name || folder.path}`} onClick={() => {
                     setError('');
                     setTargetRoot(target?.id ?? '');
@@ -175,6 +185,10 @@ export function LibrarySettings({ folders, onChange, onSignedOut }: {
           </div>
         </form>
       </Modal>}
+      {naming && <IntakeNamingEditor rootId={naming.id} title={naming.name || naming.path}
+        onSignedOut={onSignedOut} onSaved={onChange} onClose={() => setNaming(null)} />}
+      {rules && <IntakeRoutingEditor source={rules} folders={folders}
+        onSignedOut={onSignedOut} onSaved={onChange} onClose={() => setRules(null)} />}
     </section>
   );
 }

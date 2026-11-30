@@ -63,7 +63,7 @@ internal sealed partial class LibraryStore
         "cover" => " AND (" + MissingCover + ")",
         "close" => " AND (" + CanConfirmIntakeProposal + ") AND (" + CloseAniListProposal + ")",
         "ready" => " AND " + ReadyIntakeTransfer,
-        "transfer-blocked" => " AND NOT " + ReadyIntakeTransfer + " AND NOT EXISTS (SELECT 1 FROM library_intake_target route WHERE route.source_root = f.root_id AND route.target_root = f.root_id)",
+        "transfer-blocked" => " AND NOT " + ReadyIntakeTransfer + " AND COALESCE(" + IntakeDestination + " <> f.root_id, 1)",
         _ => "",
     };
 

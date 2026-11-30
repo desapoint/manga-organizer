@@ -1,7 +1,7 @@
 import { ArrowUpRight, BookOpen, FolderCog, Library } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { LibraryRoot } from './library';
-import { SeriesCover } from './SeriesCover';
+import { SeriesCoverPreview } from './SeriesCover';
 import { ActionLink, ScanBadge, SectionHeader } from './ui';
 
 type Resume = { contentId: string; title: string; rootId: string; seriesKey: string; hasCover: boolean;
@@ -31,7 +31,7 @@ export function Overview({ roots, onSignedOut }: { roots: LibraryRoot[]; onSigne
   return (
     <>
       {resume && <section className="surface flex flex-wrap items-center gap-4 p-4 sm:p-5" aria-labelledby="resume-heading">
-        <SeriesCover available={resume.hasCover} seriesKey={resume.seriesKey} rootId={resume.rootId}
+        <SeriesCoverPreview title={resume.title} available={resume.hasCover} seriesKey={resume.seriesKey} rootId={resume.rootId}
           revision={resume.lastScannedAt ?? ''} className="h-24 w-16 shrink-0 rounded-md sm:h-32 sm:w-22" />
         <div className="grid flex-1 gap-2">
           <SectionHeader id="resume-heading" title="Continue reading" />

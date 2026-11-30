@@ -1,5 +1,6 @@
 import { BookOpen } from 'lucide-react';
 import { useState } from 'react';
+import type { ReactNode } from 'react';
 import { ROOTS_URL } from './library';
 import { Modal } from './ui';
 
@@ -9,6 +10,31 @@ type SeriesCoverProps = CoverProps & {
 };
 type FileCoverProps = CoverProps & { fileId: string; available: boolean; seriesCoverKey: string | null };
 const enlargedCover = 'rounded-lg [&_img]:max-h-[70dvh] [&_img]:object-contain';
+
+function CoverZoomButton({ label, disabled, onClick, children }: {
+  label: string; disabled?: boolean; onClick: () => void; children: ReactNode;
+}) {
+  return <button type="button" aria-label={label} disabled={disabled} onClick={onClick}
+    className="group block min-w-0 shrink-0 cursor-pointer rounded-md border-0 bg-transparent p-0 disabled:cursor-default">{children}</button>;
+}
+
+export function SeriesCoverPreview({ title, ...artwork }: SeriesCoverProps & { title: string }) {
+  const [open, setOpen] = useState(false);
+  const image = <SeriesCover {...artwork} />;
+  return artwork.available ? <>
+    <CoverZoomButton label={`Enlarge cover for ${title}`} onClick={() => setOpen(true)}>{image}</CoverZoomButton>
+    {open && <SeriesCoverDialog title={title} wide {...artwork} onClose={() => setOpen(false)} />}
+  </> : image;
+}
+
+export function FileCoverPreview({ title, ...artwork }: FileCoverProps & { title: string }) {
+  const [open, setOpen] = useState(false);
+  const image = <FileCover {...artwork} />;
+  return artwork.available || artwork.seriesCoverKey ? <>
+    <CoverZoomButton label={`Enlarge cover for ${title}`} onClick={() => setOpen(true)}>{image}</CoverZoomButton>
+    {open && <FileCoverDialog title={title} {...artwork} onClose={() => setOpen(false)} />}
+  </> : image;
+}
 
 export function SeriesCover({ seriesKey, ...props }: SeriesCoverProps) {
   return <Cover {...props} path={`series/${seriesKey}`} />;
@@ -36,17 +62,20 @@ export function FileCoverDialog({ title, onClose, ...artwork }: Omit<FileCoverPr
   </Modal>;
 }
 
-export function ProviderCoverPreview({ src, largeSrc, title, className }: {
-  src?: string; largeSrc?: string; title: string; className: string;
+export function ProviderCoverPreview(props: Omit<Parameters<typeof CoverPreview>[0], 'source'>) {
+  return <CoverPreview {...props} source="AniList" />;
+}
+
+export function CoverPreview({ src, largeSrc, title, className, source }: {
+  src?: string; largeSrc?: string; title: string; className: string; source?: string;
 }) {
   const [open, setOpen] = useState(false);
   const image = <CoverImage src={src} className={className} />;
   if (!src) return image;
 
   return <>
-    <button type="button" className="group block cursor-pointer rounded-md border-0 bg-transparent p-0"
-      aria-label={`Enlarge AniList cover for ${title}`} onClick={() => setOpen(true)}>{image}</button>
-    {open && <Modal title={`${title} · AniList cover`} wide onClose={() => setOpen(false)}>
+    <CoverZoomButton label={`Enlarge ${source ? source + ' ' : ''}cover for ${title}`} onClick={() => setOpen(true)}>{image}</CoverZoomButton>
+    {open && <Modal title={`${title} · ${source ? source + ' ' : ''}cover`} wide onClose={() => setOpen(false)}>
       <CoverImage src={largeSrc ?? src} fallbackSrc={src} className={enlargedCover} />
     </Modal>}
   </>;

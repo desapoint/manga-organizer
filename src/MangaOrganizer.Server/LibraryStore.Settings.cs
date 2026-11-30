@@ -137,6 +137,7 @@ internal sealed partial class LibraryStore
             command.Parameters.AddWithValue("$currentId", currentId.Value);
         }
         var isManaged = (long)command.ExecuteScalar()! == 1;
+        if (kind is "library" or "both") RecordLibraryAdditions(command, "f.root_id = $id");
         return new LibraryFolder(rootId, path, name, kind, isManaged);
     }
 }

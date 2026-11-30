@@ -1,11 +1,14 @@
 using Microsoft.Data.Sqlite;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace MangaOrganizer.Server;
 
 internal sealed record ReleaseTags(string? Language, string Color, string Censorship, string? Edition, string? Group, int Revision);
 internal sealed record VersionFile(Guid RootId, string FileId, string ContentId, string RelativePath, string Reason, ReleaseTags Tags);
 internal sealed record VersionSeries(Guid RootId, string SeriesKey, string Title, long ReleaseCount);
-internal sealed record StoredRelease(string ContentId, string RelativePath, ReleaseTags Tags);
+internal sealed record StoredRelease(string ContentId, string RelativePath, ReleaseTags Tags,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReleaseObservation[]? SourceEvidence);
 internal sealed record SelectedRelease(string FileId, string ContentId, string RelativePath, ReleaseTags Tags);
 internal sealed record VersionFilters(string Search, string? Language, string? Color, string? Censorship, string? Edition, string? Group, bool? Reviewed);
 
@@ -106,7 +109,7 @@ internal sealed partial class LibraryStore
         return ReadStoredRelease(command);
     }
 
-    public bool SaveReleaseTags(Guid root, string fileId, string contentId, ReleaseTags tags)
+    public bool SaveReleaseTags(Guid root, string fileId, string contentId, ReleaseTags tags, ReleaseObservation[]? evidence = null)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
@@ -116,7 +119,7 @@ internal sealed partial class LibraryStore
         if (ReadStoredRelease(command) is not { } current || current.ContentId != contentId || current.Tags.Revision != tags.Revision)
             return false;
 
-        WriteReleaseTags(database, transaction, contentId, tags);
+        WriteReleaseTags(database, transaction, contentId, tags, evidence);
         transaction.Commit();
         return true;
     }
@@ -198,19 +201,22 @@ internal sealed partial class LibraryStore
         return true;
     }
 
-    private static void WriteReleaseTags(SqliteConnection database, SqliteTransaction transaction, string contentId, ReleaseTags tags)
+    private static void WriteReleaseTags(SqliteConnection database, SqliteTransaction transaction, string contentId, ReleaseTags tags,
+        ReleaseObservation[]? evidence = null)
     {
         using var command = database.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            INSERT INTO release_tag(content_id, language, color, censorship, edition_name, group_name, revision, updated_at)
-            VALUES ($content, $language, $color, $censorship, $edition, $group, 1, $now)
+            INSERT INTO release_tag(content_id, language, color, censorship, edition_name, group_name, revision, updated_at, source_evidence)
+            VALUES ($content, $language, $color, $censorship, $edition, $group, 1, $now, $evidence)
             ON CONFLICT(content_id) DO UPDATE SET language = excluded.language, color = excluded.color, censorship = excluded.censorship,
                 edition_name = excluded.edition_name, group_name = excluded.group_name,
-                revision = release_tag.revision + 1, updated_at = excluded.updated_at;
+                revision = release_tag.revision + 1, updated_at = excluded.updated_at,
+                source_evidence = COALESCE(excluded.source_evidence, release_tag.source_evidence);
             """;
         BindTagValues(command, tags.Language, tags.Color, tags.Censorship, tags.Edition, tags.Group);
         command.Parameters.AddWithValue("$content", contentId);
+        command.Parameters.AddWithValue("$evidence", evidence is null ? DBNull.Value : JsonSerializer.Serialize(evidence));
         command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow);
         command.ExecuteNonQuery();
     }
@@ -218,13 +224,15 @@ internal sealed partial class LibraryStore
     private static StoredRelease? ReadStoredRelease(SqliteCommand command)
     {
         command.CommandText = "SELECT f.content_id, f.relative_path, " + ReleaseTagColumns + """
+            , tag.source_evidence
 
             FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
             LEFT JOIN release_tag tag ON tag.content_id = f.content_id
             WHERE f.root_id = $root AND f.id = $file AND f.content_id IS NOT NULL;
             """;
         using var rows = command.ExecuteReader();
-        return rows.Read() ? new(rows.GetString(0), rows.GetString(1), ReadTags(rows, 2)) : null;
+        return rows.Read() ? new(rows.GetString(0), rows.GetString(1), ReadTags(rows, 2),
+            ReadText(rows, 8) is { } evidence ? JsonSerializer.Deserialize<ReleaseObservation[]>(evidence) : null) : null;
     }
 
     private static void BindReleaseLocation(SqliteCommand command, Guid root, string fileId)

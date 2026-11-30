@@ -13,8 +13,9 @@ internal sealed partial class LibraryStore
         """ + " " + FinishedOneShot + "))";
 
     private const string IntakeRouteFolders = """
-        JOIN library_folder source ON source.root_id = route.source_root
-        JOIN library_folder target ON target.root_id = route.target_root
+        library_folder source JOIN library_folder target ON target.root_id =
+        """ + IntakeDestination + """
+
         JOIN library_root source_status ON source_status.id = source.root_id
         JOIN library_root target_status ON target_status.id = target.root_id
         """;
@@ -27,16 +28,53 @@ internal sealed partial class LibraryStore
         """;
 
     private static string IntakeTransferCandidates => """
-        SELECT 1 FROM library_file_numbered f JOIN library_intake_target route ON route.source_root = f.root_id
-        """ + " " + IntakeRouteFolders + " WHERE " + AvailableIntakeRoute + " AND " + ConfirmedSeries + " AND " + IntakeNumbered;
+        SELECT 1 FROM library_file_numbered f,
+        """ + " " + IntakeRouteFolders + " WHERE source.root_id = f.root_id AND " + AvailableIntakeRoute + " AND " + ConfirmedSeries + " AND " + IntakeNumbered;
 
     private static string ReadyIntakeTransfer => "(" + ConfirmedSeries + " AND " + IntakeNumbered + """
 
-        AND EXISTS (SELECT 1 FROM library_intake_target route
+        AND EXISTS (SELECT 1 FROM
         """ + " " + IntakeRouteFolders + " WHERE " + AvailableIntakeRoute + """
 
-        AND route.source_root = f.root_id AND route.source_root <> route.target_root))
+        AND source.root_id = f.root_id AND source.root_id <> target.root_id))
         """;
+
+    public string? ReadIntakeNaming(Guid root)
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.Parameters.AddWithValue("$root", root);
+        return ReadIntakeNaming(command);
+    }
+
+    private static string? ReadIntakeNaming(SqliteCommand command)
+    {
+        command.CommandText = """
+            SELECT COALESCE(naming.pattern, $defaultPattern)
+            FROM library_folder folder LEFT JOIN library_intake_naming naming USING (root_id)
+            WHERE folder.root_id = $root AND folder.kind IN ('import', 'both');
+            """;
+        command.Parameters.AddWithValue("$defaultPattern", IntakeNaming.DefaultPattern);
+        return command.ExecuteScalar() as string;
+    }
+
+    public bool SaveIntakeNaming(Guid root, string pattern)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: false);
+        using var command = database.CreateCommand();
+        command.Transaction = transaction;
+        if (!CanChangeFolder(command, root)) return false;
+        command.Parameters.AddWithValue("$pattern", pattern);
+        command.CommandText = """
+            INSERT INTO library_intake_naming(root_id, pattern)
+            SELECT root_id, $pattern FROM library_folder WHERE root_id = $id AND kind IN ('import', 'both')
+            ON CONFLICT(root_id) DO UPDATE SET pattern = excluded.pattern;
+            """;
+        if (command.ExecuteNonQuery() != 1) return false;
+        transaction.Commit();
+        return true;
+    }
 
     public bool SetIntakeTarget(Guid source, Guid? target)
     {
@@ -76,7 +114,7 @@ internal sealed partial class LibraryStore
         using var command = database.CreateCommand();
         command.CommandText = IntakeTransferCandidates + """
 
-            AND f.root_id = $source AND route.target_root = $target AND f.id = $file AND f.content_id = $content;
+            AND f.root_id = $source AND target.root_id = $target AND f.id = $file AND f.content_id = $content;
             """;
         command.Parameters.AddWithValue("$source", source);
         command.Parameters.AddWithValue("$target", target);

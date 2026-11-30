@@ -3,17 +3,44 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record SeriesCoverChange(string? CandidateId, bool UseProvider);
+internal sealed record SeriesCoverChange(string? CandidateId, bool UseProvider, int? ProviderId = null);
+internal sealed record ReviewedCoverChoice(string? Kind, string? CandidateId = null, int? ProviderId = null)
+{
+    public bool IsValid(int? providerId) => Kind switch
+    {
+        "automatic" => CandidateId is null && ProviderId is null,
+        "local" => CandidateId is { } id && LibraryEndpoints.IsSeriesKey(id) && ProviderId is null,
+        "anilist" => CandidateId is null && ProviderId is > 0 && ProviderId == providerId,
+        _ => false,
+    };
+
+    public async Task<(PreparedSeriesCover? Cover, IResult? Error)> Prepare(SeriesMetadata? metadata, MetadataAgent agent,
+        CancellationToken cancellationToken)
+    {
+        if (Kind != "anilist") return (new(CandidateId, null), null);
+
+        var details = metadata?.ProviderDetails;
+        if (metadata?.ProviderId != ProviderId || MetadataAgent.CoverUrl(details?.CoverUrl) is not { } thumbnail)
+            return (null, Results.Conflict(new { message = "The AniList cover changed. Review the match again." }));
+
+        var large = MetadataAgent.CoverUrl(details?.CoverLargeUrl);
+        var bytes = await agent.DownloadCover(large, thumbnail, cancellationToken);
+        if (bytes is null)
+            return (null, Results.Json(new { message = "Could not save a local copy of the AniList cover. Try again." }, statusCode: 502));
+
+        return (new(null, new(bytes, null, "AniList cover"), ProviderId, thumbnail, large), null);
+    }
+}
 
 internal static class SeriesCoverEndpoints
 {
     public static void MapSeriesCovers(this RouteGroupBuilder library)
     {
         var series = library.MapGroup("/{root:guid}/series/{seriesKey}");
-        series.MapGet("/cover-options", (Guid root, string seriesKey, bool? published, int? offset, int? limit, LibraryStore store) =>
+        series.MapGet("/cover-options", (Guid root, string seriesKey, bool? published, int? offset, int? limit, string? fileId, LibraryStore store) =>
         {
-            if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !LibraryEndpoints.IsValidPage(offset, limit)) return Results.BadRequest();
-            return store.ReadCoverChoices(root, seriesKey.ToLowerInvariant(), published == true, offset ?? 0, limit ?? 20) is { } options
+            if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !LibraryEndpoints.IsValidPage(offset, limit) || (fileId is not null && !LibraryEndpoints.IsFileId(fileId))) return Results.BadRequest();
+            return store.ReadCoverChoices(root, seriesKey.ToLowerInvariant(), published == true, offset ?? 0, limit ?? 20, fileId?.ToLowerInvariant()) is { } options
                 ? Results.Ok(options) : Results.NotFound();
         });
 
@@ -34,6 +61,8 @@ internal static class SeriesCoverEndpoints
             if (change.UseProvider)
             {
                 if (store.ReadProviderCoverSource(root, key, published == true) is not { } source) return Results.NotFound();
+                if (change.ProviderId is { } providerId && providerId != source.ProviderId)
+                    return Results.Conflict(new { message = "The AniList link changed. Reopen the cover options." });
                 var cover = await agent.DownloadCover(source.Large, source.Thumbnail, cancellationToken);
                 if (cover is null)
                     return Results.Json(new { message = "Could not save a local copy of the AniList cover. Try again." }, statusCode: 502);

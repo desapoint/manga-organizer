@@ -12,6 +12,31 @@ internal static class ChapterEditionEndpoints
     public static void MapChapterEditions(this RouteGroupBuilder library)
     {
         var series = library.MapGroup("/{root:guid}/series/{seriesKey}");
+        series.MapGet("/chapter-model", (Guid root, string seriesKey, bool? published, string? search, int? offset, int? limit,
+            LibraryStore store, HttpContext context) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!LibraryEndpoints.IsSeriesKey(seriesKey) || search is { Length: > 80 } || !LibraryEndpoints.IsValidPage(offset, limit))
+                return Results.BadRequest();
+            return store.ReadChapterIdentities(root, seriesKey.ToLowerInvariant(), owner, published == true,
+                search?.Trim() ?? "", offset ?? 0, limit ?? 50) is { } page ? Results.Ok(page) : Results.NotFound();
+        });
+        series.MapPut("/chapter-model", async (Guid root, string seriesKey, bool? published, ChapterMapping change, LibraryStore store,
+            HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) ||
+                !IsId(change.ReferenceId) || !IsId(change.ExpectedId) || change.CanonicalId is { } id &&
+                (!IsId(id) || id.Equals(change.ReferenceId, StringComparison.OrdinalIgnoreCase)))
+                return Results.BadRequest();
+            return store.SaveChapterMapping(root, seriesKey.ToLowerInvariant(), change.ReferenceId!.ToLowerInvariant(),
+                change.ExpectedId!.ToLowerInvariant(), change.CanonicalId?.ToLowerInvariant(), published == true)
+                ? Results.NoContent() : Results.Conflict(new { message = "The chapter or mapping changed. Reopen the picker and choose an available chapter." });
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
+        series.MapGet("/chapter-model/{chapterId}/releases", (Guid root, string seriesKey, string chapterId, bool? published,
+            LibraryStore store, HttpContext context) =>
+            ReaderEndpoints.TryOwner(context, out var owner) && LibraryEndpoints.IsSeriesKey(seriesKey) && IsId(chapterId)
+            && store.ReadCanonicalChapterReleases(root, seriesKey.ToLowerInvariant(), chapterId.ToLowerInvariant(), owner, published == true) is { } list
+                ? Results.Ok(list) : Results.NotFound());
         series.MapGet("/chapters", (Guid root, string seriesKey, string? volume, string? search, int? offset, int? limit, bool? published,
             LibraryStore store, HttpContext context) =>
         {
@@ -24,7 +49,7 @@ internal static class ChapterEditionEndpoints
         });
         series.MapGet("/chapter-releases", (Guid root, string seriesKey, string? volume, string? chapter, bool? published, LibraryStore store, HttpContext context) =>
             ReaderEndpoints.TryOwner(context, out var owner) && IsChapter(seriesKey, volume, chapter)
-            && store.ReadChapterReleases(root, seriesKey.ToLowerInvariant(), NormalizeVolume(volume), BookNumbers.Canonical(chapter!), owner, published == true) is { } list
+            && store.ReadChapterReleases(root, seriesKey.ToLowerInvariant(), NormalizeVolume(volume), NormalizeChapter(chapter), owner, published == true) is { } list
                 ? Results.Ok(list) : Results.NotFound());
 
         series.MapGet("/volume-releases", (Guid root, string seriesKey, string? volume, bool? published, LibraryStore store, HttpContext context) =>
@@ -38,7 +63,7 @@ internal static class ChapterEditionEndpoints
         {
             if (!ReaderEndpoints.TryOwner(context, out _)) return Results.Unauthorized();
             if (!IsRelease(seriesKey, volume, chapter)) return Results.BadRequest();
-            var metadata = store.ReadReleaseMetadata(root, seriesKey.ToLowerInvariant(), NormalizeVolume(volume), NormalizeVolume(chapter));
+            var metadata = store.ReadReleaseMetadata(root, seriesKey.ToLowerInvariant(), NormalizeVolume(volume), NormalizeChapter(chapter));
             return metadata is null ? Results.NotFound() : Results.Ok(metadata);
         });
         series.MapPut("/release-metadata", async (Guid root, string seriesKey, string? volume, string? chapter, ReleaseMetadata metadata,
@@ -49,7 +74,7 @@ internal static class ChapterEditionEndpoints
                 || metadata.Title is { Length: > 300 } || metadata.Summary is { Length: > 8_000 })
                 return Results.BadRequest();
             var normalized = new ReleaseMetadata(TrimOptional(metadata.Title), TrimOptional(metadata.Summary));
-            return store.SaveReleaseMetadata(root, seriesKey.ToLowerInvariant(), NormalizeVolume(volume), NormalizeVolume(chapter), normalized)
+            return store.SaveReleaseMetadata(root, seriesKey.ToLowerInvariant(), NormalizeVolume(volume), NormalizeChapter(chapter), normalized)
                 ? Results.NoContent() : Results.NotFound();
         }).WithMetadata(new RequestSizeLimitAttribute(64 * 1024));
 
@@ -60,7 +85,7 @@ internal static class ChapterEditionEndpoints
                 return Results.BadRequest();
             if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
             return store.SaveChapterCompletion(root, seriesKey.ToLowerInvariant(), NormalizeVolume(change.Volume),
-                BookNumbers.Canonical(change.Chapter!), owner, change.Completed, published == true) ? Results.NoContent() : Results.NotFound();
+                NormalizeChapter(change.Chapter), owner, change.Completed, published == true) ? Results.NoContent() : Results.NotFound();
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
 
         series.MapPut("/chapter-preference", async (Guid root, string seriesKey, ChapterPreference preference, bool? published, LibraryStore store,
@@ -71,7 +96,7 @@ internal static class ChapterEditionEndpoints
                 return Results.BadRequest();
             if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
             return store.SavePreferredChapterRelease(root, seriesKey.ToLowerInvariant(), NormalizeVolume(preference.Volume),
-                BookNumbers.Canonical(preference.Chapter!), owner, preference.ContentId?.ToLowerInvariant(), published == true)
+                NormalizeChapter(preference.Chapter), owner, preference.ContentId?.ToLowerInvariant(), published == true)
                 ? Results.NoContent() : Results.NotFound();
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
 
@@ -91,13 +116,13 @@ internal static class ChapterEditionEndpoints
             if (!LibraryEndpoints.IsSeriesKey(seriesKey) || string.IsNullOrWhiteSpace(edition) || edition.Length > 120
                 || change.Volume is null || !BookNumbers.IsNumber(change.Volume)
                 || change.Chapters is not { Length: > 0 and <= 500 } chapters
-                || chapters.Any(label => label is null || !BookNumbers.IsNumber(label))
+                || chapters.Any(label => label is null || !BookNumbers.IsChapter(label.Trim()))
                 || change.ContentIds is not { Length: <= 500 } ids || ids.Any(id => !IsId(id))
                 || change.FullVolumeContentId is { } full && (!IsId(full) || !ids.Contains(full, StringComparer.OrdinalIgnoreCase)))
-                return Results.BadRequest(new { message = "Enter a verified volume and individual numeric chapter labels." });
+                return Results.BadRequest(new { message = "Enter a verified volume and individual chapter labels." });
 
             return store.SaveEditionManifest(root, seriesKey.ToLowerInvariant(), edition, BookNumbers.Canonical(change.Volume),
-                chapters.Select(BookNumbers.Canonical).Distinct().ToArray(),
+                chapters.Select(label => BookNumbers.ChapterLabel(label.Trim())).Distinct().ToArray(),
                 ids.Select(id => id.ToLowerInvariant()).Distinct().ToArray(), change.FullVolumeContentId?.ToLowerInvariant(), published == true)
                 ? Results.NoContent() : Results.Conflict(new { message = "Check the indexed releases. A full-volume assignment requires an unresolved volume file." });
         }).WithMetadata(new RequestSizeLimitAttribute(40 * 1024));
@@ -108,10 +133,11 @@ internal static class ChapterEditionEndpoints
     private static bool IsRelease(string seriesKey, string? volume, string? chapter) => LibraryEndpoints.IsSeriesKey(seriesKey)
         && (!string.IsNullOrEmpty(volume) || !string.IsNullOrEmpty(chapter))
         && (string.IsNullOrEmpty(volume) || BookNumbers.IsNumber(volume))
-        && (string.IsNullOrEmpty(chapter) || BookNumbers.IsNumber(chapter));
+        && (string.IsNullOrEmpty(chapter) || BookNumbers.IsChapter(chapter.Trim()));
 
     private static bool IsChapter(string seriesKey, string? volume, string? chapter) => LibraryEndpoints.IsSeriesKey(seriesKey)
-        && (string.IsNullOrEmpty(volume) || BookNumbers.IsNumber(volume)) && chapter is not null && BookNumbers.IsNumber(chapter);
+        && (string.IsNullOrEmpty(volume) || BookNumbers.IsNumber(volume)) && chapter is not null && BookNumbers.IsChapter(chapter.Trim());
     private static string NormalizeVolume(string? volume) => string.IsNullOrEmpty(volume) ? "" : BookNumbers.Canonical(volume);
+    private static string NormalizeChapter(string? chapter) => chapter is null ? "" : BookNumbers.ChapterLabel(chapter.Trim());
     private static bool IsId(string? id) => id is { Length: 32 } && id.All(char.IsAsciiHexDigit);
 }

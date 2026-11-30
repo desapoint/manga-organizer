@@ -10,7 +10,7 @@ internal sealed partial class ManagedFileOperations
         ("Series", "Series"), ("Title", "Title"), ("Volume", "Volume"), ("Number", "Number"),
         ("LanguageISO", "Language"), ("Publisher", "Publisher"), ("Imprint", "Imprint"), ("Year", "Year"),
         ("Writer", "Writer"), ("Format", "Edition format"), ("PageCount", "Declared page count"),
-        ("ScanInformation", "Scan information"),
+        ("ScanInformation", "Scan information"), ("ScanlationGroup", "Release group"),
     ];
 
     public ArchiveEvidence? ReviewArchive(Guid root, string fileId)

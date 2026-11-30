@@ -72,6 +72,9 @@ internal sealed partial class LibraryStore
             command.ExecuteNonQuery();
         }
 
+        if (existing is not null) RecordGroupAdditions(command);
+        AddWorkKey(command, root);
+        RecordChapterIdentities(database, command, GroupWorkKeys);
         transaction.Commit();
         return null;
     }

@@ -22,7 +22,8 @@ internal sealed record SeriesChapter(string? Volume, string Chapter,
 internal sealed record LibraryChapter(string? Volume, string Chapter, string? ContentId, int ReadableFiles, bool Completed,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PreferredContentId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Missing = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Title = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Title = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Mapped = false);
 internal sealed record SeriesReading(string ContentId, string RelativePath, int? PageIndex, int? PageCount, bool HasFinishedFile);
 internal sealed record VolumeReading(string Volume, string ContentId, int ReleaseCount);
 internal sealed record SeriesDetails(SeriesMetadata? Metadata, int AvailableChapters, int ReadChapters, IReadOnlyList<string> Volumes,
@@ -213,9 +214,9 @@ internal sealed partial class LibraryStore
     }
 
     public SeriesMetadata? SaveMetadata(Guid root, string seriesKey, SeriesMetadata metadata, bool published, bool useProviderTags, bool linkOnly,
-        bool removeAniListLink, int? expectedAniListId, SeriesFileReview[]? reviewFiles)
+        bool removeAniListLink, int? expectedAniListId, SeriesFileReview[]? reviewFiles, PreparedSeriesCover? cover)
     {
-        using var database = OpenDatabase();
+        using var database = cover?.CandidateId is null ? OpenDatabase() : OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, seriesKey, published);
         if (!GroupExists(command, published) || GroupHasActiveIntakeTransfer(command)) return null;
@@ -223,8 +224,15 @@ internal sealed partial class LibraryStore
 
         if (removeAniListLink && ReadMetadata(command)?.ProviderId != expectedAniListId) return null;
 
+        var picture = cover?.Picture;
+        if (cover?.CandidateId is { } candidate && (picture = ReadCoverCandidate(command, candidate, published)) is null)
+            return null;
+
         var saved = WriteMetadata(command, metadata, attachFiles: !published, useProviderTags: useProviderTags, linkOnly: linkOnly,
             removeAniListLink: removeAniListLink, scoped: !published && reviewFiles is not null);
+        if (!WriteReviewedCover(command, cover, picture, saved)) return null;
+        AddWorkKey(command, root);
+        RecordChapterIdentities(database, command, GroupWorkKeys);
         transaction.Commit();
         return saved;
     }
@@ -259,6 +267,12 @@ internal sealed partial class LibraryStore
             WHERE f.root_id = $root AND f.series_key = $series AND f.id = $file AND f.content_id = $content AND
             """ + " " + ConfirmedSeries;
         var linked = command.ExecuteScalar() is not null;
+        if (linked) RecordLibraryAdditions(command, "f.content_id = $content");
+        if (linked)
+        {
+            AddWorkKey(command, root);
+            RecordChapterIdentities(database, command, GroupWorkKeys);
+        }
         transaction.Commit();
         return linked;
     }
@@ -315,6 +329,14 @@ internal sealed partial class LibraryStore
                 alternate_titles = excluded.alternate_titles, summary_markup = excluded.summary_markup;
             """;
         command.ExecuteNonQuery();
+        if (existing?.ProviderId is { } previousProvider && previousProvider != metadata.ProviderId)
+        {
+            command.CommandText = """
+                UPDATE series_cover_preference SET label = 'Previous AniList cover'
+                WHERE series_id = $id AND label = 'AniList cover' AND data IS NOT NULL;
+                """;
+            command.ExecuteNonQuery();
+        }
         BindMetadataToGroup(command, previousId, attachFiles, scoped);
         return metadata;
     }
@@ -330,6 +352,7 @@ internal sealed partial class LibraryStore
             AttachSeriesMetadata(command, previousId, attachFiles && !scoped);
         if (scoped)
             AttachReviewedFiles(command);
+        RecordGroupAdditions(command);
     }
 
     private static void AttachSeriesMetadata(SqliteCommand command, string? previousId = null, bool attachNew = true)
@@ -413,7 +436,7 @@ internal sealed partial class LibraryStore
     private static SeriesTag[]? ReadManualTags(SqliteDataReader rows, int index) =>
         ReadText(rows, index) is { } json ? JsonSerializer.Deserialize<SeriesTag[]>(json) : null;
 
-    public bool SaveCoverage(Guid root, string seriesKey, string contentId, string volume, IReadOnlyList<string> chapters, bool wholeVolume, bool published)
+    public bool SaveCoverage(Guid root, string seriesKey, string contentId, string volume, IReadOnlyList<SeriesChapter> chapters, bool wholeVolume, bool published)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
@@ -427,11 +450,13 @@ internal sealed partial class LibraryStore
         if (command.ExecuteScalar() is not null) return false;
 
         WriteCoverage(command, volume, chapters, wholeVolume);
+        AddWorkKey(command, root);
+        RecordChapterIdentities(database, command, GroupWorkKeys);
         transaction.Commit();
         return true;
     }
 
-    private static void WriteCoverage(SqliteCommand command, string volume, IReadOnlyList<string> chapters, bool wholeVolume)
+    private static void WriteCoverage(SqliteCommand command, string volume, IReadOnlyList<SeriesChapter> chapters, bool wholeVolume)
     {
         command.Parameters.AddWithValue("$wholeVolume", wholeVolume ? volume : DBNull.Value);
         command.CommandText = """
@@ -440,11 +465,12 @@ internal sealed partial class LibraryStore
             """;
         command.ExecuteNonQuery();
         command.CommandText = "INSERT INTO content_chapter(content_id, volume, chapter) VALUES ($content, $volume, $chapter);";
-        command.Parameters.AddWithValue("$volume", volume);
+        var volumeParameter = command.Parameters.Add("$volume", SqliteType.Text);
         var chapterParameter = command.Parameters.Add("$chapter", SqliteType.Text);
         foreach (var chapter in chapters)
         {
-            chapterParameter.Value = chapter;
+            volumeParameter.Value = chapter.Volume ?? "";
+            chapterParameter.Value = chapter.Chapter;
             command.ExecuteNonQuery();
         }
     }

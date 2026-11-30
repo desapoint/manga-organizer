@@ -29,6 +29,7 @@ const releaseFields = [
   { value: 'group', label: 'Release group' },
 ] as const;
 type ReleaseField = typeof releaseFields[number]['value'];
+type Observation = { field: ReleaseField; value: string; source: string };
 type SelectedRelease = Release & { fileId: string };
 
 const maxBatchFiles = 5000;
@@ -214,6 +215,8 @@ export function ReleaseTagSummary({ tags }: { tags: ReleaseTags }) {
 function ReleaseTagsDialog({ rootId, fileId, onSignedOut, onSaved, onClose }: EditorProps & { onClose: () => void }) {
   const url = `/api/versions/${rootId}/files/${fileId}`;
   const [release, setRelease] = useState<Release | null>(null);
+  const [evidence, setEvidence] = useState<Observation[] | null>(null);
+  const [findingEvidence, setFindingEvidence] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const notify = useToast();
@@ -228,6 +231,32 @@ function ReleaseTagsDialog({ rootId, fileId, onSignedOut, onSaved, onClose }: Ed
     return () => controller.abort();
   }, [url, onSignedOut]);
 
+  function setField(field: ReleaseField, value: string | null) {
+    setRelease(current => current && ({ ...current, tags: { ...current.tags, [field]: value } }));
+  }
+
+  async function loadEvidence() {
+    setFindingEvidence(true);
+    setError('');
+    try {
+      const response = await fetch(url + '/evidence');
+      if (response.status === 401) return onSignedOut();
+      if (!response.ok) throw new Error();
+      setEvidence(await response.json() as Observation[]);
+    } catch {
+      setError('Could not read release evidence.');
+    } finally {
+      setFindingEvidence(false);
+    }
+  }
+
+  const observations = releaseFields.flatMap(({ value, label }) => {
+    const matches = evidence?.filter(item => item.field === value) ?? [];
+    return matches.length ? [{ field: value, label, matches, values: [...new Set(matches.map(item => item.value))] }] : [];
+  });
+  const suggestions = observations.filter(({ field, values }) =>
+    values.length === 1 && (!release?.tags[field] || release.tags[field] === 'unknown'));
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!release) return;
@@ -237,7 +266,7 @@ function ReleaseTagsDialog({ rootId, fileId, onSignedOut, onSaved, onClose }: Ed
     try {
       const response = await fetch(url, {
         method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
-        body: JSON.stringify({ ...release.tags, contentId: release.contentId,
+        body: JSON.stringify({ ...release.tags, contentId: release.contentId, recordEvidence: !!evidence?.length,
           language: fields.get('language'), edition: fields.get('edition'), group: fields.get('group') }),
       });
       if (response.status === 401) return onSignedOut();
@@ -261,15 +290,31 @@ function ReleaseTagsDialog({ rootId, fileId, onSignedOut, onSaved, onClose }: Ed
     {release && <form onSubmit={save}>
       <p className="m-0 text-sm text-muted wrap-anywhere">{release.relativePath}</p>
       <label className="grid gap-1">Language code<input name="language" maxLength={35} pattern={languagePattern}
-        placeholder="en, ja, zh-Hant" defaultValue={release.tags.language ?? ''} /></label>
+        placeholder="en, ja, zh-Hant" value={release.tags.language ?? ''} onChange={event => setField('language', event.target.value)} /></label>
       <div className="grid gap-3 sm:grid-cols-2">
         <Select label="Color" options={colorOptions} value={release.tags.color} disabled={busy}
           onChange={color => setRelease(current => current && ({ ...current, tags: { ...current.tags, color } }))} />
         <Select label="Censorship" options={censorshipOptions} value={release.tags.censorship} disabled={busy}
           onChange={censorship => setRelease(current => current && ({ ...current, tags: { ...current.tags, censorship } }))} />
       </div>
-      <label className="grid gap-1">Edition<input name="edition" maxLength={120} defaultValue={release.tags.edition ?? ''} /></label>
-      <label className="grid gap-1">Release group<input name="group" maxLength={120} defaultValue={release.tags.group ?? ''} /></label>
+      <label className="grid gap-1">Edition<input name="edition" maxLength={120} value={release.tags.edition ?? ''}
+        onChange={event => setField('edition', event.target.value)} /></label>
+      <label className="grid gap-1">Release group<input name="group" maxLength={120} value={release.tags.group ?? ''}
+        onChange={event => setField('group', event.target.value)} /></label>
+      {evidence === null ? <Button variant="secondary" disabled={busy || findingEvidence} onClick={() => void loadEvidence()}>
+        {findingEvidence ? 'Checking release evidence…' : 'Suggest release tags'}
+      </Button> : <section className="grid gap-2 rounded-lg border border-line bg-inset p-3" aria-label="Release tag evidence">
+        {observations.length === 0 && <p className="m-0 text-sm text-muted">The filename and ComicInfo had no recognized release tags.</p>}
+        {suggestions.length > 0 && <Button variant="secondary" size="compact" className="justify-self-start" disabled={busy}
+          onClick={() => suggestions.forEach(({ field, values }) => setField(field, values[0] ?? null))}>Fill missing tags</Button>}
+        {observations.map(({ field, label, matches, values }) => <div key={field} className="grid gap-1">
+          <strong className="text-sm">{label}{values.length > 1 && <span className="font-normal text-warning"> · Conflicting evidence</span>}</strong>
+          <div className="flex flex-wrap gap-2">
+            {matches.map(({ source, value }) => <Button key={source + value} variant="ghost" size="compact"
+              disabled={busy} onClick={() => setField(field, value)}>{source} · {value}</Button>)}
+          </div>
+        </div>)}
+      </section>}
       <div className="action-row">
         <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save release tags'}</Button>
         <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>

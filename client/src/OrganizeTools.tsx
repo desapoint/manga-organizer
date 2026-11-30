@@ -4,7 +4,7 @@ import { BatchOrganizer, IntakeTransfer } from './BatchOrganizer';
 import { FileInventory, useInventoryPage } from './CatalogInventory';
 import { EditionCoverage } from './EditionCoverage';
 import { FileOperationHistory } from './FileOperations';
-import { canTransferTo, intakeTargetFor, organizeToolsHref, ROOTS_URL, seriesHref } from './library';
+import { availableIntakeDestinations, organizeToolsHref, ROOTS_URL, seriesHref } from './library';
 import type { LibraryRoot } from './library';
 import { ManagedTrash } from './ManagedTrash';
 import { Select } from './Select';
@@ -46,14 +46,13 @@ function OrganizeInventory({ source, seriesKey, folders, version, onSignedOut, o
   const rootId = source.id;
   const managedFolders = source.managed ? folders.filter(folder => folder.managed && (source.kind !== 'import' || folder.id === source.id)) : [];
   const destinations = managedFolders.filter(folder => folder.kind !== 'import');
-  const intakeTarget = source.kind === 'library' ? undefined : intakeTargetFor(source, folders);
   const seriesUrl = `${ROOTS_URL}/${rootId}/series`;
   const { page } = useInventoryPage<{ title: string }>(seriesKey ? seriesUrl : '', version, onSignedOut, seriesKey ? { seriesKey } : undefined);
   const currentVersion = `${version}:${revision}`;
   const folder = { rootId, version: currentVersion, onSignedOut };
   const management = {
     managedFolders,
-    intakeTarget: canTransferTo(source, intakeTarget) ? intakeTarget : undefined,
+    intakeDestinations: source.kind === 'library' ? undefined : availableIntakeDestinations(source, folders),
     onDataChanged: () => setRevision(value => value + 1),
     onMoved: () => {
       setNotice('File changes recorded in File operation history.');

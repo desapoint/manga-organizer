@@ -7,7 +7,7 @@ namespace MangaOrganizer.Server;
 internal sealed record VersionQuery(Guid? Root, int? Offset, int? Limit, string? Search, string? Language,
     string? Color, string? Censorship, string? Edition, string? Group, bool? Reviewed);
 internal sealed record ReleaseTagChange(string? ContentId, string? Language, string? Color, string? Censorship,
-    string? Edition, string? Group, int Revision);
+    string? Edition, string? Group, int Revision, bool RecordEvidence = false);
 internal sealed record IntakeReleaseFolder(string Directory, IReadOnlyList<string> FileIds);
 internal sealed record ReleaseTagSelection(string?[]? FileIds);
 internal sealed record ReleaseTagTarget(string FileId, string ContentId, string RelativePath, int Revision);
@@ -31,7 +31,13 @@ internal static partial class VersionEndpoints
         versions.MapGet("/{root:guid}/files/{fileId}", (Guid root, string fileId, LibraryStore store) =>
             IsFileId(fileId) && store.ReadStoredRelease(root, fileId.ToLowerInvariant()) is { } release
                 ? Results.Ok(release) : Results.NotFound());
-        versions.MapPut("/{root:guid}/files/{fileId}", async (Guid root, string fileId, ReleaseTagChange input, LibraryStore store,
+        versions.MapGet("/{root:guid}/files/{fileId}/evidence", (Guid root, string fileId, LibraryStore store,
+            ManagedFileOperations manager) =>
+            IsFileId(fileId) && store.ReadStoredRelease(root, fileId.ToLowerInvariant()) is { } release
+                ? Results.Ok(ReleaseEvidence.Read(release.RelativePath, manager.ReviewArchive(root, fileId.ToLowerInvariant()))
+                    .Concat(release.SourceEvidence ?? []).Distinct().ToArray())
+                : Results.NotFound());
+        versions.MapPut("/{root:guid}/files/{fileId}", async (Guid root, string fileId, ReleaseTagChange input, LibraryStore store, ManagedFileOperations manager,
             HttpContext context, IAntiforgery antiforgery) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context) || !IsFileId(fileId) || !IsFileId(input.ContentId)
@@ -41,7 +47,12 @@ internal static partial class VersionEndpoints
 
             var tags = new ReleaseTags(Clean(input.Language)?.ToLowerInvariant(), input.Color ?? "unknown", input.Censorship ?? "unknown",
                 Clean(input.Edition), Clean(input.Group), input.Revision);
-            return store.SaveReleaseTags(root, fileId.ToLowerInvariant(), input.ContentId!.ToLowerInvariant(), tags)
+            var location = fileId.ToLowerInvariant();
+            var content = input.ContentId!.ToLowerInvariant();
+            var evidence = input.RecordEvidence && store.ReadStoredRelease(root, location) is { } release && release.ContentId == content
+                ? ReleaseEvidence.Read(release.RelativePath, manager.ReviewArchive(root, location))
+                    .Concat(release.SourceEvidence ?? []).Distinct().Take(180).ToArray() : null;
+            return store.SaveReleaseTags(root, location, content, tags, evidence)
                 ? Results.NoContent()
                 : Results.Conflict(new { message = "This file or its tags changed. Reopen the editor to review the latest values." });
         }).WithMetadata(new RequestSizeLimitAttribute(4096));

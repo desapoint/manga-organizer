@@ -42,12 +42,27 @@ def verified_snapshot(data, source_schema, target_schema):
     return backup
 
 
+def drop_admission_and_chapter_schema(database):
+    database.executescript("""
+        DROP VIEW existing_chapter_labels;
+        DROP VIEW canonical_legacy_coverage;
+        DROP VIEW chapter_location_work;
+        DROP TABLE canonical_chapter_mapping;
+        DROP TABLE canonical_chapter;
+        DROP TABLE library_intake_rule;
+        DROP TABLE library_intake_naming;
+        ALTER TABLE release_tag DROP COLUMN source_evidence;
+        DROP TABLE library_addition;
+        """)
+
+
 def verify_canonical_upgrade(app, fresh, data, target_version):
     data.mkdir()
     root = str(uuid4())
     with (closing(sqlite3.connect(fresh / "organizer.sqlite")) as source,
           closing(sqlite3.connect(data / "organizer.sqlite")) as database):
         source.backup(database)
+        drop_admission_and_chapter_schema(database)
         database.executescript("""
             DROP TABLE release_alternative;
             DROP TABLE managed_trash_entry;
@@ -102,6 +117,12 @@ def verify_canonical_upgrade(app, fresh, data, target_version):
             ("beta", "first"), ("other-bound-key", "first")
         ]
         assert database.execute("SELECT DISTINCT metadata_id FROM content_metadata").fetchall() == [("first",)]
+        assert database.execute("SELECT content_id, added_at FROM library_addition").fetchall() == [("release", None)]
+        references = database.execute("SELECT id, work_key, source, volume, label FROM canonical_chapter").fetchall()
+        assert len({row[0] for row in references}) == len(references)
+        assert {(row[1], row[2], row[3], row[4]) for row in references} >= {
+            ("second", "", "2", "8"), ("second", "Verified edition", "2", "8"),
+        }
         history = database.execute("""
             SELECT alias.series_id, status.completed, edition.chapters
             FROM series_identity_alias alias JOIN chapter_completion status ON status.work_key = alias.previous_id
@@ -136,6 +157,7 @@ def verify(app, fixture, previous_app=None):
     with closing(sqlite3.connect(fresh / "organizer.sqlite")) as database:
         assert database.execute("PRAGMA journal_mode = WAL").fetchone() == ("wal",)
         database.execute("PRAGMA wal_autocheckpoint = 0")
+        drop_admission_and_chapter_schema(database)
         database.execute("DROP TABLE release_alternative")
         database.execute("DROP TABLE managed_trash_entry")
         database.execute("ALTER TABLE file_operation DROP COLUMN trash_retention_days")
