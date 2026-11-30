@@ -132,7 +132,7 @@ internal static class LibraryEndpoints
 
         library.MapGet("/{id:guid}/files/{fileId}/cover", (Guid id, string fileId, LibraryStore store, HttpContext context) =>
         {
-            if (fileId.Length != 32 || !fileId.All(char.IsAsciiHexDigit)) return Results.NotFound();
+            if (!IsFileId(fileId)) return Results.NotFound();
             return CoverResult(context, store.ReadFileCover(id, fileId.ToLowerInvariant()));
         });
 
@@ -170,6 +170,7 @@ internal static class LibraryEndpoints
 
     internal static bool IsValidPage(int? offset, int? limit) => offset is not < 0 && limit is not (< 1 or > 100);
     internal static bool IsSeriesKey(string value) => value.Length == 64 && value.All(char.IsAsciiHexDigit);
+    internal static bool IsFileId(string value) => value.Length == 32 && value.All(char.IsAsciiHexDigit);
     private static bool IsCatalogView(string? view) =>
         view is null or "all" or "library" or "attention" or "unassociated" or "association" or "series" or "metadata" or "cover" or "close" or "ready" or "transfer-blocked";
 

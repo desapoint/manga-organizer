@@ -5,7 +5,7 @@ using Microsoft.Data.Sqlite;
 namespace MangaOrganizer.Server;
 
 internal sealed record MetadataQueueRefresh(MetadataQueueLocation[]? Items);
-internal sealed record MetadataSuggestionConfirmation(string? Revision, int ProviderId, SeriesFileReview[]? ReviewFiles = null);
+internal sealed record MetadataSuggestionConfirmation(string? Revision, int ProviderId, SeriesFileReview[]? ReviewFiles = null, ReviewedCoverChoice? Cover = null);
 
 internal static class MetadataQueueEndpoints
 {
@@ -27,14 +27,25 @@ internal static class MetadataQueueEndpoints
         }).WithMetadata(new RequestSizeLimitAttribute(16 * 1024));
 
         queue.MapPost("/{root:guid}/{series}", async (Guid root, string series, MetadataSuggestionConfirmation input,
-            LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+            LibraryStore store, MetadataAgent agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(series) ||
-                input.Revision is not { Length: 32 } revision || !revision.All(char.IsAsciiHexDigit) || input.ProviderId <= 0 || !SeriesFileReview.IsValid(input.ReviewFiles))
+                input.Revision is not { Length: 32 } revision || !revision.All(char.IsAsciiHexDigit) || input.ProviderId <= 0 || !SeriesFileReview.IsValid(input.ReviewFiles) ||
+                input.Cover is { } invalidChoice && !invalidChoice.IsValid(input.ProviderId))
                 return Results.BadRequest(new { message = "Could not verify this confirmation. Refresh the page and try again." });
             try
             {
-                var saved = store.ConfirmMetadataSuggestion(root, series.ToLowerInvariant(), revision.ToLowerInvariant(), input.ProviderId, input.ReviewFiles);
+                var key = series.ToLowerInvariant();
+                var reviewedRevision = revision.ToLowerInvariant();
+                PreparedSeriesCover? cover = null;
+                if (input.Cover is { } selection)
+                {
+                    var metadata = selection.Kind == "anilist" ? store.ReadSuggestedMetadata(root, key, reviewedRevision, input.ProviderId) : null;
+                    var preparation = await selection.Prepare(metadata, agent, cancellationToken);
+                    if (preparation.Error is { } error) return error;
+                    cover = preparation.Cover;
+                }
+                var saved = store.ConfirmMetadataSuggestion(root, key, reviewedRevision, input.ProviderId, input.ReviewFiles, cover);
                 return saved is not null ? Results.Ok(saved) :
                     Results.Conflict(new { message = "This match or series changed. Refresh the list and review the current suggestion." });
             }

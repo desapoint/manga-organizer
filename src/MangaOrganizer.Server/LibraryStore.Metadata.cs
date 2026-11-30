@@ -214,9 +214,9 @@ internal sealed partial class LibraryStore
     }
 
     public SeriesMetadata? SaveMetadata(Guid root, string seriesKey, SeriesMetadata metadata, bool published, bool useProviderTags, bool linkOnly,
-        bool removeAniListLink, int? expectedAniListId, SeriesFileReview[]? reviewFiles)
+        bool removeAniListLink, int? expectedAniListId, SeriesFileReview[]? reviewFiles, PreparedSeriesCover? cover)
     {
-        using var database = OpenDatabase();
+        using var database = cover?.CandidateId is null ? OpenDatabase() : OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, seriesKey, published);
         if (!GroupExists(command, published) || GroupHasActiveIntakeTransfer(command)) return null;
@@ -224,8 +224,13 @@ internal sealed partial class LibraryStore
 
         if (removeAniListLink && ReadMetadata(command)?.ProviderId != expectedAniListId) return null;
 
+        var picture = cover?.Picture;
+        if (cover?.CandidateId is { } candidate && (picture = ReadCoverCandidate(command, candidate, published)) is null)
+            return null;
+
         var saved = WriteMetadata(command, metadata, attachFiles: !published, useProviderTags: useProviderTags, linkOnly: linkOnly,
             removeAniListLink: removeAniListLink, scoped: !published && reviewFiles is not null);
+        if (!WriteReviewedCover(command, cover, picture, saved)) return null;
         AddWorkKey(command, root);
         RecordChapterIdentities(database, command, GroupWorkKeys);
         transaction.Commit();
@@ -324,6 +329,14 @@ internal sealed partial class LibraryStore
                 alternate_titles = excluded.alternate_titles, summary_markup = excluded.summary_markup;
             """;
         command.ExecuteNonQuery();
+        if (existing?.ProviderId is { } previousProvider && previousProvider != metadata.ProviderId)
+        {
+            command.CommandText = """
+                UPDATE series_cover_preference SET label = 'Previous AniList cover'
+                WHERE series_id = $id AND label = 'AniList cover' AND data IS NOT NULL;
+                """;
+            command.ExecuteNonQuery();
+        }
         BindMetadataToGroup(command, previousId, attachFiles, scoped);
         return metadata;
     }

@@ -2,6 +2,8 @@ import { Check, ExternalLink, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { AniListComparison } from './AniListComparison';
+import { coverForMatch } from './SeriesCoverPicker';
+import type { CoverChoice } from './SeriesCoverPicker';
 import { getCsrfToken } from './api';
 import { FileInventory, PageControls, useInventoryPage } from './CatalogInventory';
 import type { LibraryRoot } from './library';
@@ -132,6 +134,8 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<QueueRow | null>(null);
   const [comparison, setComparison] = useState<Proposal | null>(null);
+  const [coverDraft, setCoverDraft] = useState<CoverChoice>();
+  const draft = { coverDraft, onCoverDraftChange: setCoverDraft };
   const [error, setError] = useState('');
   const exact = item.candidates?.filter(candidate => candidate.matchingTitle !== null) ?? [];
   const suggestion = exact.length === 1 ? exact[0] : undefined;
@@ -141,9 +145,11 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
     setError('');
     try {
       const saved = await post<Metadata>(`${endpoint}/${snapshot.rootId}/${snapshot.seriesKey}`,
-        { revision: snapshot.revision, providerId: proposal.match.providerId, reviewFiles: snapshot.reviewFiles }, onSignedOut);
+        { revision: snapshot.revision, providerId: proposal.match.providerId, reviewFiles: snapshot.reviewFiles,
+          cover: coverForMatch(coverDraft, proposal.match.providerId) }, onSignedOut);
       if (saved) {
         setReview(null);
+        setCoverDraft(undefined);
         onSaved();
       }
     } catch (reason) {
@@ -176,9 +182,9 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
           onClick={() => void confirm(suggestion)}>Confirm match</Button>}
         {!item.conflictingMetadata && !!item.candidates?.length && (item.candidates.length > 1 || !suggestion) &&
           <Button variant="secondary" disabled={busy} onClick={() => setReview(item)}>Review matches ({item.candidates.length})</Button>}
-        <AniListSearchAction rootId={item.rootId} seriesKey={item.seriesKey} title={item.title} lookupTitle={item.lookupTitle} reviewFiles={item.reviewFiles}
+        <AniListSearchAction {...draft} rootId={item.rootId} seriesKey={item.seriesKey} title={item.title} lookupTitle={item.lookupTitle} reviewFiles={item.reviewFiles}
           onSignedOut={onSignedOut} onChange={onSaved} />
-        <MetadataDialogAction rootId={item.rootId} seriesKey={item.seriesKey} title={item.title} lookupTitle={item.lookupTitle} metadata={null} reviewFiles={item.reviewFiles}
+        <MetadataDialogAction {...draft} rootId={item.rootId} seriesKey={item.seriesKey} title={item.title} lookupTitle={item.lookupTitle} metadata={null} reviewFiles={item.reviewFiles}
           onSignedOut={onSignedOut} onChange={onSaved} actionLabel="Assign manually" />
       </div>
     </div>
@@ -194,7 +200,7 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
         </li>)}
       </ul>
     </Modal>}
-    {review && comparison && <AniListComparison rootId={review.rootId} seriesKey={review.seriesKey} title={review.title}
+    {review && comparison && <AniListComparison {...draft} stage onChange={onSaved} rootId={review.rootId} seriesKey={review.seriesKey} title={review.title}
       candidate={comparison.match} onSignedOut={onSignedOut} onClose={() => setComparison(null)} />}
   </li>;
 }

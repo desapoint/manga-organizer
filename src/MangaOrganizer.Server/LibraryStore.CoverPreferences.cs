@@ -3,9 +3,13 @@ using Microsoft.Data.Sqlite;
 namespace MangaOrganizer.Server;
 
 internal sealed record SeriesCoverCandidate(string Id, string Label);
-internal sealed record SeriesCoverChoices(long Total, IReadOnlyList<SeriesCoverCandidate> Items, string? PreferredLabel, string? AniListCoverUrl);
+internal sealed record SeriesCoverChoices(long Total, IReadOnlyList<SeriesCoverCandidate> Items, string? PreferredLabel,
+    string? PreferredCandidateId, bool HasCachedAniListCover, bool HasLocalCover, bool HasMetadata,
+    int? AniListProviderId, string? AniListCoverUrl, string? AniListCoverLargeUrl, SeriesCoverCandidate? GuessedCover, SeriesCoverCandidate? ReleaseCover);
 internal sealed record SeriesCoverPicture(byte[]? Data, string? ProviderUrl, string? Label = null);
-internal sealed record ProviderCoverSource(string SeriesId, string Thumbnail, string? Large);
+internal sealed record ProviderCoverSource(string SeriesId, int ProviderId, string Thumbnail, string? Large);
+internal sealed record PreparedSeriesCover(string? CandidateId, SeriesCoverPicture? Picture, int? ProviderId = null,
+    string? Thumbnail = null, string? Large = null);
 
 internal sealed partial class LibraryStore
 {
@@ -21,7 +25,7 @@ internal sealed partial class LibraryStore
     }
 
     private static string CoverCandidates(bool published) => "WITH linked_files AS MATERIALIZED (" + """
-            SELECT f.root_id, f.series_key, f.relative_path, f.content_id
+            SELECT f.id, f.root_id, f.series_key, f.relative_path, f.content_id
             FROM content_metadata cm JOIN library_file f ON f.content_id = cm.content_id
             JOIN series_metadata m ON m.id = cm.metadata_id AND
         """ + " " + LinkedSeriesScope("f", "m") + """
@@ -29,7 +33,7 @@ internal sealed partial class LibraryStore
             WHERE cm.metadata_id =
         """ + " " + MetadataIdForGroup + (published ? " AND folder.kind IN ('library', 'both')" : "") + """
             UNION
-            SELECT f.root_id, f.series_key, f.relative_path, f.content_id FROM library_file f
+            SELECT f.id, f.root_id, f.series_key, f.relative_path, f.content_id FROM library_file f
             WHERE f.root_id = $root AND
         """ + " " + GroupSeriesKeys + SeriesVisibility(published) + """
         ), sources AS (
@@ -46,7 +50,7 @@ internal sealed partial class LibraryStore
         )
         """;
 
-    public SeriesCoverChoices? ReadCoverChoices(Guid root, string seriesKey, bool published, int offset, int limit)
+    public SeriesCoverChoices? ReadCoverChoices(Guid root, string seriesKey, bool published, int offset, int limit, string? fileId)
     {
         using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
@@ -54,8 +58,48 @@ internal sealed partial class LibraryStore
         if (!GroupExists(command, published)) return null;
 
         var preferred = ReadPreferredCover(command);
-        var provider = ReadMetadata(command)?.ProviderDetails?.CoverUrl;
+        var metadata = ReadMetadata(command);
+        var provider = metadata?.ProviderDetails;
         var candidates = CoverCandidates(published);
+        command.CommandText = candidates + """
+             SELECT lower(hex(cover.sha256)), c.label
+             FROM library_series_cover cover LEFT JOIN candidates c ON c.image_sha = cover.sha256
+             WHERE cover.root_id = $root AND cover.series_key = $series;
+            """;
+        bool hasLocalCover;
+        SeriesCoverCandidate? guessedCover;
+        using (var row = command.ExecuteReader())
+        {
+            hasLocalCover = row.Read();
+            guessedCover = hasLocalCover && !row.IsDBNull(1) ? new(row.GetString(0), row.GetString(1)) : null;
+        }
+
+        string? preferredCandidateId = null;
+        if (preferred is { Data: not null, Label: not ("Uploaded image" or "AniList cover") })
+        {
+            command.CommandText = candidates + """
+                 SELECT lower(hex(c.image_sha)) FROM candidates c JOIN artwork.image i ON i.sha256 = c.image_sha
+                 WHERE c.label = $preferredLabel AND i.data = $preferredData ORDER BY c.image_sha LIMIT 1;
+                """;
+            command.Parameters.AddWithValue("$preferredLabel", preferred.Label);
+            command.Parameters.AddWithValue("$preferredData", preferred.Data);
+            preferredCandidateId = command.ExecuteScalar() as string;
+        }
+
+        SeriesCoverCandidate? releaseCover = null;
+        if (fileId is not null)
+        {
+            command.CommandText = candidates + """
+                 SELECT lower(hex(c.image_sha)), c.label FROM linked_files f
+                 JOIN library_content content ON content.id = f.content_id
+                 JOIN artwork.archive_cover art ON art.archive_sha = content.sha256
+                 JOIN candidates c ON c.image_sha = art.image_sha
+                 WHERE f.root_id = $root AND f.id = $coverFile;
+                """;
+            command.Parameters.AddWithValue("$coverFile", fileId);
+            using var row = command.ExecuteReader();
+            if (row.Read()) releaseCover = new(row.GetString(0), row.GetString(1));
+        }
         command.CommandText = candidates + " SELECT COUNT(*) FROM candidates;";
         var total = (long)command.ExecuteScalar()!;
         command.CommandText = candidates + """
@@ -67,7 +111,11 @@ internal sealed partial class LibraryStore
         var items = new List<SeriesCoverCandidate>(limit);
         using var rows = command.ExecuteReader();
         while (rows.Read()) items.Add(new(rows.GetString(0), rows.GetString(1)));
-        return new(total, items, preferred?.Label, MetadataAgent.CoverUrl(provider));
+        var thumbnail = MetadataAgent.CoverUrl(provider?.CoverUrl);
+        var hasCachedAniListCover = thumbnail is not null && preferred is { Data: not null, Label: "AniList cover" };
+        return new(total, items, preferred?.Label, preferredCandidateId, hasCachedAniListCover,
+            hasLocalCover, metadata is not null, metadata?.ProviderId, thumbnail,
+            MetadataAgent.CoverUrl(provider?.CoverLargeUrl), guessedCover, releaseCover);
     }
 
     private static SeriesCoverPicture? ReadCoverCandidate(SqliteCommand command, string id, bool published)
@@ -101,9 +149,10 @@ internal sealed partial class LibraryStore
 
     private static ProviderCoverSource? ReadProviderCoverSource(SqliteCommand command, string seriesId)
     {
-        var details = ReadMetadata(command)?.ProviderDetails;
-        return MetadataAgent.CoverUrl(details?.CoverUrl) is { } thumbnail
-            ? new(seriesId, thumbnail, MetadataAgent.CoverUrl(details?.CoverLargeUrl)) : null;
+        var metadata = ReadMetadata(command);
+        var details = metadata?.ProviderDetails;
+        return metadata?.ProviderId is { } id && MetadataAgent.CoverUrl(details?.CoverUrl) is { } thumbnail
+            ? new(seriesId, id, thumbnail, MetadataAgent.CoverUrl(details?.CoverLargeUrl)) : null;
     }
 
     public bool SetSeriesCover(Guid root, string seriesKey, bool published, string? candidate = null, byte[]? upload = null,
@@ -116,18 +165,37 @@ internal sealed partial class LibraryStore
         command.CommandText = "SELECT " + MetadataIdForGroup;
         if (command.ExecuteScalar() is not string seriesId) return false;
         if (expectedProvider is not null && ReadProviderCoverSource(command, seriesId) != expectedProvider) return false;
-        command.Parameters.AddWithValue("$coverSeries", seriesId);
+        var picture = upload is not null ? new SeriesCoverPicture(upload, null, expectedProvider is null ? "Uploaded image" : "AniList cover")
+            : candidate is not null ? ReadCoverCandidate(command, candidate, published) : null;
+        if (candidate is not null && picture is null) return false;
 
-        if (candidate is null && upload is null)
+        WriteCoverPreference(command, seriesId, picture);
+        transaction.Commit();
+        return true;
+    }
+
+    private static bool WriteReviewedCover(SqliteCommand command, PreparedSeriesCover? choice,
+        SeriesCoverPicture? picture, SeriesMetadata saved)
+    {
+        if (choice is null) return true;
+        if (choice.ProviderId is { } provider && (saved.ProviderId != provider ||
+            MetadataAgent.CoverUrl(saved.ProviderDetails?.CoverUrl) != choice.Thumbnail ||
+            MetadataAgent.CoverUrl(saved.ProviderDetails?.CoverLargeUrl) != choice.Large))
+            return false;
+
+        WriteCoverPreference(command, (string)command.Parameters["$id"].Value!, picture);
+        return true;
+    }
+
+    private static void WriteCoverPreference(SqliteCommand command, string seriesId, SeriesCoverPicture? picture)
+    {
+        command.Parameters.AddWithValue("$coverSeries", seriesId);
+        if (picture is null)
         {
             command.CommandText = "DELETE FROM series_cover_preference WHERE series_id = $coverSeries;";
         }
         else
         {
-            var picture = upload is not null ? new SeriesCoverPicture(upload, null, expectedProvider is null ? "Uploaded image" : "AniList cover")
-                : candidate is not null ? ReadCoverCandidate(command, candidate, published) : null;
-            if (picture is null) return false;
-
             command.CommandText = """
                 INSERT INTO series_cover_preference(series_id, label, data, provider_url)
                 VALUES ($coverSeries, $label, $data, $url)
@@ -139,7 +207,5 @@ internal sealed partial class LibraryStore
             command.Parameters.AddWithValue("$url", (object?)picture.ProviderUrl ?? DBNull.Value);
         }
         command.ExecuteNonQuery();
-        transaction.Commit();
-        return true;
     }
 }

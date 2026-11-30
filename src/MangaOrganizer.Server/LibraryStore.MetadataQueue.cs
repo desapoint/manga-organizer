@@ -183,9 +183,26 @@ internal sealed partial class LibraryStore
         command.ExecuteNonQuery();
     }
 
-    public SeriesMetadata? ConfirmMetadataSuggestion(Guid root, string series, string revision, int providerId, SeriesFileReview[]? reviewFiles)
+    public SeriesMetadata? ReadSuggestedMetadata(Guid root, string series, string revision, int providerId)
     {
         using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, series);
+        return GroupExists(command) && ReadMetadata(command) is null ? ReadSuggestedMetadata(command, revision, providerId) : null;
+    }
+
+    private static SeriesMetadata? ReadSuggestedMetadata(SqliteCommand command, string revision, int providerId)
+    {
+        command.CommandText = "SELECT candidates FROM metadata_suggestion WHERE series_key = $series AND revision = $revision;";
+        command.Parameters.AddWithValue("$revision", revision);
+        if (command.ExecuteScalar() is not string json) return null;
+        return JsonSerializer.Deserialize<MetadataProposal[]>(json)?.FirstOrDefault(item => item.Match.ProviderId == providerId)?.Match.ToMetadata();
+    }
+
+    public SeriesMetadata? ConfirmMetadataSuggestion(Guid root, string series, string revision, int providerId,
+        SeriesFileReview[]? reviewFiles, PreparedSeriesCover? cover)
+    {
+        using var database = cover?.CandidateId is null ? OpenDatabase() : OpenCoverDatabase();
         database.DefaultTimeout = 2;
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, series);
@@ -196,12 +213,13 @@ internal sealed partial class LibraryStore
             WHERE f.root_id = $root AND f.series_key = $series LIMIT 1;
             """;
         if (command.ExecuteScalar() is not null) return null;
-        command.CommandText = "SELECT candidates FROM metadata_suggestion WHERE series_key = $series AND revision = $revision;";
-        command.Parameters.AddWithValue("$revision", revision);
-        if (command.ExecuteScalar() is not string json) return null;
-        var match = JsonSerializer.Deserialize<MetadataProposal[]>(json)?.FirstOrDefault(item => item.Match.ProviderId == providerId)?.Match;
-        if (match is null) return null;
-        var saved = WriteMetadata(command, match.ToMetadata(), linkOnly: true, scoped: reviewFiles is not null);
+        if (ReadSuggestedMetadata(command, revision, providerId) is not { } match) return null;
+        var picture = cover?.Picture;
+        if (cover?.CandidateId is { } candidate && (picture = ReadCoverCandidate(command, candidate, published: false)) is null)
+            return null;
+
+        var saved = WriteMetadata(command, match, linkOnly: true, scoped: reviewFiles is not null);
+        if (!WriteReviewedCover(command, cover, picture, saved)) return null;
         AddWorkKey(command, root);
         RecordChapterIdentities(database, command, GroupWorkKeys);
         transaction.Commit();

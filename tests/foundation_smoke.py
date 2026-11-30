@@ -851,11 +851,12 @@ def verify_external_metadata(executable, fixture):
 
     shared_work = {"id": 789, "title": {"english": "Shared work fixture"}, "chapters": 4, "volumes": 2}
     cover_requests = []
+    reject_cover = threading.Event()
 
     class Provider(BaseHTTPRequestHandler):
         def do_GET(self):
             cover_requests.append(self.path)
-            if not self.path.endswith("/large/fixture.jpg"):
+            if reject_cover.is_set() or not self.path.endswith("/large/fixture.jpg"):
                 self.send_error(404)
                 return
             data = synthetic_png(35, 65, 120)
@@ -928,9 +929,27 @@ def verify_external_metadata(executable, fixture):
                     "credits": [{"name": "Fixture Author", "role": "Story & Art"}],
                 }
                 assert fallback["providerDetails"]["coverUrl"] is None and fallback["providerDetails"]["tags"] == []
-                saved = json.loads(browser.request(f"{url}/metadata", 200, method="PUT", token=browser.csrf(), body={"providerId": 123}))
+                endpoint = f"{url}/metadata"
+                browser.request(endpoint, 400, method="PUT", token=browser.csrf(),
+                                body={"providerId": 123, "cover": {"kind": "anilist", "providerId": 456}})
+                browser.request(endpoint, 409, method="PUT", token=browser.csrf(),
+                                body={"providerId": 123, "cover": {"kind": "local", "candidateId": "0" * 64}})
+                options = json.loads(browser.request(url + "/cover-options", 200))
+                assert not options["hasMetadata"] and options["guessedCover"] is not None
+                browser.request(endpoint, 409, method="PUT", token=browser.csrf(),
+                                body={"providerId": 456, "cover": {"kind": "anilist", "providerId": 456}})
+                reject_cover.set()
+                browser.request(endpoint, 502, method="PUT", token=browser.csrf(),
+                                body={"providerId": 123, "cover": {"kind": "anilist", "providerId": 123}})
+                assert json.loads(browser.request(f"{url}/details", 200))["metadata"] is None
+                assert cover_requests == ["/file/anilistcdn/media/manga/cover/large/fixture.jpg",
+                                          "/file/anilistcdn/media/manga/cover/medium/fixture.jpg"]
+                reject_cover.clear()
+                cover_requests.clear()
+                saved = json.loads(browser.request(endpoint, 200, method="PUT", token=browser.csrf(),
+                    body={"providerId": 123, "cover": {"kind": "anilist", "providerId": 123}}))
                 assert saved == result and json.loads(browser.request(f"{url}/details", 200))["metadata"] == result
-                browser.request(url + "/cover-preference", 204, method="PUT", token=browser.csrf(), body={"useProvider": True})
+                assert json.loads(browser.request(url + "/cover-options", 200))["hasCachedAniListCover"]
                 cached_cover = browser.request(url + "/cover", 200)
                 assert cached_cover.startswith(b"RIFF") and cached_cover[8:12] == b"WEBP"
                 assert browser.request(url + "/cover?highResolution=true", 200) == cached_cover
@@ -2722,6 +2741,10 @@ def verify_metadata_queue(executable, fixture):
     (media / "archive").mkdir()
     for index, name in enumerate(("Alpha Shelf Vol.01", "Alpha Shelf Vol.02", "Beta Shelf Vol.01", "Gamma Shelf Vol.01")):
         (media / "primary" / f"{name}.pdf").write_bytes(f"Queue fixture {index}".encode())
+    alpha_archive = media / "primary" / "Alpha Shelf Vol.01.cbz"
+    alpha_archive.with_suffix(".pdf").unlink()
+    with ZipFile(alpha_archive, "w") as archive:
+        archive.writestr("01.png", synthetic_png(10, 20, 30))
     calls = []
     page_started = threading.Event()
     release_page = threading.Event()
@@ -2819,19 +2842,31 @@ def verify_metadata_queue(executable, fixture):
                 assert len(match["reviewFiles"]) == 2 and close["items"][0]["reviewFiles"] == match["reviewFiles"]
                 primary = media / "primary"
                 newcomer = primary / "Alpha Shelf Vol.03.pdf"
-                copy = primary / "Alpha Shelf Vol.04.pdf"
+                copy = primary / "Alpha Shelf Vol.04.cbz"
                 newcomer.write_bytes(b"Unreviewed third volume")
-                copy.write_bytes((primary / "Alpha Shelf Vol.01.pdf").read_bytes())
+                copy.write_bytes(alpha_archive.read_bytes())
                 browser.scan(root)
                 updated = browser.series(root, f"?view=all&seriesKey={alpha['seriesKey']}")["items"][0]
                 assert len(updated["reviewFiles"]) == 4 and updated["aniList"]["revision"] == match["revision"]
+                alpha_url = f"{LIBRARY_ROOTS}/{root}/series/{alpha['seriesKey']}"
+                first_file = next(file for file in browser.files(root, "?search=Alpha+Shelf")["items"] if file["relativePath"] == alpha_archive.name)
+                options = json.loads(browser.request(alpha_url + f"/cover-options?fileId={first_file['id']}", 200))
+                chosen_cover = options["releaseCover"]
+                assert chosen_cover and chosen_cover == options["guessedCover"]
                 token = browser.csrf()
+                browser.request(target, 409, method="POST", token=token,
+                                body={**match, "cover": {"kind": "local", "candidateId": "0" * 64}})
+                assert not browser.files(root, "?view=library")["total"]
+                match["cover"] = {"kind": "local", "candidateId": chosen_cover["id"]}
                 with closing(sqlite3.connect(data / "organizer.sqlite")) as publisher, publisher:
                     publisher.execute("BEGIN IMMEDIATE")
                     busy = json.loads(browser.request(target, 503, method="POST", token=token, body=match))
                     assert "Try confirming again" in busy["message"]
                 saved = json.loads(browser.request(target, 200, method="POST", token=token, body=match))
                 assert saved["title"] == "Alpha release" and saved["providerId"] == 21
+                choices = json.loads(browser.request(alpha_url + "/cover-options", 200))
+                assert choices["preferredCandidateId"] == chosen_cover["id"] and not choices["hasCachedAniListCover"]
+                assert browser.request(alpha_url + "/cover", 200) == browser.request(alpha_url + "/cover-options/" + chosen_cover["id"], 200)
                 published = browser.files(root, f"?view=library&seriesKey={alpha['seriesKey']}")
                 assert published["total"] == 2 and all(file["associationConfirmed"] for file in published["items"])
                 pending = browser.files(root, f"?view=association&seriesKey={alpha['seriesKey']}")["items"]
@@ -2843,7 +2878,7 @@ def verify_metadata_queue(executable, fixture):
                 original.rename(moved)
                 browser.scan(root)
                 published = browser.files(root, f"?view=library&seriesKey={alpha['seriesKey']}")
-                assert {file["relativePath"] for file in published["items"]} == {"Alpha Shelf Vol.01.pdf", moved.name}
+                assert {file["relativePath"] for file in published["items"]} == {alpha_archive.name, moved.name}
                 (duplicate,) = [file for file in pending if file["relativePath"] == copy.name]
                 browser.request(f"{LIBRARY_ROOTS}/{root}/series/{alpha['seriesKey']}/association", 204,
                                 method="POST", token=browser.csrf(), body={"fileId": duplicate["id"], "contentId": duplicate["contentId"]})

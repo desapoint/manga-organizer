@@ -1,0 +1,225 @@
+import { ImageIcon } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { getCsrfToken } from './api';
+import { ROOTS_URL } from './library';
+import { CoverPreview, ProviderCoverPreview } from './SeriesCover';
+import type { Metadata } from './SeriesInfo';
+import { Button, Modal } from './ui';
+
+export type CoverChoice = { kind: 'automatic' } | { kind: 'local'; candidateId: string } | { kind: 'anilist'; providerId: number };
+export type CoverDraftProps = {
+  coverDraft?: CoverChoice;
+  onCoverDraftChange?: (choice: CoverChoice | undefined) => void;
+};
+
+type Candidate = { id: string; label: string };
+type Options = {
+  total: number; items: Candidate[]; preferredLabel: string | null; preferredCandidateId: string | null;
+  hasCachedAniListCover: boolean; hasLocalCover: boolean; hasMetadata: boolean; aniListProviderId: number | null;
+  aniListCoverUrl: string | null; aniListCoverLargeUrl: string | null; guessedCover: Candidate | null; releaseCover: Candidate | null;
+};
+
+export type CoverPickerProps = CoverDraftProps & {
+  url: string; title?: string; candidate?: Metadata; published?: boolean; fileId?: string; stage?: boolean; hideProvider?: boolean;
+  onSignedOut: () => void; onSaved: () => void; revision?: number;
+};
+
+const pageSize = 12;
+const automatic: CoverChoice = { kind: 'automatic' };
+const frame = 'h-36 w-24 max-w-full rounded-lg sm:h-48 sm:w-32 [&_img]:object-contain';
+const pressed = 'aria-pressed:border-accent aria-pressed:bg-nav-active';
+const card = 'grid min-w-0 auto-rows-min content-start justify-items-center gap-2 rounded-lg border border-line bg-inset p-3 text-center';
+
+export const seriesCoverUrl = (rootId: string, seriesKey: string) => `${ROOTS_URL}/${rootId}/series/${seriesKey}`;
+
+export function coverForMatch(draft: CoverChoice | undefined, providerId: number | null | undefined) {
+  return draft?.kind === 'anilist' && draft.providerId !== providerId ? undefined : draft;
+}
+
+function sameChoice(left?: CoverChoice, right?: CoverChoice) {
+  if (!left || !right || left.kind !== right.kind) return false;
+  if (left.kind === 'local') return right.kind === 'local' && left.candidateId === right.candidateId;
+  if (left.kind === 'anilist') return right.kind === 'anilist' && left.providerId === right.providerId;
+  return true;
+}
+
+export function ChooseSeriesCover({ iconOnly, ...props }: CoverPickerProps & { iconOnly?: boolean }) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <Button type="button" variant={iconOnly ? 'ghost' : 'secondary'} icon={ImageIcon}
+      aria-label={iconOnly && props.title ? 'Choose cover for ' + props.title : 'Choose cover'}
+      title={coverForMatch(props.coverDraft, props.candidate?.providerId) ? 'Choose cover · choice saved for review' : 'Choose cover'}
+      className={iconOnly ? 'size-11 shrink-0 px-0 py-0' : undefined}
+      onClick={() => setOpen(true)}>{!iconOnly && 'Choose cover'}</Button>
+    {open && <Modal title="Choose series cover" wide onClose={() => setOpen(false)}>
+      <SeriesCoverPicker {...props} />
+    </Modal>}
+  </>;
+}
+
+export function SeriesCoverPicker({ url, title, candidate, published, fileId, stage, hideProvider, coverDraft, onCoverDraftChange,
+  onSignedOut, onSaved, revision = 0 }: CoverPickerProps) {
+  const [options, setOptions] = useState<Options | null>(null);
+  const [offset, setOffset] = useState(0);
+  const [browse, setBrowse] = useState(false);
+  const [selection, setSelection] = useState<CoverChoice>();
+  const [local, setLocal] = useState<Candidate>();
+  const [version, setVersion] = useState(() => Date.now());
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
+  const scope = '?published=' + Boolean(published);
+  const query = scope + '&offset=' + offset + '&limit=' + pageSize + (fileId ? '&fileId=' + encodeURIComponent(fileId) : '');
+
+  useEffect(() => {
+    const request = new AbortController();
+    async function load() {
+      const response = await fetch(url + '/cover-options' + query, { signal: request.signal });
+      if (response.status === 401) return onSignedOut();
+      if (!response.ok) throw new Error();
+      const loaded = await response.json() as Options;
+      if (!request.signal.aborted) setOptions(loaded);
+    }
+    void load().catch(() => { if (!request.signal.aborted) setError('Could not load cover options.'); });
+    return () => request.abort();
+  }, [url, query, version, revision, onSignedOut]);
+
+  const providerId = candidate?.providerId ?? options?.aniListProviderId;
+  const cachedProvider = options?.hasCachedAniListCover && providerId === options.aniListProviderId
+    ? url + '/cover?revision=' + version : undefined;
+  const providerSrc = hideProvider ? undefined : cachedProvider ?? (candidate ? candidate.providerDetails?.coverUrl : options?.aniListCoverUrl);
+  const providerLarge = cachedProvider ?? (candidate ? candidate.providerDetails?.coverLargeUrl : options?.aniListCoverLargeUrl);
+  const provider: CoverChoice | undefined = providerId && providerSrc ? { kind: 'anilist', providerId } : undefined;
+  const staging = !!onCoverDraftChange && (stage || !options?.hasMetadata ||
+    !!candidate?.providerId && candidate.providerId !== options?.aniListProviderId);
+  const saved: CoverChoice | undefined = !options ? undefined : options.preferredCandidateId
+    ? { kind: 'local', candidateId: options.preferredCandidateId }
+    : options.hasCachedAniListCover && options.aniListProviderId
+      ? { kind: 'anilist', providerId: options.aniListProviderId }
+      : options.preferredLabel ? undefined : automatic;
+  const draft = staging ? coverForMatch(coverDraft, providerId) : undefined;
+  const selected = selection ?? draft ?? saved;
+  const localCandidate = local ?? options?.releaseCover ?? (selected?.kind === 'local'
+    ? { id: selected.candidateId, label: options?.items.find(item => item.id === selected.candidateId)?.label ?? 'Selected local cover' }
+    : options?.guessedCover ?? (!options?.hasLocalCover ? options?.items[0] : undefined));
+  const localChoice: CoverChoice = localCandidate ? { kind: 'local', candidateId: localCandidate.id } : automatic;
+  const localSrc = localCandidate ? url + '/cover-options/' + localCandidate.id + scope
+    : options?.hasLocalCover ? url + '/cover?localOnly=true&revision=' + version : undefined;
+  const canSave = !!options && (staging || options.hasMetadata) && !!selection &&
+    !sameChoice(selection, staging ? draft : saved);
+
+  function select(choice: CoverChoice) {
+    setSelection(choice);
+    setError('');
+    setNotice('');
+  }
+
+  async function save() {
+    if (!selection || !canSave || busy) return;
+    if (staging && onCoverDraftChange) {
+      onCoverDraftChange(selection);
+      setSelection(undefined);
+      setNotice('Cover choice saved to this review.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    setNotice('');
+    try {
+      const headers = { 'X-CSRF-Token': await getCsrfToken() };
+      const response = await fetch(url + '/cover-preference' + scope, selection.kind === 'automatic'
+        ? { method: 'DELETE', headers }
+        : {
+            method: 'PUT',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify(selection.kind === 'anilist'
+              ? { useProvider: true, providerId: selection.providerId }
+              : { candidateId: selection.candidateId }),
+          });
+      if (response.status === 401) return onSignedOut();
+      if (!response.ok) {
+        const failure = await response.json().catch(() => null) as { message?: string } | null;
+        throw new Error(failure?.message ?? 'Could not save the series cover. Reopen the cover options and try again.');
+      }
+      setOptions(current => current && { ...current,
+        preferredCandidateId: selection.kind === 'local' ? selection.candidateId : null,
+        hasCachedAniListCover: selection.kind === 'anilist',
+        preferredLabel: selection.kind === 'anilist' ? 'AniList cover' : selection.kind === 'local' ? localCandidate?.label ?? 'Local cover' : null,
+      });
+      setSelection(undefined);
+      setVersion(value => value + 1);
+      setNotice('Series cover saved.');
+      onSaved();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not save the series cover.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function choiceStatus(choice: CoverChoice) {
+    if (sameChoice(choice, draft)) return 'Selected for this review';
+    if (options?.hasMetadata && (sameChoice(choice, saved) ||
+      saved?.kind === 'automatic' && choice.kind === 'local' && choice.candidateId === options.guessedCover?.id))
+      return 'Current series cover';
+    return null;
+  }
+
+  return <section aria-label="Series cover choices" className="grid min-w-0 gap-3">
+    {!options && !error && <p role="status" className="m-0 text-sm text-muted">Loading covers…</p>}
+    <div className="grid grid-cols-2 gap-2 sm:gap-4">
+      <section aria-label="Local file cover" className={card}>
+        <h3 className="m-0 text-sm font-semibold">Local cover</h3>
+        <CoverPreview src={localSrc} title={localCandidate?.label ?? title ?? 'Series'} className={frame} source="local" />
+        <p className="m-0 text-xs text-muted wrap-anywhere">{localCandidate?.label ?? (localSrc ? 'Guessed from local files' : 'No local cover found')}</p>
+        <Button variant="secondary" size="compact" className={`max-w-full whitespace-normal ${pressed}`} disabled={!localSrc || busy}
+          aria-pressed={sameChoice(selected, localChoice)} onClick={() => select(localChoice)}>Use local cover</Button>
+        {(options?.total ?? 0) > 0 && <Button variant="ghost" size="compact" className="max-w-full whitespace-normal"
+          aria-expanded={browse} onClick={() => setBrowse(value => !value)}>{browse ? 'Hide local covers' : 'Browse local covers'}</Button>}
+        {choiceStatus(localChoice) && <span className="text-xs font-medium text-accent-readable">{choiceStatus(localChoice)}</span>}
+      </section>
+      <section aria-label="AniList candidate cover" className={card}>
+        <h3 className="m-0 text-sm font-semibold">AniList cover</h3>
+        <ProviderCoverPreview src={providerSrc ?? undefined} largeSrc={providerLarge ?? undefined}
+          title={candidate?.title ?? title ?? 'Series'} className={frame} />
+        <p className="m-0 text-xs text-muted wrap-anywhere">{providerSrc ? candidate?.title ?? title ?? 'AniList artwork' : 'No AniList cover available'}</p>
+        <Button variant="secondary" size="compact" className={`max-w-full whitespace-normal ${pressed}`} disabled={!provider || busy}
+          aria-pressed={sameChoice(selected, provider)} onClick={() => { if (provider) select(provider); }}>Use AniList cover</Button>
+        {provider && choiceStatus(provider) && <span className="text-xs font-medium text-accent-readable">{choiceStatus(provider)}</span>}
+      </section>
+    </div>
+    {browse && options && <div className="grid gap-2 rounded-lg border border-line p-3">
+      <ul className="m-0 grid list-none gap-2 p-0 sm:grid-cols-2" role="list" aria-label="Available local covers">
+        {options.items.map(item => {
+          const choice = { kind: 'local', candidateId: item.id } as const;
+          return <li key={item.id} className="flex min-w-0 items-center gap-2">
+            <CoverPreview src={url + '/cover-options/' + item.id + scope} title={item.label} className="h-14 w-10 rounded" />
+            <Button variant="ghost" size="compact" align="start" className={`min-w-0 whitespace-normal text-start ${pressed}`}
+              aria-pressed={sameChoice(selected, choice)} disabled={busy} onClick={() => { setLocal(item); select(choice); }}>
+              <span className="min-w-0 wrap-anywhere">{item.label}{choiceStatus(choice) && <small className="block text-muted">{choiceStatus(choice)}</small>}</span>
+            </Button>
+          </li>;
+        })}
+      </ul>
+      {options.total > pageSize && <div className="action-row" aria-label="Cover pages">
+        <Button variant="secondary" size="compact" disabled={busy || offset === 0} onClick={() => setOffset(offset - pageSize)}>Previous</Button>
+        <span className="text-sm text-muted">{offset + 1}–{Math.min(offset + pageSize, options.total)} of {options.total}</span>
+        <Button variant="secondary" size="compact" disabled={busy || offset + pageSize >= options.total} onClick={() => setOffset(offset + pageSize)}>Next</Button>
+      </div>}
+    </div>}
+    <div className="action-row justify-end">
+      {options?.preferredLabel && <div className="mr-auto flex min-w-0 items-center gap-2">
+        {!saved && <CoverPreview src={url + '/cover?revision=' + version} title={title ?? 'Series'} className="h-11 w-8 rounded" />}
+        <span className="text-sm text-muted wrap-anywhere">Current cover · {options.preferredLabel}</span>
+      </div>}
+      {(options?.preferredLabel || draft) && (localChoice.kind !== 'automatic' || !localSrc) &&
+        <Button variant="ghost" aria-pressed={sameChoice(selected, automatic)} disabled={busy} onClick={() => select(automatic)}>
+          Use automatic cover
+        </Button>}
+      <Button disabled={!canSave || busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save cover'}</Button>
+    </div>
+    {staging && <p className="m-0 text-sm text-muted">This choice applies when you confirm the match or save the series metadata.</p>}
+    {notice && <p role="status" className="m-0 text-sm text-muted">{notice}</p>}
+    {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}
+  </section>;
+}

@@ -22,6 +22,8 @@ import { AniListSearchAction, MetadataDescription, MetadataDialogAction, SeriesI
 import { EditionCoverage, SeriesChapterList, SeriesVolumeList } from './EditionCoverage';
 import { FileCoverPreview, SeriesCover, SeriesCoverDialog, SeriesCoverPreview } from './SeriesCover';
 import { SeriesCoverEditor } from './SeriesCoverEditor';
+import { ChooseSeriesCover, seriesCoverUrl } from './SeriesCoverPicker';
+import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
 import { duplicateCoverageHref, duplicateFoldersHref, duplicateToolsHref, formatSize, linkedSeriesAction, isReadableArchive, organizeToolsHref, ROOTS_URL,
   seriesHref, seriesReaderHref } from './library';
 import { Select } from './Select';
@@ -526,7 +528,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   );
 }
 
-function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, initiallyOpen, ...inventory }: InventoryActions & {
+function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, initiallyOpen, coverDraft, onCoverDraftChange, ...inventory }: InventoryActions & CoverDraftProps & {
   series: Series; onInspect?: Inspect; coverVersion: string; catalogView: CatalogView;
   selection?: { checked: boolean; disabled: boolean; toggle: () => void };
   initiallyOpen?: boolean;
@@ -534,6 +536,7 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, in
   const [open, setOpen] = useState(!!initiallyOpen);
   const filesId = useId();
 
+  const draft = { coverDraft, onCoverDraftChange };
   if (onInspect) return <li className="surface">
     <div className="intake-series-header" data-selecting={!!selection}>
       {selection && <label className="intake-series-selection grid min-h-11 place-items-center">
@@ -543,6 +546,8 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, in
       <div className="intake-series-primary flex min-w-0 items-center gap-2">
         <SeriesCoverPreview title={series.title} rootId={inventory.rootId} seriesKey={series.key} available={!!series.hasLocalCover} localOnly
           revision={coverVersion} className="intake-series-thumbnail" />
+        <ChooseSeriesCover {...draft} iconOnly url={seriesCoverUrl(inventory.rootId, series.key)} title={series.title}
+          candidate={series.aniList?.metadata} stage={!!series.aniList?.revision} onSignedOut={inventory.onSignedOut} onSaved={inventory.onDataChanged} />
         <button type="button" className="intake-series-title flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-lg
           border-0 bg-transparent p-1 text-start text-ink hover:bg-nav-hover"
           title={series.title} aria-expanded={open} aria-controls={filesId} onClick={() => setOpen(value => !value)}>
@@ -553,14 +558,14 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, in
           <ChevronRight aria-hidden="true" className={`size-4 shrink-0 text-muted ${open ? 'rotate-90' : ''}`} />
         </button>
       </div>
-      <IntakeSeriesMatch series={series} onSignedOut={inventory.onSignedOut} onSaved={inventory.onDataChanged} />
+      <IntakeSeriesMatch {...draft} series={series} onSignedOut={inventory.onSignedOut} onSaved={inventory.onDataChanged} />
       <Button variant="ghost" icon={Info} className="intake-series-info size-11 px-0 py-0" aria-label={`Intake details for ${series.title}`}
         title="Intake details" onClick={() => onInspect({ kind: 'series', series })} />
     </div>
     <div id={filesId} hidden={!open}>
       {open && <>
         <FileInventory {...inventory} seriesKey={series.key} onInspect={onInspect} management={inventory} catalogView={catalogView}
-          importGroupSize={series.fileCount} seriesToolbar={actions => <SeriesInfo rootId={inventory.rootId} seriesKey={series.key}
+          importGroupSize={series.fileCount} seriesToolbar={actions => <SeriesInfo {...draft} rootId={inventory.rootId} seriesKey={series.key}
             title={series.title} lookupTitle={series.lookupTitle} version={inventory.version} onChange={inventory.onDataChanged} onSignedOut={inventory.onSignedOut}
             suggestion={series.aniList?.revision ? series.aniList.metadata : undefined} reviewFiles={series.reviewFiles} actions={actions} />} />
       </>}
@@ -710,7 +715,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
       {dialog === 'cover' && <SeriesCoverDialog title={title} onClose={() => setDialog(null)}
         rootId={rootId} seriesKey={series?.coverSeriesKey ?? seriesKey} available revision={coverVersion} />}
       {dialog === 'cover-editor' && <Modal title="Change series cover" wide onClose={() => setDialog(null)}>
-        <SeriesCoverEditor url={seriesUrl} published={published} onSaved={onDataChanged} onSignedOut={onSignedOut} />
+        <SeriesCoverEditor url={seriesUrl} title={title} published={published} onSaved={onDataChanged} onSignedOut={onSignedOut} />
       </Modal>}
     </section>
   );
@@ -723,6 +728,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, se
 }) {
   const { rootId, version, onSignedOut } = inventory;
   const [lookupRevision, setLookupRevision] = useState(0);
+  const [coverDrafts, setCoverDrafts] = useState<Record<string, CoverChoice>>({});
   const [matchReview, setMatchReview] = useState<Series[] | null>(null);
   const [selected, setSelected] = useState<Series[] | null>(null);
   const [grouping, setGrouping] = useState(false);
@@ -740,6 +746,15 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, se
   }, [queued]);
   const closeMatches = onInspect ? page?.items.filter(item => item.aniList?.close && item.aniList.revision) ?? [] : [];
 
+  function setCoverDraft(key: string, choice: CoverChoice | undefined) {
+    setCoverDrafts(current => {
+      const updated = { ...current };
+      if (choice) updated[key] = choice;
+      else delete updated[key];
+      return updated;
+    });
+  }
+
   return (
     <>
       {error && <InventoryError retry={retry}>Could not load the inventory.</InventoryError>}
@@ -756,7 +771,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, se
         onClose={() => setGrouping(false)} onSaved={() => { setGrouping(false); setSelected(null); inventory.onDataChanged(); }} />}
       {closeMatches.length > 0 && <Button variant="secondary" className="justify-self-start"
         onClick={() => setMatchReview(closeMatches)}>Review close matches ({closeMatches.length})</Button>}
-      {matchReview && <ReviewIntakeMatches series={matchReview} onSignedOut={onSignedOut}
+      {matchReview && <ReviewIntakeMatches series={matchReview} coverDrafts={coverDrafts} onCoverDraftChange={setCoverDraft} onSignedOut={onSignedOut}
         onSaved={inventory.onDataChanged} onClose={() => setMatchReview(null)} />}
       {page?.total === 0 && (focusSeriesKey ? <p>This series is no longer in this Import folder.</p> :
         search || coverOnly || rules.includeTags.length || rules.excludeTags.length ?
@@ -769,6 +784,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, se
           {coverGrid ? <CoverGrid series={page.items} coverVersion={coverVersion} /> : (
             <ul className={`m-0 grid min-w-0 list-none gap-2 p-0 ${onInspect ? 'intake-series-list' : ''}`} role="list" aria-label="Series groups">
               {page.items.map(series => <SeriesRow key={series.key} series={series} catalogView={catalogView} initiallyOpen={!!focusSeriesKey}
+                coverDraft={coverDrafts[series.key]} onCoverDraftChange={choice => setCoverDraft(series.key, choice)}
                 onInspect={onInspect} coverVersion={coverVersion} {...inventory} selection={selected ? {
                   checked: selected.some(item => item.key === series.key),
                   disabled: selected.length >= 50 && !selected.some(item => item.key === series.key),
