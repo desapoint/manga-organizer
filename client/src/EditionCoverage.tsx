@@ -1,12 +1,12 @@
 import { BookOpen, Check, Pencil, Plus } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { pageCountLabel, seriesReaderHref } from './library';
 import { MoreOptions } from './MoreOptions';
 import type { Details } from './SeriesInfo';
-import { ActionLink, Button, FormGroup, Modal, SectionHeader } from './ui';
+import { ActionLink, Button, FormGroup, Modal, ModalFooter, SectionHeader } from './ui';
 
 type Chapter = Details['chapters'][number];
 type Release = { contentId: string; relativePath: string; format: string; pageIndex: number | null; pageCount: number | null;
@@ -60,6 +60,7 @@ function ReleaseMetadataDialog({ url, label, onSignedOut, onChange, onClose }: P
   label: ReleaseLabel; onClose: () => void;
 }) {
   const path = url + '/release-metadata?' + new URLSearchParams({ volume: label.volume ?? '', chapter: label.chapter ?? '' });
+  const detailsForm = useId();
   const [draft, setDraft] = useState<ReleaseMetadata | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -94,7 +95,7 @@ function ReleaseMetadataDialog({ url, label, onSignedOut, onChange, onClose }: P
   return <Modal title={`Edit ${releaseLabel(label)} details`} onClose={() => { if (!busy) onClose(); }}>
     {!draft && !error && <p role="status">Loading details…</p>}
     {error && <p role="alert" className="text-danger">{error}</p>}
-    {draft && <form onSubmit={save}>
+    {draft && <form id={detailsForm} onSubmit={save}>
       <label className="grid gap-1">Title
         <input value={draft.title ?? ''} maxLength={300} disabled={busy}
           onChange={event => setDraft({ ...draft, title: event.target.value })} />
@@ -103,7 +104,9 @@ function ReleaseMetadataDialog({ url, label, onSignedOut, onChange, onClose }: P
         <textarea className="rounded-lg border border-control bg-field p-3" value={draft.summary ?? ''} maxLength={8000} disabled={busy}
           onChange={event => setDraft({ ...draft, summary: event.target.value })} />
       </label>
-      <Button type="submit" disabled={busy} className="justify-self-start">Save details</Button>
+      <ModalFooter>
+        <Button type="submit" form={detailsForm} disabled={busy}>Save details</Button>
+      </ModalFooter>
     </form>}
   </Modal>;
 }
@@ -308,6 +311,7 @@ const statusClasses = {
 function ManifestEditor({ initial, volume: initialVolume, url, version, onChange, onSignedOut, onClose, published }: SeriesTools & {
   initial?: EditionVolume; volume?: string; onClose: () => void;
 }) {
+  const manifestForm = useId();
   const [edition, setEdition] = useState(initial?.edition ?? (initialVolume ? 'Default' : ''));
   const [volume, setVolume] = useState(initial?.volume ?? initialVolume ?? '');
   const [chapters, setChapters] = useState(initial?.chapters.join(', ') ?? '');
@@ -335,7 +339,7 @@ function ManifestEditor({ initial, volume: initialVolume, url, version, onChange
   }
 
   return <Modal title={initial ? 'Edit verified volume' : 'Add verified volume'} onClose={() => { if (!busy) onClose(); }}>
-    <form onSubmit={save}>
+    <form id={manifestForm} onSubmit={save}>
       <label className="grid gap-1">Edition <input disabled={!!initial} value={edition} maxLength={120} required
         placeholder="English digital edition" onChange={event => setEdition(event.target.value)} /></label>
       <label className="grid gap-1">Volume <input disabled={!!initial || !!initialVolume} value={volume} maxLength={13} required inputMode="decimal"
@@ -359,7 +363,9 @@ function ManifestEditor({ initial, volume: initialVolume, url, version, onChange
         </div>)}
       </FormGroup>}
       {error && <p role="alert" className="m-0 text-danger">{error}</p>}
-      <Button type="submit" disabled={!valid || busy} className="justify-self-start">Save verified volume</Button>
+      <ModalFooter>
+        <Button type="submit" form={manifestForm} disabled={!valid || busy}>Save verified volume</Button>
+      </ModalFooter>
     </form>
   </Modal>;
 }

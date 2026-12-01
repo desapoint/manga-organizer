@@ -1,10 +1,10 @@
 import { Plus } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import { ROOTS_URL } from './library';
 import { useToast } from './Toast';
-import { Button, Modal } from './ui';
+import { Button, Modal, ModalFooter } from './ui';
 
 const fields = [
   ['group', 'Release group'], ['title', 'Series title'], ['numbering', 'Volume and chapter'],
@@ -21,6 +21,7 @@ export function IntakeNamingEditor({ rootId, title, onSignedOut, onClose, onSave
   const [preview, setPreview] = useState<{ pattern: string; example?: string } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const formId = useId();
   const input = useRef<HTMLInputElement>(null);
   const notify = useToast();
   const url = `${ROOTS_URL}/${rootId}/intake-naming`;
@@ -98,7 +99,7 @@ export function IntakeNamingEditor({ rootId, title, onSignedOut, onClose, onSave
     <p className="mb-3 text-sm text-muted wrap-anywhere">{title}</p>
     {error && <p role="alert" className="text-danger">{error}</p>}
     {!settings && !error && <p role="status">Loading naming pattern…</p>}
-    {settings && <form onSubmit={save}>
+    {settings && <form id={formId} onSubmit={save}>
       <label className="grid gap-1">Filename pattern
         <input ref={input} value={pattern} maxLength={300} disabled={busy} onChange={event => setPattern(event.target.value)} />
         <span className="text-sm text-muted">Add a field at the cursor. The transfer keeps the original file extension.</span>
@@ -114,11 +115,11 @@ export function IntakeNamingEditor({ rootId, title, onSignedOut, onClose, onSave
             <span className="text-sm text-danger">Include a series title or original filename and use available fields.</span>}
         <span className="text-sm text-muted">Missing fields are skipped. Keeping both copies adds a numbered variant suffix.</span>
       </div>
-      <div className="action-row justify-end">
+      <ModalFooter>
         <Button variant="ghost" disabled={busy} onClick={() => setPattern(settings.defaultPattern)}>Restore default</Button>
         <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
-        <Button type="submit" disabled={busy || preview?.pattern !== pattern || !preview.example}>{busy ? 'Saving…' : 'Save pattern'}</Button>
-      </div>
+        <Button type="submit" form={formId} disabled={busy || preview?.pattern !== pattern || !preview.example}>{busy ? 'Saving…' : 'Save pattern'}</Button>
+      </ModalFooter>
     </form>}
   </Modal>;
 }

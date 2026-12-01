@@ -35,7 +35,7 @@ import { duplicateCoverageHref, duplicateFoldersHref, duplicateToolsHref, format
   seriesHref, seriesReaderHref } from './library';
 import { Select } from './Select';
 import { MoreOptions } from './MoreOptions';
-import { ActionLink, Button, Modal, PageHeader, SearchField, SectionHeader, SegmentedControl, StickyActionBar } from './ui';
+import { ActionLink, Button, Modal, ModalFooter, PageHeader, SearchField, SectionHeader, SegmentedControl, StickyActionBar } from './ui';
 
 const PAGE_SIZE = 50;
 
@@ -291,7 +291,9 @@ function SplitIntakeFile({ rootId, file, onSignedOut, onChange }: {
       <div className="grid gap-3">
         <p className="m-0 text-sm wrap-anywhere"><code>{file.relativePath}</code></p>
         <p className="m-0 text-sm text-muted">Review this file as a separate group in Import. The file stays at its current path.</p>
-        <Button variant="secondary" icon={Split} disabled={busy} onClick={() => void split()}>Split file</Button>
+        <ModalFooter>
+          <Button variant="secondary" icon={Split} disabled={busy} onClick={() => void split()}>Split file</Button>
+        </ModalFooter>
       </div>
     </Modal>}
   </>;
@@ -800,7 +802,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
       {dialog === 'cover' && <SeriesCoverDialog title={title} onClose={() => setDialog(null)}
         rootId={rootId} seriesKey={series?.coverSeriesKey ?? seriesKey} available revision={coverVersion} />}
       {dialog === 'cover-editor' && <Modal title="Change series cover" wide onClose={() => setDialog(null)}>
-        <SeriesCoverEditor url={seriesUrl} title={title} published={published} onSaved={onDataChanged} onSignedOut={onSignedOut} />
+        <SeriesCoverEditor pinActions url={seriesUrl} title={title} published={published} onSaved={onDataChanged} onSignedOut={onSignedOut} />
       </Modal>}
       {dialog === 'metadata' && <MetadataDraftDialog {...editor} metadata={metadata} onClose={() => setDialog(null)} />}
       {dialog === 'anilist' && <AniListSearchDialog {...editor} onClose={() => setDialog(null)} />}
@@ -926,7 +928,7 @@ function IntakeDetails({ item, rootId, rootPath, version, onSignedOut, onClose }
             {originals.error && <InventoryError retry={originals.retry}>Could not load original locations.</InventoryError>}
             {!originals.page && !originals.error && <span role="status">Loading original locations…</span>}
             {originals.page && <>
-              <ul className="m-0 grid max-h-48 list-none gap-1 overflow-auto p-0" aria-label="Original file paths" role="list">
+              <ul className="m-0 grid list-none gap-1 p-0" aria-label="Original file paths" role="list">
                 {originals.page.items.map(file => <li key={file.id}><code>{file.relativePath}</code></li>)}
               </ul>
               <PageControls label="Original locations pages" offset={originals.offset} count={originals.page.items.length}
@@ -953,11 +955,11 @@ function IntakeDetails({ item, rootId, rootPath, version, onSignedOut, onClose }
           {!item.file.hasCover && !item.file.seriesCoverKey && <div><dt className="text-muted">Artwork</dt><dd>Missing cover</dd></div>}
         </>}
       </dl>
-      {item.kind === 'file' && (item.file.indexedLocations ?? 0) > 1 &&
-        <ActionLink variant="secondary" className="mt-4"
-          href={duplicateToolsHref({ rootId, seriesKey: item.file.seriesKey }, item.file.id)} onClick={onClose}>
+      {item.kind === 'file' && (item.file.indexedLocations ?? 0) > 1 && <ModalFooter>
+        <ActionLink variant="secondary" href={duplicateToolsHref({ rootId, seriesKey: item.file.seriesKey }, item.file.id)} onClick={onClose}>
           Compare indexed copies in Tools
-        </ActionLink>}
+        </ActionLink>
+      </ModalFooter>}
     </Modal>
   );
 }

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { getCsrfToken } from './api';
 import { Select } from './Select';
 import { useToast } from './Toast';
-import { Button, Modal } from './ui';
+import { Button, Modal, ModalFooter } from './ui';
 
 const reasons = [
   { value: 'language', label: 'Different language or translation' },
@@ -85,10 +85,10 @@ function AlternativeDialog({ rootId, fileId, onSignedOut, onChanged, close }: Pr
           review.decision ? 'Coverage or release tags changed. Review this decision again.' : 'Keep this release as an intentional alternative.'} Exact copies remain in duplicate review.</p>
         <Select label="Reason to keep" value={reason} onChange={setReason} options={reasons} disabled={busy} />
         <label className="grid gap-1">Note (optional)<input value={note} onChange={event => setNote(event.target.value)} maxLength={400} disabled={busy} /></label>
-        <div className="action-row">
+        <ModalFooter>
           <Button disabled={busy} onClick={() => void save(true)}>Keep as alternative</Button>
           {review.decision && <Button variant="secondary" disabled={busy} onClick={() => void save(false)}>Reopen review</Button>}
-        </div>
+        </ModalFooter>
       </>}
     </div>
   </Modal>;

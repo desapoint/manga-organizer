@@ -10,7 +10,7 @@ import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
 import { AniListSearchAction, MetadataDescription, MetadataStatus, publicationType } from './SeriesInfo';
 import type { Metadata } from './SeriesInfo';
 import { useToast } from './Toast';
-import { ActionLink, Button, Modal } from './ui';
+import { ActionLink, Button, Modal, ModalFooter } from './ui';
 
 export type IntakeAniListMatch = { metadata: Metadata; revision: string | null; close: boolean };
 type Props = { series: Series; onSignedOut: () => void; onSaved: () => void };
@@ -116,13 +116,13 @@ function IntakeMatchDialog({ series, match, busy, onClose, onConfirm, onSignedOu
         </aside>
         <MetadataDescription metadata={metadata} layout="preview" />
       </div>
-      <footer className="action-row mt-4 justify-end border-t border-line pt-4">
+      <ModalFooter>
         {match.revision && series.reviewFiles && <p className="m-0 text-end text-sm text-muted">
           This confirms {series.reviewFiles.length.toLocaleString()} reviewed {series.reviewFiles.length === 1 ? 'file' : 'files'}.
         </p>}
         <Button variant="secondary" disabled={busy} onClick={() => setComparing(true)}>Compare</Button>
         {match.revision && <Button icon={Check} disabled={busy} onClick={() => void onConfirm()}>{busy ? 'Confirming…' : 'Confirm match'}</Button>}
-      </footer>
+      </ModalFooter>
     </Modal>
     {comparing && <AniListComparison {...draft} stage={!!match.revision} onChange={onSaved} rootId={series.rootId} seriesKey={series.key} title={series.title}
       candidate={metadata} onSignedOut={onSignedOut} onClose={() => setComparing(false)} onConfirm={match.revision ? onConfirm : undefined} />}

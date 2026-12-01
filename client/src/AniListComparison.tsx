@@ -7,7 +7,7 @@ import { SeriesCoverPicker, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
 import { MetadataDescription, MetadataStatus, useSeriesDetails } from './SeriesInfo';
 import type { Metadata } from './SeriesInfo';
-import { Button, Modal } from './ui';
+import { Button, Modal, ModalFooter } from './ui';
 import { useArchiveEvidence } from './useArchiveEvidence';
 
 export type ComparisonFile = {
@@ -102,11 +102,11 @@ export function AniListComparison({ rootId, seriesKey, title, published, candida
         </section>
       </div>
     </div>
-    {onConfirm && <footer className="action-row sticky bottom-0 z-10 mt-4 justify-end border-t border-line bg-panel py-3">
+    {onConfirm && <ModalFooter>
       <Button icon={Check} disabled={confirming} aria-busy={confirming} onClick={() => void confirm()}>
         {confirming ? 'Confirming…' : confirmLabel}
       </Button>
-    </footer>}
+    </ModalFooter>}
   </Modal>;
 }
 

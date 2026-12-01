@@ -1,7 +1,8 @@
 import { BookOpen, Search, X } from 'lucide-react';
-import { createContext, useId, useLayoutEffect, useRef, useState } from 'react';
+import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import type { ComponentProps, MouseEvent, ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import type { ScanState } from './library';
 import { ToastAnchor } from './Toast';
 
@@ -96,6 +97,12 @@ export function FormGroup({ label, children, className = '', contentClassName = 
 }
 
 export const ModalPortalContext = createContext<HTMLElement | null>(null);
+const ModalFooterContext = createContext<HTMLElement | null>(null);
+
+export function ModalFooter({ children }: { children: ReactNode }) {
+  const footer = useContext(ModalFooterContext);
+  return footer ? createPortal(children, footer) : null;
+}
 
 export function Modal({ title, onClose, children, className = '', headerClassName = '', wide = false, dismissOnBackdrop = false }: {
   title: string; onClose: () => void; children: ReactNode; className?: string; headerClassName?: string; wide?: boolean; dismissOnBackdrop?: boolean;
@@ -104,6 +111,7 @@ export function Modal({ title, onClose, children, className = '', headerClassNam
   const dialog = useRef<HTMLDialogElement>(null);
   const pointerStartedOutside = useRef(false);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
+  const [footer, setFooter] = useState<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -132,14 +140,25 @@ export function Modal({ title, onClose, children, className = '', headerClassNam
       event.stopPropagation();
       onClose();
     }}
-    className={`m-auto ${wide ? 'w-[min(64rem,calc(100%-2rem))]' : 'w-[min(36rem,calc(100%-2rem))]'} max-h-[calc(100dvh-2rem)] overflow-auto rounded-xl border border-line bg-panel p-4 text-ink backdrop:bg-black/70 sm:p-5 ${className}`}>
-    <div className={`mb-4 flex items-center justify-between gap-3 ${headerClassName}`}>
-      <SectionHeader id={id} title={title} />
-      <Button variant="ghost" icon={X} aria-label="Close dialog" onClick={onClose} autoFocus />
+    className={`m-auto ${wide ? 'w-[min(64rem,calc(100%-2rem))]' : 'w-[min(36rem,calc(100%-2rem))]'}
+      max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-clip rounded-xl
+      border border-line bg-panel p-0 text-ink backdrop:bg-black/70 open:grid ${className}`}>
+    <header className="min-w-0 px-4 pt-4 pb-2 sm:px-5 sm:pt-5">
+      <div className={`flex items-center justify-between gap-3 wrap-anywhere ${headerClassName}`}>
+        <SectionHeader id={id} title={title} />
+        <Button variant="ghost" icon={X} className="shrink-0" aria-label="Close dialog" onClick={onClose} autoFocus />
+      </div>
+    </header>
+    <div className="relative min-h-0 min-w-0 overflow-y-auto overscroll-contain px-4 pt-2 pb-4 sm:px-5 sm:pb-5">
+      <ModalPortalContext.Provider value={portal}>
+        <ModalFooterContext.Provider value={footer}>{children}</ModalFooterContext.Provider>
+      </ModalPortalContext.Provider>
     </div>
-    <ModalPortalContext.Provider value={portal}>{children}</ModalPortalContext.Provider>
-    <div ref={setPortal} />
-    <ToastAnchor />
+    <footer ref={setFooter} className="action-row min-w-0 justify-end border-t border-line px-4 py-3 empty:hidden sm:px-5" />
+    <div className="absolute size-0">
+      <div ref={setPortal} />
+      <ToastAnchor />
+    </div>
   </dialog>;
 }
 

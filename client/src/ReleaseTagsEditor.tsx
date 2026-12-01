@@ -1,10 +1,10 @@
 import { Check, Minus, Tags } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import { Select } from './Select';
 import { useToast } from './Toast';
-import { Button, Modal } from './ui';
+import { Button, Modal, ModalFooter } from './ui';
 
 export const colorOptions = [
   { value: 'unknown', label: 'Unknown' }, { value: 'black-and-white', label: 'Black and white' },
@@ -111,6 +111,7 @@ function BulkReleaseTagsDialog({ rootId, fileIds, onSignedOut, onClose, onSaved 
 }) {
   const url = `/api/versions/${rootId}`;
   const selection = JSON.stringify({ fileIds });
+  const bulkForm = useId();
   const [files, setFiles] = useState<SelectedRelease[] | null>(null);
   const [field, setField] = useState<ReleaseField>('language');
   const [value, setValue] = useState('');
@@ -169,7 +170,7 @@ function BulkReleaseTagsDialog({ rootId, fileIds, onSignedOut, onClose, onSaved 
   return <Modal title="Edit selected release tags" wide onClose={() => { if (!busy) onClose(); }}>
     {error && <p role="alert" className="m-0 text-danger">{error}</p>}
     {!files && !error && <p role="status">Loading selected releases…</p>}
-    {files && <form onSubmit={save}>
+    {files && <form id={bulkForm} onSubmit={save}>
       <p className="m-0 text-sm text-muted">{files.length} file {files.length === 1 ? 'location' : 'locations'} · {count} distinct {count === 1 ? 'release' : 'releases'}</p>
       <div className="grid items-end gap-3 sm:grid-cols-2">
         <Select label="Field to change" options={releaseFields} value={field} disabled={busy || stale}
@@ -184,16 +185,16 @@ function BulkReleaseTagsDialog({ rootId, fileIds, onSignedOut, onClose, onSaved 
       {!choices && <label className="flex min-h-11 items-center gap-2">
         <input type="checkbox" checked={clear} disabled={busy || stale} onChange={event => setClear(event.target.checked)} /> Clear existing values
       </label>}
-      <ul aria-label="Selected files and current values" className="m-0 grid max-h-60 list-none gap-2 overflow-y-auto rounded-lg border border-line p-3" role="list">
+      <ul aria-label="Selected files and current values" className="m-0 grid list-none gap-2 rounded-lg border border-line p-3" role="list">
         {files.map(file => <li key={file.fileId} className="grid gap-0.5 wrap-anywhere">
           <code>{file.relativePath}</code>
           <span className="text-sm text-muted">{choices?.find(choice => choice.value === file.tags[field])?.label ?? file.tags[field] ?? 'Unset'}</span>
         </li>)}
       </ul>
-      <div className="action-row">
-        <Button type="submit" disabled={busy || stale || !clear && !value.trim()}>{busy ? 'Saving…' : 'Apply to selected releases'}</Button>
+      <ModalFooter>
+        <Button type="submit" form={bulkForm} disabled={busy || stale || !clear && !value.trim()}>{busy ? 'Saving…' : 'Apply to selected releases'}</Button>
         <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
-      </div>
+      </ModalFooter>
     </form>}
   </Modal>;
 }
@@ -216,6 +217,7 @@ export function ReleaseTagSummary({ tags }: { tags: ReleaseTags }) {
 
 function ReleaseTagsDialog({ rootId, fileId, onSignedOut, onSaved, onClose }: EditorProps & { onClose: () => void }) {
   const url = `/api/versions/${rootId}/files/${fileId}`;
+  const releaseForm = useId();
   const [release, setRelease] = useState<Release | null>(null);
   const [evidence, setEvidence] = useState<Observation[] | null>(null);
   const [findingEvidence, setFindingEvidence] = useState(false);
@@ -289,7 +291,7 @@ function ReleaseTagsDialog({ rootId, fileId, onSignedOut, onSaved, onClose }: Ed
   return <Modal title="Edit release tags" onClose={() => { if (!busy) onClose(); }}>
     {error && <p role="alert" className="m-0 text-danger">{error}</p>}
     {!release && !error && <p role="status">Loading release tags…</p>}
-    {release && <form onSubmit={save}>
+    {release && <form id={releaseForm} onSubmit={save}>
       <p className="m-0 text-sm text-muted wrap-anywhere">{release.relativePath}</p>
       <label className="grid gap-1">Language code<input name="language" maxLength={35} pattern={languagePattern}
         placeholder="en, ja, zh-Hant" value={release.tags.language ?? ''} onChange={event => setField('language', event.target.value)} /></label>
@@ -317,10 +319,10 @@ function ReleaseTagsDialog({ rootId, fileId, onSignedOut, onSaved, onClose }: Ed
           </div>
         </div>)}
       </section>}
-      <div className="action-row">
-        <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save release tags'}</Button>
+      <ModalFooter>
+        <Button type="submit" form={releaseForm} disabled={busy}>{busy ? 'Saving…' : 'Save release tags'}</Button>
         <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
-      </div>
+      </ModalFooter>
     </form>}
   </Modal>;
 }

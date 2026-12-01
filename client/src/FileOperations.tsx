@@ -1,12 +1,12 @@
 import { ArrowRightLeft, History } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import { formatSize, seriesHref } from './library';
 import type { LibraryRoot } from './library';
 import { Select } from './Select';
 import { useToast } from './Toast';
-import { Button, Modal, SectionHeader } from './ui';
+import { Button, Modal, ModalFooter, SectionHeader } from './ui';
 
 const url = '/api/file-operations';
 export type Operation = { id: string; kind: 'move' | 'quarantine'; state: 'planned' | 'applying' | 'completed' | 'restoring' | 'restored' | 'review';
@@ -61,6 +61,7 @@ export function FileMove({ rootId, fileId, relativePath, folders, intakeTarget, 
   const [targetPath, setTargetPath] = useState(intakeTarget ? intakePath ?? relativePath : relativePath);
   const [keepBoth, setKeepBoth] = useState(!!intakeTarget);
   const [copyFolderCovers, setCopyFolderCovers] = useState(false);
+  const formId = useId();
   const [plan, setPlan] = useState<Operation | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -108,12 +109,12 @@ export function FileMove({ rootId, fileId, relativePath, folders, intakeTarget, 
         <OperationDetails operation={plan} />
         <p className="m-0 text-sm text-muted">The file is rechecked before moving. A recovery copy is retained.</p>
         {plan.covers.length > 0 && <p className="m-0 text-sm text-muted">Folder covers are copied and kept at both locations.</p>}
-        <div className="action-row">
+        <ModalFooter>
           <Button icon={ArrowRightLeft} disabled={busy} onClick={() => void apply()}>
             {busy ? 'Moving file…' : intakeTarget ? 'Confirm transfer' : 'Confirm move or rename'}</Button>
           <Button variant="secondary" disabled={busy} onClick={() => setPlan(null)}>Back to path</Button>
-        </div>
-      </> : <form onSubmit={preview}>
+        </ModalFooter>
+      </> : <form id={formId} onSubmit={preview}>
         {intakeTarget ? <p className="m-0 text-sm">Target library · {intakeTarget.name || intakeTarget.path}</p> :
           <Select label="Destination folder" value={targetRoot} options={options} onChange={setTargetRoot} disabled={busy} />}
         <label className="grid gap-1">Destination path<input value={targetPath} onChange={event => setTargetPath(event.target.value)}
@@ -122,7 +123,9 @@ export function FileMove({ rootId, fileId, relativePath, folders, intakeTarget, 
           onChange={event => setKeepBoth(event.target.checked)} /> Keep both when the destination exists</label>
         <label className="flex items-start gap-2"><input type="checkbox" checked={copyFolderCovers}
           onChange={event => setCopyFolderCovers(event.target.checked)} /> Copy folder covers</label>
-        <Button type="submit" variant="secondary" disabled={busy} className="justify-self-start">Preview change</Button>
+        <ModalFooter>
+          <Button type="submit" form={formId} variant="secondary" disabled={busy}>Preview change</Button>
+        </ModalFooter>
       </form>}
       {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}
     </div>
@@ -184,12 +187,12 @@ export function FileOperationHistory({ version, onSignedOut, onChanged }: { vers
         <div className="grid gap-3">
           <OperationDetails operation={confirmation} />
           {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}
-          <div className="action-row">
+          <ModalFooter>
             <Button icon={History} disabled={busy !== null} onClick={() => void restore(confirmation.id)}>
               {busy ? 'Restoring…' : 'Confirm restoration'}
             </Button>
             <Button variant="secondary" disabled={busy !== null} onClick={() => setConfirmation(null)}>Cancel</Button>
-          </div>
+          </ModalFooter>
         </div>
       </Modal>}
     </section>

@@ -7,7 +7,7 @@ import { availableIntakeDestinations, intakeTargetFor, ROOTS_URL, seriesHref } f
 import type { LibraryRoot } from './library';
 import { Select } from './Select';
 import { FileCoverPreview } from './SeriesCover';
-import { ActionLink, Button, Modal, SearchField } from './ui';
+import { ActionLink, Button, Modal, ModalFooter, SearchField } from './ui';
 
 type BatchFile = { id: string; contentId: string | null; relativePath: string; seriesTitle: string | null; hasSeriesMetadata: boolean;
   volume: string | null; chapter: string | null; hasCover: boolean; seriesCoverKey: string | null; associationConfirmed: boolean;
@@ -171,11 +171,11 @@ function BatchDialog({ source, targets, version, onSignedOut, onChanged, onClose
             </li>;
           })}
         </ul>
-        <div className="action-row">
+        <ModalFooter>
           {!results && <Button disabled={!selected.length || busy} onClick={() => void apply()}>{busy ? 'Applying changes…' : `Apply ${selected.length} selected`}</Button>}
           {results && failures && <Button disabled={busy} onClick={retryFailures}>Retry failed files</Button>}
           <Button variant="secondary" disabled={busy} onClick={results ? onClose : () => setPlans(null)}>{results ? 'Done' : 'Edit destinations'}</Button>
-        </div>
+        </ModalFooter>
       </> : <>
         <div className="grid gap-3 sm:grid-cols-2 sm:items-end">
           {!initialFiles && <SearchField aria-label="Find batch files" placeholder="Find batch files" maxLength={160} value={search}
@@ -222,8 +222,10 @@ function BatchDialog({ source, targets, version, onSignedOut, onChanged, onClose
             </span>}
           </label>)}
         </section>}
-        <Button className="justify-self-start" disabled={busy || !targetRoot || !choices.length || choices.some(item => !item.target.trim())}
-          onClick={() => void preview()}>{busy ? 'Checking paths…' : `Preview ${choices.length} selected`}</Button>
+        <ModalFooter>
+          <Button disabled={busy || !targetRoot || !choices.length || choices.some(item => !item.target.trim())}
+            onClick={() => void preview()}>{busy ? 'Checking paths…' : `Preview ${choices.length} selected`}</Button>
+        </ModalFooter>
       </>}
     </div>
   </Modal>;

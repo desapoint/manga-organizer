@@ -1,5 +1,5 @@
 import { Plus } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import { FolderField } from './FolderField';
@@ -9,7 +9,7 @@ import { intakeTargetFor, ROOTS_URL } from './library';
 import type { FolderKind, LibraryRoot } from './library';
 import { Select } from './Select';
 import type { SelectOption } from './Select';
-import { Button, Modal, ScanBadge, SectionHeader } from './ui';
+import { Button, Modal, ModalFooter, ScanBadge, SectionHeader } from './ui';
 
 type FolderDraft = { id?: string; path: string; name: string; kind: FolderKind; managed: boolean };
 
@@ -30,8 +30,10 @@ export function LibrarySettings({ folders, onChange, onSignedOut }: {
   onChange: () => void;
   onSignedOut: () => void;
 }) {
+  const folderForm = useId();
   const [draft, setDraft] = useState<FolderDraft | null>(null);
   const [remove, setRemove] = useState<LibraryRoot | null>(null);
+  const targetForm = useId();
   const [routing, setRouting] = useState<LibraryRoot | null>(null);
   const [naming, setNaming] = useState<LibraryRoot | null>(null);
   const [rules, setRules] = useState<LibraryRoot | null>(null);
@@ -143,7 +145,7 @@ export function LibrarySettings({ folders, onChange, onSignedOut }: {
         </ul>
       )}
       {draft && <Modal title={draft.id ? 'Edit folder' : 'Add folder'} wide onClose={() => { if (!busy) setDraft(null); }}>
-        <form key={draft.id ?? 'new'} onSubmit={save}>
+        <form id={folderForm} key={draft.id ?? 'new'} onSubmit={save}>
           <Select label="Use folder for" value={draft.kind} options={folderOptions} disabled={busy}
             onChange={kind => setDraft({ ...draft, kind })} />
           <label htmlFor="folder-name">Display name (optional)</label>
@@ -156,22 +158,22 @@ export function LibrarySettings({ folders, onChange, onSignedOut }: {
             Allow reviewed file moves and renames
           </label>
           {error && <p role="alert" className="error">{error}</p>}
-          <div className="action-row">
-            <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save folder'}</Button>
+          <ModalFooter>
+            <Button type="submit" form={folderForm} disabled={busy}>{busy ? 'Saving…' : 'Save folder'}</Button>
             <Button variant="secondary" disabled={busy} onClick={() => setDraft(null)}>Cancel</Button>
-          </div>
+          </ModalFooter>
         </form>
       </Modal>}
       {remove && <Modal title="Remove folder from the library" onClose={() => { if (!busy) setRemove(null); }}>
         <p>The server stops indexing <code>{remove.path}</code>. Its files stay on disk.</p>
         {error && <p role="alert" className="error">{error}</p>}
-        <div className="action-row">
+        <ModalFooter>
           <Button variant="secondary" disabled={busy} onClick={() => void changeFolder('DELETE', remove.id)}>Remove folder</Button>
           <Button variant="ghost" disabled={busy} onClick={() => setRemove(null)}>Cancel</Button>
-        </div>
+        </ModalFooter>
       </Modal>}
       {routing && <Modal title="Set intake target" onClose={() => { if (!busy) setRouting(null); }}>
-        <form onSubmit={saveTarget}>
+        <form id={targetForm} onSubmit={saveTarget}>
           <p className="m-0 text-sm text-muted">{routing.name || routing.path}</p>
           <Select label="Target library" value={targetRoot} onChange={setTargetRoot} disabled={busy}
             options={[{ value: '', label: 'None' }, ...folders.filter(folder => folder.kind !== 'import').map(folder => ({
@@ -179,10 +181,10 @@ export function LibrarySettings({ folders, onChange, onSignedOut }: {
               description: folder.id === routing.id ? 'Same folder · File confirmation publishes to Library' : undefined,
             }))]} />
           {error && <p role="alert" className="error">{error}</p>}
-          <div className="action-row">
-            <Button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save target'}</Button>
+          <ModalFooter>
+            <Button type="submit" form={targetForm} disabled={busy}>{busy ? 'Saving…' : 'Save target'}</Button>
             <Button variant="secondary" disabled={busy} onClick={() => setRouting(null)}>Cancel</Button>
-          </div>
+          </ModalFooter>
         </form>
       </Modal>}
       {naming && <IntakeNamingEditor rootId={naming.id} title={naming.name || naming.path}

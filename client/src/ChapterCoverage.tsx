@@ -1,12 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
-import { Button } from './ui';
+import { Button, ModalFooter } from './ui';
 
 export function ChapterCoverage({ url, contentId, volumeHint, chapterHint, onSaved, onSignedOut, published = false }: {
   url: string; contentId: string; volumeHint: string | null; chapterHint: string | null; onSaved: () => void; onSignedOut: () => void;
   published?: boolean;
 }) {
+  const formId = useId();
   const [start, setStart] = useState<{ volume: string; chapters: string; source?: string } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -57,12 +58,14 @@ export function ChapterCoverage({ url, contentId, volumeHint, chapterHint, onSav
   return (
     <div className="grid gap-3">
       {!start && !error && <p role="status">Loading chapter coverage…</p>}
-      {start && <form onSubmit={save} className="max-w-2xl">
+      {start && <form id={formId} onSubmit={save} className="max-w-2xl">
         <label className="grid gap-1">Volume label (optional)<input name="volume" maxLength={13} defaultValue={start.volume} /></label>
         <label className="grid gap-1">Chapters in this file<input name="chapters" maxLength={6000} defaultValue={start.chapters} placeholder="1-12, 5.5" /></label>
         {start.source && <p className="m-0 text-sm text-muted">Detected from {start.source === 'archive' ? 'chapter folders in the archive' : 'the chapter range in the filename'}.</p>}
         <p className="m-0 text-sm text-muted">Enter a volume alone for a whole volume, or list chapters and ranges like 1-12 separated by commas. Clear both fields to restore detected coverage.</p>
-        <Button type="submit" disabled={busy} className="justify-self-start">Save coverage</Button>
+        <ModalFooter>
+          <Button type="submit" form={formId} disabled={busy}>Save coverage</Button>
+        </ModalFooter>
       </form>}
       {saved && <p role="status" className="m-0 text-positive">Chapter coverage saved.</p>}
       {error && <p role="alert" className="m-0 text-danger">{error}</p>}

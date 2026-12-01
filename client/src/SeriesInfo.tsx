@@ -17,7 +17,7 @@ import type { SeriesTag, TagDraft } from './SeriesTags';
 import { SummaryEditor, summaryStyle } from './SummaryEditor';
 import { formatSummary } from './summaryMarkup';
 import { useToast } from './Toast';
-import { ActionLink, Button, Modal, SearchField, SectionHeader } from './ui';
+import { ActionLink, Button, Modal, ModalFooter, SearchField, SectionHeader } from './ui';
 
 type BookKind = 'manga' | 'doujin';
 export type ReviewedFile = { fileId: string; contentId: string };
@@ -168,6 +168,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
 }) {
   const { title } = context;
   const titleId = useId();
+  const formId = useId();
   const [fields, setFields] = useState(() => metadataFields(metadata, title));
   const [hasKind, setHasKind] = useState(metadata !== null);
   const [draftLink, setDraftLink] = useState<Metadata | undefined>(() => linkSuggestion ? suggestion : undefined);
@@ -280,7 +281,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
   }
 
   return <>
-    <form onSubmit={handleSave} className="grid gap-3">
+    <form id={formId} onSubmit={handleSave} className="grid gap-3">
       <div className="grid gap-1">
         <label htmlFor={titleId}>Series title</label>
         <div className="flex min-w-0 gap-1.5">
@@ -331,14 +332,14 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
           allowUpload={!!metadata && !removeMatch && (!match || match.providerId === linked?.providerId)}
           onSaved={context.onCoverSaved ?? context.onChange} />}
       </details>
-      <footer className="action-row justify-end border-t border-line pt-3">
+      <ModalFooter>
         {sourceId && <>
           <Button variant="secondary" disabled={busy} onClick={() => void applyProvider('tags')}>Use AniList tags</Button>
           <Button variant="secondary" disabled={busy} onClick={() => void applyProvider('fill')}>Fill missing from AniList</Button>
           <Button variant="secondary" disabled={busy} onClick={() => void applyProvider('replace')}>Replace from AniList</Button>
         </>}
-        <Button type="submit" icon={Save} disabled={busy}>Save details</Button>
-      </footer>
+        <Button type="submit" form={formId} icon={Save} disabled={busy}>Save details</Button>
+      </ModalFooter>
     </form>
     {searchTitle !== null && <Modal title="Find on AniList" wide onClose={() => setSearchTitle(null)}>
       <AniListSearch {...context} lookupTitle={searchTitle} onPick={stageMatch} autoSearch />
