@@ -1,7 +1,8 @@
-import { Check, ExternalLink, RefreshCw } from 'lucide-react';
+import { Check, ExternalLink, Eye, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { AniListComparison } from './AniListComparison';
+import { AniListCandidateReview } from './AniListCandidateReview';
+import type { CandidateReview } from './AniListCandidateReview';
 import { coverForMatch } from './SeriesCoverPicker';
 import type { CoverChoice } from './SeriesCoverPicker';
 import { getCsrfToken } from './api';
@@ -133,23 +134,23 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
 }) {
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<QueueRow | null>(null);
-  const [comparison, setComparison] = useState<Proposal | null>(null);
+  const [candidateReview, setCandidateReview] = useState<CandidateReview | null>(null);
   const [coverDraft, setCoverDraft] = useState<CoverChoice>();
   const draft = { coverDraft, onCoverDraftChange: setCoverDraft };
   const [error, setError] = useState('');
   const exact = item.candidates?.filter(candidate => candidate.matchingTitle !== null) ?? [];
   const suggestion = exact.length === 1 ? exact[0] : undefined;
 
-  async function confirm(proposal: Proposal, snapshot: QueueRow = item, cover = coverDraft) {
+  async function confirm(candidate: Metadata, snapshot: QueueRow = item, cover = coverDraft) {
     setBusy(true);
     setError('');
     try {
       const saved = await post<Metadata>(`${endpoint}/${snapshot.rootId}/${snapshot.seriesKey}`,
-        { revision: snapshot.revision, providerId: proposal.match.providerId, reviewFiles: snapshot.reviewFiles,
-          cover: coverForMatch(cover, proposal.match.providerId) }, onSignedOut);
+        { revision: snapshot.revision, providerId: candidate.providerId, reviewFiles: snapshot.reviewFiles,
+          cover: coverForMatch(cover, candidate.providerId) }, onSignedOut);
       if (saved) {
         setReview(null);
-        setComparison(null);
+        setCandidateReview(null);
         setCoverDraft(undefined);
         onSaved();
       }
@@ -180,7 +181,7 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
       {!item.conflictingMetadata && suggestion && <div className="justify-self-end"><ProposalSummary proposal={suggestion} /></div>}
       <div className="action-row justify-end">
         {!item.conflictingMetadata && suggestion && <Button variant="primary" icon={Check} disabled={busy}
-          onClick={() => void confirm(suggestion)}>Confirm match</Button>}
+          onClick={() => void confirm(suggestion.match)}>Confirm match</Button>}
         {!item.conflictingMetadata && !!item.candidates?.length && (item.candidates.length > 1 || !suggestion) &&
           <Button variant="secondary" disabled={busy} onClick={() => setReview(item)}>Review matches ({item.candidates.length})</Button>}
         <AniListSearchAction {...draft} rootId={item.rootId} seriesKey={item.seriesKey} title={item.title} lookupTitle={item.lookupTitle} reviewFiles={item.reviewFiles}
@@ -192,17 +193,22 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
     {review && <Modal title={`AniList matches for ${review.title}`} wide onClose={() => { if (!busy) setReview(null); }}>
       {error && <p role="alert" className="text-danger">{error}</p>}
       <ul className="m-0 list-none divide-y divide-line p-0" role="list">
-        {review.candidates?.map(proposal => <li key={proposal.match.providerId} className="flex flex-wrap items-center justify-between gap-2 py-3">
+        {review.candidates?.map((proposal, index) => <li key={proposal.match.providerId} className="flex flex-wrap items-center justify-between gap-2 py-3">
           <ProposalSummary proposal={proposal} />
           <div className="action-row ml-auto justify-end">
-            <Button variant="secondary" disabled={busy} onClick={() => setComparison(proposal)}>Compare</Button>
-            <Button variant="secondary" icon={Check} disabled={busy} onClick={() => void confirm(proposal, review)}>Choose match</Button>
+            <Button variant="secondary" icon={Eye} className="size-11 px-0 py-0"
+              aria-label={`View details for ${proposal.match.title}`} title="View AniList details"
+              disabled={busy} onClick={() => setCandidateReview({ index, view: 'details' })} />
+            <Button variant="secondary" disabled={busy} onClick={() => setCandidateReview({ index, view: 'compare' })}>Compare</Button>
+            <Button variant="secondary" icon={Check} disabled={busy} onClick={() => void confirm(proposal.match, review)}>Choose match</Button>
           </div>
         </li>)}
       </ul>
     </Modal>}
-    {review && comparison && <AniListComparison {...draft} stage onChange={onSaved} rootId={review.rootId} seriesKey={review.seriesKey} title={review.title}
-      candidate={comparison.match} onSignedOut={onSignedOut} onClose={() => setComparison(null)} onConfirm={cover => confirm(comparison, review, cover)} />}
+    {review?.candidates && candidateReview && <AniListCandidateReview {...draft} stage onChange={onSaved}
+      rootId={review.rootId} seriesKey={review.seriesKey} title={review.title}
+      matches={review.candidates.map(proposal => proposal.match)} review={candidateReview} onSignedOut={onSignedOut}
+      onClose={() => setCandidateReview(null)} onConfirm={(candidate, cover) => confirm(candidate, review, cover)} />}
   </li>;
 }
 

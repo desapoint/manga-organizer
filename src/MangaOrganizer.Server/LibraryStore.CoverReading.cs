@@ -83,18 +83,24 @@ internal sealed partial class LibraryStore
         var continuing = publicationStatus?.Trim().Replace(' ', '_').ToUpperInvariant()
             is "RELEASING" or "CURRENTLY_RELEASING" or "ONGOING" or "CONTINUING" or "HIATUS";
         var readAll = counts.Total > 0 && counts.Read == counts.Total;
-        var knownTotal = unit == "chapters" && totalChapters > 0 || unit == "volumes" && totalVolumes > 0;
-        var status = !started ? "unstarted"
-            : continuing ? readAll && knownTotal ? "waiting" : "reading"
+        var status = !started ? "unstarted" : continuing
+            ? ReadLocalReleasesComplete(command, root, totalChapters) ? "waiting" : "reading"
             : readAll ? "completed" : "reading";
         return new(status, unit, counts.Read, counts.Total);
     }
 
+    private static void BindCoverChapterCatalog(SqliteCommand command, Guid root, int released)
+    {
+        if (!command.Parameters.Contains("$released"))
+        {
+            AddWorkKey(command, root);
+            command.Parameters.AddWithValue("$released", released);
+        }
+    }
+
     private static (long Read, long Total) ReadChapterProgress(SqliteCommand command, Guid root, int released)
     {
-        AddWorkKey(command, root);
-        // Include tracked chapters without materializing every missing released chapter.
-        command.Parameters.AddWithValue("$released", released);
+        BindCoverChapterCatalog(command, root, released);
         command.CommandText = ChapterCatalog(true, progressOnly: true) + """
             SELECT CASE WHEN $totalChapters > 0 THEN COUNT(DISTINCT CASE WHEN completed
                         AND CAST(CAST(chapter AS INTEGER) AS TEXT) = chapter
@@ -105,6 +111,27 @@ internal sealed partial class LibraryStore
         using var rows = command.ExecuteReader();
         rows.Read();
         return (rows.GetInt64(0), released > 0 ? released : rows.GetInt64(1));
+    }
+
+    private static bool ReadLocalReleasesComplete(SqliteCommand command, Guid root, int released)
+    {
+        BindCoverChapterCatalog(command, root, released);
+        command.CommandText = ChapterCatalog(true, progressOnly: true, includeManualCompletion: true) + $$"""
+            , local_files AS (
+                SELECT DISTINCT f.content_id FROM library_file f
+                WHERE f.root_id = $root AND {{GroupSeriesKeys}}{{SeriesVisibility(true)}}
+            )
+            SELECT EXISTS (SELECT 1 FROM local_files) AND NOT EXISTS (
+                SELECT 1 FROM local_files file
+                LEFT JOIN reading_progress progress ON progress.content_id = file.content_id AND progress.owner_id = $owner
+                WHERE (NOT COALESCE(progress.completed, 0)
+                    AND NOT EXISTS (SELECT 1 FROM coverage c WHERE c.content_id = file.content_id))
+                    OR EXISTS (
+                        SELECT 1 FROM coverage c JOIN catalog chapter ON chapter.volume = c.volume AND chapter.chapter = c.chapter
+                        WHERE c.content_id = file.content_id AND NOT COALESCE(chapter.manual_completed, progress.completed, 0))
+            );
+            """;
+        return (long)command.ExecuteScalar()! != 0;
     }
 
     private static (long, long) ReadVolumeProgress(SqliteCommand command, int released)

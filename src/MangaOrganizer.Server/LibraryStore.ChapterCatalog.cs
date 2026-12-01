@@ -22,7 +22,17 @@ internal sealed partial class LibraryStore
         UNION ALL SELECT value + 1 FROM numbers WHERE value < $released
         """;
 
-    private static string ChapterCatalog(bool published, bool progressOnly = false) => "WITH RECURSIVE coverage AS MATERIALIZED (" + ScopedGroupCoverage(published)
+    private const string ChapterCompletionOverride = $$"""
+        COALESCE(status.completed, local.completed, unnumbered.completed, old_number.completed, (
+            SELECT MAX(related.completed) FROM chapter_completion related
+            WHERE related.owner_id = $owner AND related.work_key IN ({{GroupWorkKeys}})
+                AND related.chapter = label.chapter
+                AND (related.volume = label.volume OR n.occurrences = 1 AND related.volume = '')
+        ))
+        """;
+
+    private static string ChapterCatalog(bool published, bool progressOnly = false, bool includeManualCompletion = false) =>
+        "WITH RECURSIVE coverage AS MATERIALIZED (" + ScopedGroupCoverage(published)
         + "), readable_files AS (" + ReadableGroupFiles + SeriesVisibility(published) + $$"""
         ), readable AS (SELECT DISTINCT content_id FROM readable_files),
         volume_archives AS (
@@ -47,13 +57,8 @@ internal sealed partial class LibraryStore
         catalog AS (
             SELECT label.volume, label.chapter, COUNT(readable.content_id) AS readable_count, MIN(readable.content_id) AS content_id,
                 COUNT(c.content_id) = 0 AS missing,
-                COALESCE(status.completed, local.completed, unnumbered.completed, old_number.completed, (
-                    SELECT MAX(related.completed) FROM chapter_completion related
-                    WHERE related.owner_id = $owner AND related.work_key IN (
-            {{GroupWorkKeys}}
-                    ) AND related.chapter = label.chapter
-                        AND (related.volume = label.volume OR n.occurrences = 1 AND related.volume = '')
-                ), MAX(COALESCE(p.completed, 0))) AS completed,
+                COALESCE({{ChapterCompletionOverride}}, MAX(COALESCE(p.completed, 0))) AS completed,
+                {{(includeManualCompletion ? ChapterCompletionOverride + " AS manual_completed," : "")}}
                 MAX(CASE WHEN readable.content_id = COALESCE(pref.content_id, local_pref.content_id, (
                     SELECT MIN(other.content_id) FROM preferred_chapter_release other
                     WHERE other.owner_id = $owner AND other.work_key IN (

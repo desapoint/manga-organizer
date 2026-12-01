@@ -1,7 +1,8 @@
 import { ExternalLink, Eye, EyeOff, Link2, Search, Save, Undo2, Unlink2 } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import { AniListComparison } from './AniListComparison';
+import { AniListCandidateReview } from './AniListCandidateReview';
+import type { CandidateReview } from './AniListCandidateReview';
 import { ChapterMappingEditor } from './ChapterMappingEditor';
 import type { ComparisonFile } from './AniListComparison';
 import { getCsrfToken } from './api';
@@ -488,7 +489,7 @@ function AniListSearch({ onPick, onReview, onAssigningChange, lookupTitle, autoS
   const [matches, setMatches] = useState<Metadata[] | null>(null);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState<{ id: number; action: 'choose' | 'review' } | null>(null);
-  const [comparison, setComparison] = useState<Metadata | null>(null);
+  const [candidateReview, setCandidateReview] = useState<CandidateReview | null>(null);
   const notify = useToast();
 
   useEffect(() => {
@@ -561,7 +562,7 @@ function AniListSearch({ onPick, onReview, onAssigningChange, lookupTitle, autoS
       </form>
       {matches?.length === 0 && <p className="m-0 text-sm text-muted">No matching metadata found.</p>}
       {!!matches?.length && <ul className="m-0 grid list-none gap-2 p-0" role="list" aria-label="Metadata results">
-        {matches.map(candidate => <li key={candidate.providerId} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line p-3">
+        {matches.map((candidate, index) => <li key={candidate.providerId} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line p-3">
           <div className="flex min-w-0 flex-[1_1_14rem] items-center gap-3">
             <div className="shrink-0">
               <ProviderCoverPreview src={candidate.providerDetails?.coverUrl ?? undefined} title={candidate.title}
@@ -574,14 +575,14 @@ function AniListSearch({ onPick, onReview, onAssigningChange, lookupTitle, autoS
                 {alternateTitles(candidate).slice(0, 2).join(' · ')}
                 {alternateTitles(candidate).length > 2 && ` · +${alternateTitles(candidate).length - 2} more`}
               </span>}
-              <span className="text-sm text-muted">
-                {[publicationType(candidate), candidate.providerDetails && publicationYears(candidate.providerDetails),
-                  candidate.status?.toLowerCase().replaceAll('_', ' ')].filter(Boolean).join(' · ')}
-              </span>
+              <span className="text-sm text-muted">{publicationSummary(candidate)}</span>
             </div>
           </div>
           <div className="action-row">
-            <Button variant="secondary" disabled={saving !== null} onClick={() => setComparison(candidate)}>Compare</Button>
+            <Button variant="secondary" icon={Eye} className="size-11 px-0 py-0"
+              aria-label={`View details for ${candidate.title}`} title="View AniList details"
+              disabled={saving !== null} onClick={() => setCandidateReview({ index, view: 'details' })} />
+            <Button variant="secondary" disabled={saving !== null} onClick={() => setCandidateReview({ index, view: 'compare' })}>Compare</Button>
             {candidate.providerUrl && <ActionLink variant="ghost" icon={ExternalLink} href={candidate.providerUrl} target="_blank" rel="noreferrer">
               Open in AniList
             </ActionLink>}
@@ -594,17 +595,22 @@ function AniListSearch({ onPick, onReview, onAssigningChange, lookupTitle, autoS
           </div>
         </li>)}
       </ul>}
-      {comparison && <AniListComparison {...props} stage={!!onPick}
-        onChange={props.onCoverSaved ?? onChange} candidate={comparison} onClose={() => setComparison(null)}
+      {candidateReview && matches && <AniListCandidateReview {...props} stage={!!onPick}
+        onChange={props.onCoverSaved ?? onChange} matches={matches} review={candidateReview} onClose={() => setCandidateReview(null)}
         confirmLabel={onPick ? 'Select match' : 'Confirm match'}
-        onConfirm={cover => {
-          if (!onPick) return choose(comparison, cover);
+        onConfirm={(candidate, cover) => {
+          if (!onPick) return choose(candidate, cover);
           if (cover) props.onCoverDraftChange?.(cover);
-          onPick(comparison);
-          setComparison(null);
+          onPick(candidate);
+          setCandidateReview(null);
         }} />}
     </div>
   );
+}
+
+export function publicationSummary(metadata: Metadata) {
+  return [publicationType(metadata), metadata.providerDetails && publicationYears(metadata.providerDetails),
+    metadata.status?.toLowerCase().replaceAll('_', ' ')].filter(Boolean).join(' · ');
 }
 
 export function MetadataStatus({ metadata, showProviderLink = false }: { metadata: Metadata; showProviderLink?: boolean }) {
