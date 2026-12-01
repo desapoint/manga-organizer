@@ -13,6 +13,21 @@
           "SQLitePCLRaw.core": "2.1.13"
         }
       },
+      "PhotoSauce.MagicScaler": {
+        "type": "Direct",
+        "requested": "[0.15.0, )",
+        "resolved": "0.15.0",
+        "contentHash": "ajPOdS5wGIZrHGT0NHvmmrQ7sJb0Vp+Ex3JauD7Ru+U+F+N7tTYRVDcvXW2ER56MLzC+VSqK3KjRn4Sntkf3vA=="
+      },
+      "PhotoSauce.NativeCodecs.Libjxl": {
+        "type": "Direct",
+        "requested": "[0.12.0-preview1, )",
+        "resolved": "0.12.0-preview1",
+        "contentHash": "w+YORxem0a8uXiayrWcEferrTEDobYvOtZPGIcK1W5Bs+8CX291n1njjdWM3CH3FWZzNWvbRPuj6ZtEXyNRe5w==",
+        "dependencies": {
+          "PhotoSauce.MagicScaler": "[0.15.0]"
+        }
+      },
       "SharpCompress": {
         "type": "Direct",
         "requested": "[1.0.0, )",
@@ -82,6 +97,15 @@
       }
     },
     "net10.0/linux-arm64": {
+      "PhotoSauce.NativeCodecs.Libjxl": {
+        "type": "Direct",
+        "requested": "[0.12.0-preview1, )",
+        "resolved": "0.12.0-preview1",
+        "contentHash": "w+YORxem0a8uXiayrWcEferrTEDobYvOtZPGIcK1W5Bs+8CX291n1njjdWM3CH3FWZzNWvbRPuj6ZtEXyNRe5w==",
+        "dependencies": {
+          "PhotoSauce.MagicScaler": "[0.15.0]"
+        }
+      },
       "SkiaSharp.NativeAssets.Linux.NoDependencies": {
         "type": "Direct",
         "requested": "[4.157.0, )",
@@ -105,6 +129,15 @@
       }
     },
     "net10.0/linux-x64": {
+      "PhotoSauce.NativeCodecs.Libjxl": {
+        "type": "Direct",
+        "requested": "[0.12.0-preview1, )",
+        "resolved": "0.12.0-preview1",
+        "contentHash": "w+YORxem0a8uXiayrWcEferrTEDobYvOtZPGIcK1W5Bs+8CX291n1njjdWM3CH3FWZzNWvbRPuj6ZtEXyNRe5w==",
+        "dependencies": {
+          "PhotoSauce.MagicScaler": "[0.15.0]"
+        }
+      },
       "SkiaSharp.NativeAssets.Linux.NoDependencies": {
         "type": "Direct",
         "requested": "[4.157.0, )",
@@ -128,6 +161,15 @@
       }
     },
     "net10.0/win-x64": {
+      "PhotoSauce.NativeCodecs.Libjxl": {
+        "type": "Direct",
+        "requested": "[0.12.0-preview1, )",
+        "resolved": "0.12.0-preview1",
+        "contentHash": "w+YORxem0a8uXiayrWcEferrTEDobYvOtZPGIcK1W5Bs+8CX291n1njjdWM3CH3FWZzNWvbRPuj6ZtEXyNRe5w==",
+        "dependencies": {
+          "PhotoSauce.MagicScaler": "[0.15.0]"
+        }
+      },
       "SkiaSharp.NativeAssets.Linux.NoDependencies": {
         "type": "Direct",
         "requested": "[4.157.0, )",

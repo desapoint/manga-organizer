@@ -17,7 +17,7 @@ import type { SeriesTag, TagDraft } from './SeriesTags';
 import { SummaryEditor, summaryStyle } from './SummaryEditor';
 import { formatSummary } from './summaryMarkup';
 import { useToast } from './Toast';
-import { ActionLink, Button, Modal, SearchField, SectionHeader } from './ui';
+import { ActionLink, Button, Modal, ModalFooter, SearchField, SectionHeader } from './ui';
 
 type BookKind = 'manga' | 'doujin';
 export type ReviewedFile = { fileId: string; contentId: string };
@@ -168,6 +168,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
 }) {
   const { title } = context;
   const titleId = useId();
+  const formId = useId();
   const [fields, setFields] = useState(() => metadataFields(metadata, title));
   const [hasKind, setHasKind] = useState(metadata !== null);
   const [draftLink, setDraftLink] = useState<Metadata | undefined>(() => linkSuggestion ? suggestion : undefined);
@@ -280,7 +281,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
   }
 
   return <>
-    <form onSubmit={handleSave} className="grid gap-3">
+    <form id={formId} onSubmit={handleSave} className="grid gap-3">
       <div className="grid gap-1">
         <label htmlFor={titleId}>Series title</label>
         <div className="flex min-w-0 gap-1.5">
@@ -331,14 +332,14 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
           allowUpload={!!metadata && !removeMatch && (!match || match.providerId === linked?.providerId)}
           onSaved={context.onCoverSaved ?? context.onChange} />}
       </details>
-      <footer className="action-row justify-end border-t border-line pt-3">
+      <ModalFooter>
         {sourceId && <>
           <Button variant="secondary" disabled={busy} onClick={() => void applyProvider('tags')}>Use AniList tags</Button>
           <Button variant="secondary" disabled={busy} onClick={() => void applyProvider('fill')}>Fill missing from AniList</Button>
           <Button variant="secondary" disabled={busy} onClick={() => void applyProvider('replace')}>Replace from AniList</Button>
         </>}
-        <Button type="submit" icon={Save} disabled={busy}>Save details</Button>
-      </footer>
+        <Button type="submit" form={formId} icon={Save} disabled={busy}>Save details</Button>
+      </ModalFooter>
     </form>
     {searchTitle !== null && <Modal title="Find on AniList" wide onClose={() => setSearchTitle(null)}>
       <AniListSearch {...context} lookupTitle={searchTitle} onPick={stageMatch} autoSearch />
@@ -397,23 +398,24 @@ export function MetadataDialogAction({ actionLabel = 'Edit metadata', ...props }
   </>;
 }
 
-function MetadataDraftDialog({ onClose, suggestion, linkSuggestion, ...props }: EditorProps & {
+export function MetadataDraftDialog({ onClose, suggestion, linkSuggestion, ...props }: EditorProps & {
   onClose: () => void; suggestion?: Metadata; linkSuggestion?: boolean;
 }) {
   const notify = useToast();
+  const cover = useCoverReview(props);
   async function loadProvider(id: number) {
     const response = await fetch(metadataUrl(props) + '/metadata/anilist/' + id);
     return metadataResponse(response, props.onSignedOut, 'Could not load AniList metadata.');
   }
 
   return <Modal title="Edit series metadata" wide onClose={onClose}>
-    <SeriesMetadataForm context={props} metadata={props.metadata} suggestion={suggestion} linkSuggestion={linkSuggestion} loadProvider={loadProvider}
+    <SeriesMetadataForm context={{ ...props, ...cover }} metadata={props.metadata} suggestion={suggestion} linkSuggestion={linkSuggestion} loadProvider={loadProvider}
       save={async values => {
         const saved = await saveMetadata(props, values);
         const linked = saved.providerId && saved.providerId !== props.metadata?.providerId;
         notify('success', linked ? `Linked ${saved.title} to AniList.` : 'Series metadata saved.',
           props.intake ? linkedSeriesAction(props.rootId, props.seriesKey) : undefined);
-        props.onCoverDraftChange?.(undefined);
+        cover.onCoverDraftChange(undefined);
         onClose();
         props.onChange();
       }} />
@@ -426,21 +428,30 @@ export function AniListSearchAction({ iconOnly, disabled, onAssigningChange, ...
   iconOnly?: boolean; disabled?: boolean; onAssigningChange?: (assigning: boolean) => void;
 }) {
   const [search, setSearch] = useState<AniListSearchProps | null>(null);
-  const cover = useCoverReview(props);
   const [assigning, setAssigning] = useState(false);
-  const [draft, setDraft] = useState<(AniListSearchProps & { metadata: Metadata | null; suggestion: Metadata }) | null>(null);
 
   return <>
     <Button variant="ghost" icon={Search} aria-label="Find on AniList" title="Find on AniList" disabled={disabled || assigning}
       className={iconOnly ? 'size-11 px-0 py-0' : undefined}
-      onClick={() => { if (!props.onCoverDraftChange) cover.onCoverDraftChange(undefined); setSearch(props); }}>{!iconOnly && 'Find on AniList'}</Button>
-    {search && <Modal title="Find on AniList" wide onClose={() => { if (!assigning) setSearch(null); }}>
-      <AniListSearch {...search} {...cover} onCoverSaved={props.onChange} onChange={() => { setSearch(null); props.onChange(); }}
-        onAssigningChange={value => { setAssigning(value); onAssigningChange?.(value); }}
-        onReview={(metadata, suggestion) => { setSearch(null); setDraft({ ...search, metadata, suggestion }); }} />
-    </Modal>}
-    {draft && <MetadataDraftDialog {...draft} {...cover} linkSuggestion onClose={() => setDraft(null)} />}
+      onClick={() => setSearch(props)}>{!iconOnly && 'Find on AniList'}</Button>
+    {search && <AniListSearchDialog {...search} coverDraft={props.coverDraft} onCoverDraftChange={props.onCoverDraftChange}
+      onAssigningChange={value => { setAssigning(value); onAssigningChange?.(value); }} onClose={() => setSearch(null)} />}
   </>;
+}
+
+export function AniListSearchDialog({ onClose, onAssigningChange, ...props }: AniListSearchProps & {
+  onClose: () => void; onAssigningChange?: (assigning: boolean) => void;
+}) {
+  const cover = useCoverReview(props);
+  const [assigning, setAssigning] = useState(false);
+  const [draft, setDraft] = useState<{ metadata: Metadata | null; suggestion: Metadata } | null>(null);
+
+  if (draft) return <MetadataDraftDialog {...props} {...draft} {...cover} linkSuggestion onClose={onClose} />;
+  return <Modal title="Find on AniList" wide onClose={() => { if (!assigning) onClose(); }}>
+    <AniListSearch {...props} {...cover} onCoverSaved={props.onChange} onChange={() => { onClose(); props.onChange(); }}
+      onAssigningChange={value => { setAssigning(value); onAssigningChange?.(value); }}
+      onReview={(metadata, suggestion) => setDraft({ metadata, suggestion })} />
+  </Modal>;
 }
 
 function metadataUrl({ rootId, seriesKey }: Pick<EditorProps, 'rootId' | 'seriesKey'>) {
@@ -504,13 +515,13 @@ function AniListSearch({ onPick, onReview, onAssigningChange, lookupTitle, autoS
     return () => request.abort();
   }, [submitted, url, onSignedOut, notify]);
 
-  async function choose(candidate: Metadata) {
+  async function choose(candidate: Metadata, cover = props.coverDraft) {
     if (candidate.providerId === null || saving) return;
     setSaving({ id: candidate.providerId, action: 'choose' });
     onAssigningChange?.(true);
     try {
       const saved = await saveMetadata(props, { providerId: candidate.providerId, kind: candidate.kind,
-        cover: coverForMatch(props.coverDraft, candidate.providerId) });
+        cover: coverForMatch(cover, candidate.providerId) });
       notify('success', `Linked ${saved.title} to AniList.`,
         props.intake ? linkedSeriesAction(props.rootId, props.seriesKey) : undefined);
       props.onCoverDraftChange?.(undefined);
@@ -584,7 +595,14 @@ function AniListSearch({ onPick, onReview, onAssigningChange, lookupTitle, autoS
         </li>)}
       </ul>}
       {comparison && <AniListComparison {...props} stage={!!onPick}
-        onChange={props.onCoverSaved ?? onChange} candidate={comparison} onClose={() => setComparison(null)} />}
+        onChange={props.onCoverSaved ?? onChange} candidate={comparison} onClose={() => setComparison(null)}
+        confirmLabel={onPick ? 'Select match' : 'Confirm match'}
+        onConfirm={cover => {
+          if (!onPick) return choose(comparison, cover);
+          if (cover) props.onCoverDraftChange?.(cover);
+          onPick(comparison);
+          setComparison(null);
+        }} />}
     </div>
   );
 }

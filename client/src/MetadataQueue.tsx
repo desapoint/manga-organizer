@@ -140,15 +140,16 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
   const exact = item.candidates?.filter(candidate => candidate.matchingTitle !== null) ?? [];
   const suggestion = exact.length === 1 ? exact[0] : undefined;
 
-  async function confirm(proposal: Proposal, snapshot: QueueRow = item) {
+  async function confirm(proposal: Proposal, snapshot: QueueRow = item, cover = coverDraft) {
     setBusy(true);
     setError('');
     try {
       const saved = await post<Metadata>(`${endpoint}/${snapshot.rootId}/${snapshot.seriesKey}`,
         { revision: snapshot.revision, providerId: proposal.match.providerId, reviewFiles: snapshot.reviewFiles,
-          cover: coverForMatch(coverDraft, proposal.match.providerId) }, onSignedOut);
+          cover: coverForMatch(cover, proposal.match.providerId) }, onSignedOut);
       if (saved) {
         setReview(null);
+        setComparison(null);
         setCoverDraft(undefined);
         onSaved();
       }
@@ -201,7 +202,7 @@ function SuggestionRow({ item, version, folder, onSignedOut, onSaved }: {
       </ul>
     </Modal>}
     {review && comparison && <AniListComparison {...draft} stage onChange={onSaved} rootId={review.rootId} seriesKey={review.seriesKey} title={review.title}
-      candidate={comparison.match} onSignedOut={onSignedOut} onClose={() => setComparison(null)} />}
+      candidate={comparison.match} onSignedOut={onSignedOut} onClose={() => setComparison(null)} onConfirm={cover => confirm(comparison, review, cover)} />}
   </li>;
 }
 

@@ -11,7 +11,7 @@ from pathlib import Path
 import json
 import os
 import re
-from shutil import copytree
+from shutil import copytree, rmtree
 import socket
 import sqlite3
 import struct
@@ -229,6 +229,7 @@ def verify_web_setup(executable, fixture, media):
             ALTER TABLE library_file DROP COLUMN scan_chapters;
             ALTER TABLE library_file DROP COLUMN scan_chapter_source;
             ALTER TABLE library_file DROP COLUMN indexed_at;
+            ALTER TABLE library_settings DROP COLUMN cover_columns;
             ALTER TABLE library_root DROP COLUMN last_scan;
             DROP TABLE series_cover_preference;
             DROP TABLE series_release_metadata;
@@ -285,9 +286,11 @@ def verify_web_setup(executable, fixture, media):
         assert [configured["id"] for configured in browser.roots()] == [root["id"]]
         assert browser.roots()[0]["state"] == "interrupted"
         migrated = browser.files(root["id"], "?limit=100")
-        assert migrated == {"total": original["total"], "items": [
-            dict(row, contentId=None, sha256=None, indexedLocations=None) for row in original["items"]
-        ]}
+        assert migrated["total"] == original["total"]
+        for current, previous in zip(migrated["items"], original["items"], strict=True):
+            expected = dict(previous, contentId=None, sha256=None, indexedLocations=None)
+            expected.pop("pageCount", None)
+            assert current == expected, (current, expected)
         assert browser.series(root["id"], "?limit=100") == original_series
         dual = {"path": root["path"], "name": root["name"], "kind": "both"}
         saved = json.loads(browser.request(f"{LIBRARY_ROOTS}/{root['id']}", 200, method="PUT", token=browser.csrf(), body=dual))
@@ -344,6 +347,8 @@ def verify_folder_settings(owner, media):
     verify_live_scan(owner, shared["id"], media / "intake")
     verify_series_metadata(owner, shared["id"], media / "intake")
     verify_coverage_suggestions(owner, shared["id"], media / "intake")
+    verify_folder_chapters(owner, shared["id"], media / "intake")
+    verify_numbered_archive_pages(owner, shared["id"], media / "intake")
     owner.request(f"{LIBRARY_ROOTS}/{archive['id']}", 204, method="DELETE", token=owner.csrf())
     assert (media / "archive" / "Volume.epub").exists()
     assert (media / "intake" / "Unmatched.cbz").exists()
@@ -510,6 +515,83 @@ def verify_coverage_suggestions(owner, root, path):
     owner.request(url + "/file-coverage?published=true", 204, method="PUT", token=owner.csrf(), body={"changes": [change]})
     after = coverage(True, True)
     assert after["chapters"] == ["2"] and "suggestion" not in after
+
+
+def verify_folder_chapters(owner, root, path):
+    folder = path / "Numbered editions"
+    folder.mkdir()
+    names = [
+        ("[Studio (Artist)] Streaming Series (x3200) [Publisher].zip", "1"),
+        ("[Studio (Artist)] Streaming Series 2 (x3200) [Publisher].zip", "2"),
+        ("[Studio (Artist)] With Explicit First (x3200) [Publisher].zip", None),
+        ("[Studio (Artist)] With Explicit First 2 (x3200) [Publisher].zip", "2"),
+        ("[Studio (Artist)] With Explicit First Ch.01 (x3200) [Publisher].zip", "1"),
+        ("Unrelated Title 7.cbz", None),
+        ("Plain Release.cbz", "1"),
+        ("Plain Release 3.cbz", "3"),
+        ("Plain Release T.2.cbz", None),
+    ]
+    for name, _ in names:
+        (folder / name).write_bytes(name.encode("utf-8"))
+    (path / "Unrelated Title.cbz").write_bytes(b"A different folder")
+    owner.scan(root)
+    files = {row["relativePath"].split("/")[-1]: row for row in owner.files(root, "?search=Numbered+editions")["items"]}
+    for name, expected in names:
+        assert files[name]["chapter"] == expected, files[name]
+    assert files[names[0][0]]["seriesKey"] == files[names[1][0]]["seriesKey"]
+    assert files[names[8][0]]["volume"] == "2"
+    (folder / "Plain Release C.01.cbz").write_bytes(b"An explicitly numbered chapter 1")
+    owner.scan(root)
+    for row in owner.files(root, "?search=Plain+Release")["items"]:
+        if row["relativePath"].endswith("/Plain Release.cbz"):
+            assert row["chapter"] is None, row
+
+    (folder / "Plain Release C.01.cbz").unlink()
+    (file,) = owner.files(root, "?search=Plain+Release+3&includeCoverage=true")["items"]
+    change = {"fileId": file["id"], "contentId": file["contentId"], "seriesKey": file["seriesKey"],
+              "revision": file["coverage"]["revision"], "volume": "", "chapters": ["1"]}
+    owner.request(f"{LIBRARY_ROOTS}/{root}/file-coverage", 204, method="PUT", token=owner.csrf(), body={"changes": [change]})
+    owner.scan(root)
+    for row in owner.files(root, "?search=Plain+Release&includeCoverage=true")["items"]:
+        if row["relativePath"].endswith("/Plain Release.cbz"):
+            assert row["coverage"]["chapters"] == [], row
+        if row["relativePath"].endswith("/Plain Release 3.cbz"):
+            assert row["coverage"]["chapters"] == ["1"], row
+
+    rmtree(folder)
+    (path / "Unrelated Title.cbz").unlink()
+    owner.scan(root)
+
+
+def verify_numbered_archive_pages(owner, root, path):
+    # A synthetic solid blue 16 x 24 JPEG XL codestream.
+    jpeg_xl = b64decode("/woFwgATiAIAzAC1nyAAABUqo4wbvJzr+fJDh8W0jesMbbVtYQljs70wSEg4YoyLH24ODwBnADIUcQCoJAE=")
+    zero_png = synthetic_png(3, 24, 72, 23, 37)
+    page_one = synthetic_png(129, 34, 82, 21, 39)
+    cases = [("Numbered PNG", "png", zero_png), ("Numbered JPEG XL", "jxl", jpeg_xl)]
+    for title, extension, zero in cases:
+        with ZipFile(path / (title + ".cbz"), "w") as archive:
+            archive.writestr("001.png", page_one)
+            archive.writestr("000." + extension, zero)
+    owner.scan(root)
+    for title, extension, zero in cases:
+        (file,) = owner.files(root, "?" + urlencode({"search": title}))["items"]
+        before = (path / (title + ".cbz")).read_bytes()
+        reader = "/api/reader/" + file["contentId"]
+        cover = owner.request(f"{LIBRARY_ROOTS}/{root}/files/{file['id']}/cover", 200)
+        cover_type = owner.headers.get_content_type()
+        assert file["pageCount"] == json.loads(owner.request(reader, 200))["pageCount"] == 2
+        first = owner.request(reader + "/pages/0", 200)
+        first_type = owner.headers.get_content_type()
+        if extension == "jxl":
+            assert first_type == cover_type == "image/jpeg"
+            assert first == cover and first.startswith(b"\xff\xd8") and first.endswith(b"\xff\xd9")
+        else:
+            assert first == zero and cover_type == "image/webp" and webp_dimensions(cover) == (23, 37)
+        assert owner.request(reader + "/pages/1", 200) == page_one
+        assert (path / (title + ".cbz")).read_bytes() == before
+        (path / (title + ".cbz")).unlink()
+    owner.scan(root)
 
 
 def synthetic_png(red, green, blue, width=12, height=18):
@@ -1587,6 +1669,8 @@ def verify_series_inventory_defaults(owner, root, path):
     assert details("Elm Shelf", 5, 5)["defaultInventoryView"] == "chapters"
     assert details("Fir Shelf", 10)["defaultInventoryView"] == "chapters"
     assert details("Maple Shelf", 10, 2)["defaultInventoryView"] == "files"
+    reading = owner.series(root, "?view=library&includeReading=true&search=Birch+Shelf")["items"][0]["readingProgress"]
+    assert reading == {"status": "unstarted", "unit": "volumes", "read": 0, "total": 2}
     for file in folder.iterdir():
         file.unlink()
     folder.rmdir()

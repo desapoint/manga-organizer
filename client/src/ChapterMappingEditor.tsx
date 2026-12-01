@@ -21,11 +21,11 @@ export function ChapterMappingEditor(props: Props) {
   const [open, setOpen] = useState(false);
   return <>
     <Button variant="secondary" onClick={() => setOpen(true)}>Chapter mappings</Button>
-    {open && <MappingDialog {...props} onClose={() => setOpen(false)} />}
+    {open && <ChapterMappingDialog {...props} onClose={() => setOpen(false)} />}
   </>;
 }
 
-function MappingDialog({ rootId, seriesKey, published, version, onSignedOut, onClose }: Props & { onClose: () => void }) {
+export function ChapterMappingDialog({ rootId, seriesKey, published, version, onSignedOut, onClose }: Props & { onClose: () => void }) {
   const [revision, setRevision] = useState(0);
   const [reference, setReference] = useState<Chapter | null>(null);
   const [releases, setReleases] = useState<Chapter | null>(null);

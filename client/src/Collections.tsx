@@ -5,7 +5,7 @@ import type { Series } from './CatalogInventory';
 import { COLLECTIONS_URL, CollectionForm, collectionRequest, useTagNames } from './CollectionControls';
 import type { Collection } from './CollectionControls';
 import { Select } from './Select';
-import { Button, Modal } from './ui';
+import { Button, Modal, ModalFooter } from './ui';
 
 function CollectionSeries({ collection, version, onSignedOut }: {
   collection: Collection; version: string; onSignedOut: () => void;
@@ -96,10 +96,10 @@ export function Collections({ version, onSignedOut }: { version: string; onSigne
     {confirm && <Modal title="Remove collection" onClose={() => { if (!busy) setConfirm(null); }}>
       <p className="wrap-anywhere">Remove {confirm.name} from Collections? Its series and files remain in your library.</p>
       {error && <p role="alert" className="text-danger">{error}</p>}
-      <div className="action-row">
+      <ModalFooter>
         <Button variant="secondary" disabled={busy} onClick={() => void remove(confirm)}>Remove collection</Button>
         <Button variant="ghost" disabled={busy} onClick={() => setConfirm(null)}>Cancel</Button>
-      </div>
+      </ModalFooter>
     </Modal>}
   </div>;
 }

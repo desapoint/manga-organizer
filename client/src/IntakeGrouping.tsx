@@ -1,5 +1,5 @@
 import { Group } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import type { Series } from './CatalogInventory';
@@ -7,7 +7,7 @@ import { ROOTS_URL } from './library';
 import { Select } from './Select';
 import { draftForTags, SeriesTagFields, tagsFromDraft } from './SeriesTags';
 import { useToast } from './Toast';
-import { Button, Modal } from './ui';
+import { Button, Modal, ModalFooter } from './ui';
 
 const kinds = [{ value: 'manga', label: 'Manga' }, { value: 'doujin', label: 'Doujin' }] as const;
 
@@ -18,6 +18,7 @@ export function IntakeGroupingDialog({ rootId, series, onClose, onSaved, onSigne
   onSaved: () => void;
   onSignedOut: () => void;
 }) {
+  const formId = useId();
   const [title, setTitle] = useState('');
   const [kind, setKind] = useState<'manga' | 'doujin'>('manga');
   const [confirm, setConfirm] = useState(false);
@@ -53,9 +54,9 @@ export function IntakeGroupingDialog({ rootId, series, onClose, onSaved, onSigne
   }
 
   return <Modal title="Group selected entries" onClose={() => { if (!busy) onClose(); }}>
-    <form className="grid min-w-0 gap-3" onSubmit={submit}>
+    <form id={formId} className="grid min-w-0 gap-3" onSubmit={submit}>
       <p className="m-0 text-sm text-muted">Group all files in the selected entries.</p>
-      <ul aria-label="Selected entries" className="m-0 max-h-44 overflow-auto rounded-lg border border-line px-6 py-2 text-sm text-muted">
+      <ul aria-label="Selected entries" className="m-0 rounded-lg border border-line px-6 py-2 text-sm text-muted">
         {series.map(item => <li key={item.key} className="wrap-anywhere">{item.title}</li>)}
       </ul>
       {saved.length > 1 ? <p role="alert" className="m-0 text-sm text-danger">
@@ -72,9 +73,11 @@ export function IntakeGroupingDialog({ rootId, series, onClose, onSaved, onSigne
           <SeriesTagFields draft={tags} onChange={setTags} disabled={busy} />
         </>}
         {!target && <p className="m-0 text-sm text-muted">You can link the grouped series to AniList from its Import row.</p>}
-        <Button type="submit" icon={Group} className="justify-self-start" disabled={busy || (!target && !title.trim())}>
-          {busy ? 'Grouping…' : 'Group selected'}
-        </Button>
+        <ModalFooter>
+          <Button type="submit" form={formId} icon={Group} disabled={busy || (!target && !title.trim())}>
+            {busy ? 'Grouping…' : 'Group selected'}
+          </Button>
+        </ModalFooter>
       </>}
     </form>
   </Modal>;

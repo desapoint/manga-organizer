@@ -1,10 +1,10 @@
 import { Plus, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import { Select } from './Select';
 import { TagPicker } from './TagPicker';
-import { Button, Modal, SearchField } from './ui';
+import { Button, Modal, ModalFooter, SearchField } from './ui';
 
 export const COLLECTIONS_URL = '/api/library/collections';
 export type TagRules = { includeTags: string[]; excludeTags: string[] };
@@ -75,6 +75,7 @@ export function CollectionForm({ initial, preset, tags, onSaved, onCancel, onSig
   initial?: Collection; preset?: CollectionFilters; tags: string[]; onSaved: (collection: Collection) => void;
   onCancel: () => void; onSignedOut: () => void;
 }) {
+  const formId = useId();
   const [name, setName] = useState(initial?.name ?? '');
   const [dynamic, setDynamic] = useState(Boolean(initial?.filters ?? preset));
   const [filters, setFilters] = useState(initial?.filters ?? preset ?? emptyFilters);
@@ -96,7 +97,7 @@ export function CollectionForm({ initial, preset, tags, onSaved, onCancel, onSig
     }
   }
 
-  return <form onSubmit={save} className="grid gap-3">
+  return <form id={formId} onSubmit={save} className="grid gap-3">
     <label className="grid gap-1">Collection name<input value={name} onChange={event => setName(event.target.value)} required maxLength={100} /></label>
     {!initial && !preset && <Select label="Collection type" value={dynamic ? 'dynamic' : 'manual'}
       options={[{ value: 'manual', label: 'Manual' }, { value: 'dynamic', label: 'Dynamic filters' }]}
@@ -109,10 +110,10 @@ export function CollectionForm({ initial, preset, tags, onSaved, onCancel, onSig
       <TagRulesFields tags={tags} rules={filters} onChange={rules => setFilters({ ...filters, ...rules })} />
     </>}
     {error && <p role="alert" className="m-0 text-danger">{error}</p>}
-    <div className="action-row">
-      <Button type="submit" icon={Plus} disabled={busy || !name.trim()}>{initial ? 'Save collection' : 'Create collection'}</Button>
+    <ModalFooter>
+      <Button type="submit" form={formId} icon={Plus} disabled={busy || !name.trim()}>{initial ? 'Save collection' : 'Create collection'}</Button>
       <Button variant="ghost" onClick={onCancel}>Cancel</Button>
-    </div>
+    </ModalFooter>
   </form>;
 }
 

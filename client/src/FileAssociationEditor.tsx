@@ -5,7 +5,7 @@ import { getCsrfToken } from './api';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { linkedSeriesAction } from './library';
 import { useToast } from './Toast';
-import { Button, Modal, SearchField } from './ui';
+import { Button, Modal, ModalFooter, SearchField } from './ui';
 
 const endpoint = '/api/file-associations';
 type Match = { id: string; title: string; alternateTitles: string[]; kind: 'manga' | 'doujin'; providerId: number | null };
@@ -96,10 +96,10 @@ function AssociationDialog({ rootId, fileId, contentId, seriesKey, relativePath,
         {preview.count - preview.locations.length} additional indexed locations
       </p>}
       <p className="m-0 text-sm text-muted">Review chapter coverage separately if the previous grouping was incorrect.</p>
-      <div className="action-row">
+      <ModalFooter>
         <Button disabled={busy} onClick={() => void apply()}>Confirm file association</Button>
         <Button variant="secondary" disabled={busy} onClick={() => setPreview(null)}>Choose another series</Button>
-      </div>
+      </ModalFooter>
     </section> : <>
       <form className="action-row" onSubmit={submit}>
         <SearchField name="search" aria-label="Search saved series" className="min-w-0 flex-1" placeholder="Title or alternate title"
@@ -120,7 +120,7 @@ function AssociationMatches({ search, busy, onSignedOut, onChoose }: {
     {query.error && <div className="action-row"><span role="alert" className="text-danger">Could not load saved series.</span>
       <Button variant="secondary" onClick={query.retry}>Retry</Button></div>}
     {query.page?.total === 0 && <p>No saved series match this search.</p>}
-    {!!query.page?.items.length && <ul aria-label="Saved series" className="m-0 max-h-72 list-none divide-y divide-line overflow-auto p-0" role="list">
+    {!!query.page?.items.length && <ul aria-label="Saved series" className="m-0 list-none divide-y divide-line p-0" role="list">
       {query.page.items.map(match => <li key={match.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
         <div className="min-w-0 wrap-anywhere">
           <strong className="block">{match.title}</strong>

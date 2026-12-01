@@ -302,7 +302,10 @@ internal sealed partial class LibraryStore
                 chapter_hint TEXT,
                 creator_series_key TEXT,
                 creator_series_title TEXT,
-                creator_chapter TEXT
+                creator_chapter TEXT,
+                folder_stem TEXT,
+                folder_title TEXT,
+                bare_chapter TEXT
             );
             CREATE TEMP TABLE scan_hash (
                 relative_path TEXT PRIMARY KEY,
@@ -342,6 +345,7 @@ internal sealed partial class LibraryStore
             if (count > 0)
             {
                 StageHashes(database, root, scan, resume, cancellationToken);
+                StageReviewedFirstChapters(database);
                 StageKnownSeries(database, root.Id);
                 StageIntakeSplits(database, root.Id);
             }
@@ -496,7 +500,7 @@ internal sealed partial class LibraryStore
         using var transaction = database.BeginTransaction(deferred: true);
         using var insert = database.CreateCommand();
         insert.Transaction = transaction;
-        insert.CommandText = "INSERT INTO scan_file VALUES ($path, $extension, $size, $modified, $seriesKey, $seriesTitle, $directory, $volume, $chapter, $creatorKey, $creatorTitle, $creatorChapter);";
+        insert.CommandText = "INSERT INTO scan_file VALUES ($path, $extension, $size, $modified, $seriesKey, $seriesTitle, $directory, $volume, $chapter, $creatorKey, $creatorTitle, $creatorChapter, $folderStem, $folderTitle, $bareChapter);";
         var relativePath = insert.Parameters.Add("$path", SqliteType.Text);
         var extension = insert.Parameters.Add("$extension", SqliteType.Text);
         var size = insert.Parameters.Add("$size", SqliteType.Integer);
@@ -509,6 +513,9 @@ internal sealed partial class LibraryStore
         var creatorKey = insert.Parameters.Add("$creatorKey", SqliteType.Text);
         var creatorTitle = insert.Parameters.Add("$creatorTitle", SqliteType.Text);
         var creatorChapter = insert.Parameters.Add("$creatorChapter", SqliteType.Text);
+        var folderStem = insert.Parameters.Add("$folderStem", SqliteType.Text);
+        var folderTitle = insert.Parameters.Add("$folderTitle", SqliteType.Text);
+        var bareChapter = insert.Parameters.Add("$bareChapter", SqliteType.Text);
         insert.Prepare();
 
         long count = 0;
@@ -533,6 +540,10 @@ internal sealed partial class LibraryStore
             creatorKey.Value = (object?)creatorRelease?.Key ?? DBNull.Value;
             creatorTitle.Value = (object?)creatorRelease?.Title ?? DBNull.Value;
             creatorChapter.Value = (object?)creatorRelease?.Chapter ?? DBNull.Value;
+            var localName = SeriesSuggestions.FolderChapterName(file.RelativePath, hints);
+            folderStem.Value = (object?)localName?.Stem ?? DBNull.Value;
+            folderTitle.Value = (object?)localName?.Title ?? DBNull.Value;
+            bareChapter.Value = (object?)localName?.BareChapter ?? DBNull.Value;
             insert.ExecuteNonQuery();
             count++;
             scan.Discovered(file.Size);
@@ -565,6 +576,7 @@ internal sealed partial class LibraryStore
             FROM numbered WHERE f.creator_series_key = numbered.creator_series_key;
             """;
         insert.ExecuteNonQuery();
+        StageFolderChapters(database, transaction);
         transaction.Commit();
         return (count, skippedLinks);
     }

@@ -4,7 +4,7 @@ import { getCsrfToken } from './api';
 import { ROOTS_URL } from './library';
 import { CoverPreview, ProviderCoverPreview } from './SeriesCover';
 import type { Metadata } from './SeriesInfo';
-import { Button, Modal } from './ui';
+import { Button, Modal, ModalFooter } from './ui';
 
 export type CoverChoice = { kind: 'automatic' } | { kind: 'local'; candidateId: string } | { kind: 'anilist'; providerId: number };
 export type CoverDraftProps = {
@@ -65,13 +65,13 @@ export function ChooseSeriesCover({ iconOnly, ...props }: CoverPickerProps & { i
       className={iconOnly ? 'size-11 shrink-0 px-0 py-0' : undefined}
       onClick={() => setOpen(true)}>{!iconOnly && 'Choose cover'}</Button>
     {open && <Modal title="Choose series cover" wide onClose={() => setOpen(false)}>
-      <SeriesCoverPicker {...props} />
+      <SeriesCoverPicker {...props} pinActions />
     </Modal>}
   </>;
 }
 
 export function SeriesCoverPicker({ url, title, candidate, published, fileId, stage, hideProvider, coverDraft, onCoverDraftChange,
-  onSignedOut, onSaved, revision = 0 }: CoverPickerProps) {
+  onSignedOut, onSaved, revision = 0, pinActions = false, onSelectionChange }: CoverPickerProps & { pinActions?: boolean; onSelectionChange?: (choice?: CoverChoice) => void }) {
   const [options, setOptions] = useState<Options | null>(null);
   const [offset, setOffset] = useState(0);
   const [browse, setBrowse] = useState(false);
@@ -123,6 +123,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
 
   function select(choice: CoverChoice) {
     setSelection(choice);
+    onSelectionChange?.(choice);
     setError('');
     setNotice('');
   }
@@ -132,6 +133,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
     if (staging && onCoverDraftChange) {
       onCoverDraftChange(selection);
       setSelection(undefined);
+      onSelectionChange?.(undefined);
       setNotice('Cover choice saved to this review.');
       return;
     }
@@ -151,6 +153,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
         preferredLabel: selection.kind === 'anilist' ? 'AniList cover' : selection.kind === 'local' ? localCandidate?.label ?? 'Local cover' : null,
       });
       setSelection(undefined);
+      onSelectionChange?.(undefined);
       setVersion(value => value + 1);
       setNotice('Series cover saved.');
       onSaved();
@@ -168,6 +171,18 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
       return 'Current series cover';
     return null;
   }
+
+  const actions = <>
+    {options?.preferredLabel && <div className="mr-auto flex min-w-0 items-center gap-2">
+      {!saved && <CoverPreview src={url + '/cover?revision=' + version} title={title ?? 'Series'} className="h-11 w-8 rounded" />}
+      <span className="text-sm text-muted wrap-anywhere">Current cover · {options.preferredLabel}</span>
+    </div>}
+    {(options?.preferredLabel || draft) && (localChoice.kind !== 'automatic' || !localSrc) &&
+      <Button variant="ghost" aria-pressed={sameChoice(selected, automatic)} disabled={busy} onClick={() => select(automatic)}>
+        Use automatic cover
+      </Button>}
+    <Button disabled={!canSave || busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save cover'}</Button>
+  </>;
 
   return <section aria-label="Series cover choices" className="grid min-w-0 gap-3">
     {!options && !error && <p role="status" className="m-0 text-sm text-muted">Loading covers…</p>}
@@ -211,17 +226,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
         <Button variant="secondary" size="compact" disabled={busy || offset + pageSize >= options.total} onClick={() => setOffset(offset + pageSize)}>Next</Button>
       </div>}
     </div>}
-    <div className="action-row justify-end">
-      {options?.preferredLabel && <div className="mr-auto flex min-w-0 items-center gap-2">
-        {!saved && <CoverPreview src={url + '/cover?revision=' + version} title={title ?? 'Series'} className="h-11 w-8 rounded" />}
-        <span className="text-sm text-muted wrap-anywhere">Current cover · {options.preferredLabel}</span>
-      </div>}
-      {(options?.preferredLabel || draft) && (localChoice.kind !== 'automatic' || !localSrc) &&
-        <Button variant="ghost" aria-pressed={sameChoice(selected, automatic)} disabled={busy} onClick={() => select(automatic)}>
-          Use automatic cover
-        </Button>}
-      <Button disabled={!canSave || busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save cover'}</Button>
-    </div>
+    {pinActions ? <ModalFooter>{actions}</ModalFooter> : <div className="action-row justify-end">{actions}</div>}
     {staging && <p className="m-0 text-sm text-muted">This choice applies when you confirm the match or save the series metadata.</p>}
     {notice && <p role="status" className="m-0 text-sm text-muted">{notice}</p>}
     {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}

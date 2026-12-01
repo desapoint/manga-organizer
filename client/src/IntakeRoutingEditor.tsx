@@ -1,12 +1,12 @@
 import { ChevronDown, ChevronUp, Plus, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import { intakeTargetFor, ROOTS_URL } from './library';
 import type { LibraryRoot } from './library';
 import { Select } from './Select';
 import { useToast } from './Toast';
-import { Button, FormGroup, Modal } from './ui';
+import { Button, FormGroup, Modal, ModalFooter } from './ui';
 
 const matchFields = [
   { value: 'language', label: 'Release language' }, { value: 'edition', label: 'Release edition' },
@@ -18,6 +18,7 @@ type Draft = Rule & { key: number };
 export function IntakeRoutingEditor({ source, folders, onSignedOut, onClose, onSaved }: {
   source: LibraryRoot; folders: LibraryRoot[]; onSignedOut: () => void; onClose: () => void; onSaved: () => void;
 }) {
+  const formId = useId();
   const [rules, setRules] = useState<Draft[] | null>(null);
   const [nextKey, setNextKey] = useState(0);
   const [error, setError] = useState('');
@@ -83,7 +84,7 @@ export function IntakeRoutingEditor({ source, folders, onSignedOut, onClose, onS
     <p className="mb-3 text-sm text-muted">{source.name || source.path}</p>
     {error && <p role="alert" className="text-danger">{error}</p>}
     {!rules && !error && <p role="status">Loading routing rules…</p>}
-    {rules && <form onSubmit={save}>
+    {rules && <form id={formId} onSubmit={save}>
       <p className="m-0 text-sm text-muted">The first matching rule sets the destination.
         {' '}{fallback ? `Other files go to ${fallback.name || fallback.path}.` : 'Other files remain in Import.'}</p>
       {rules.map((rule, index) => <FormGroup key={rule.key} label={`Rule ${index + 1}`}>
@@ -108,15 +109,15 @@ export function IntakeRoutingEditor({ source, folders, onSignedOut, onClose, onS
             onClick={() => setRules(rules.filter(candidate => candidate.key !== rule.key))} />
         </div>
       </FormGroup>)}
-      <div className="action-row justify-between">
-        <Button variant="secondary" icon={Plus} disabled={busy || !targets.length || rules.length >= 20} onClick={() => {
+      <ModalFooter>
+        <Button className="me-auto" variant="secondary" icon={Plus} disabled={busy || !targets.length || rules.length >= 20} onClick={() => {
           setRules([...rules, { key: nextKey, field: 'language', value: '', destination: '' }]);
           setNextKey(nextKey + 1);
         }}>Add rule</Button>
-        <Button type="submit" disabled={busy || rules.some(rule => !rule.value.trim() || !rule.destination)}>
+        <Button type="submit" form={formId} disabled={busy || rules.some(rule => !rule.value.trim() || !rule.destination)}>
           {busy ? 'Saving…' : 'Save rules'}
         </Button>
-      </div>
+      </ModalFooter>
     </form>}
   </Modal>;
 }

@@ -5,7 +5,7 @@ import { byteGroups, chapterKey, fileName, isBundle, matchingCoverage, sameVolum
 import type { Chapter, CoverageChapter, CoverageFile, CoverageVolume } from './duplicateCoverage';
 import { postFileOperation } from './FileOperations';
 import type { Operation } from './FileOperations';
-import { Button, Modal } from './ui';
+import { Button, Modal, ModalFooter } from './ui';
 
 export const MAX_MARKED_FILES = 50;
 type Pair = { source: CoverageFile; keep: CoverageFile };
@@ -191,7 +191,9 @@ export function DuplicateBatch({ scope, files, chapters, colors, version, rootId
           </ul>
           {trashOptions}
           {busy && <p className="m-0 text-sm text-muted" role="status">Verifying the selected paths…</p>}
-          <Button icon={ShieldCheck} className="justify-self-start" disabled={busy || !marked.length || !validRetention} onClick={() => void preview()}>Preview removal of {marked.length} {marked.length === 1 ? 'copy' : 'copies'}</Button>
+          <ModalFooter>
+            <Button icon={ShieldCheck} disabled={busy || !marked.length || !validRetention} onClick={() => void preview()}>Preview removal of {marked.length} {marked.length === 1 ? 'copy' : 'copies'}</Button>
+          </ModalFooter>
         </> : <p className="m-0 text-sm text-muted">{canReview ? 'No exact copies with matching whole-file coverage in this review.' : 'Quarantine is available in scanned folders with managed file operations enabled.'}</p>}
       </>}
       {previews && <section aria-label="Confirm quarantine" className="grid gap-3">
@@ -224,10 +226,10 @@ export function DuplicateBatch({ scope, files, chapters, colors, version, rootId
             <input type="checkbox" className="min-h-0 p-0" checked={acknowledged} disabled={busy} onChange={event => setAcknowledged(event.target.checked)} />
             I reviewed the files to quarantine and the copies to retain.
           </label>}
-          <div className="action-row">
+          <ModalFooter>
             {ids.length > 0 && <Button icon={Archive} disabled={busy || !acknowledged} onClick={() => void apply()}>Confirm quarantine</Button>}
             <Button variant="secondary" disabled={busy} onClick={explicit ? close : () => setPreviews(null)}>Back to review</Button>
-          </div>
+          </ModalFooter>
         </>}
       </section>}
     </div>

@@ -1,12 +1,13 @@
+import { Check } from 'lucide-react';
 import { useState } from 'react';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { formatSize, isReadableArchive, ROOTS_URL } from './library';
 import { Select } from './Select';
 import { SeriesCoverPicker, seriesCoverUrl } from './SeriesCoverPicker';
-import type { CoverDraftProps } from './SeriesCoverPicker';
+import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
 import { MetadataDescription, MetadataStatus, useSeriesDetails } from './SeriesInfo';
 import type { Metadata } from './SeriesInfo';
-import { Button, Modal } from './ui';
+import { Button, Modal, ModalFooter } from './ui';
 import { useArchiveEvidence } from './useArchiveEvidence';
 
 export type ComparisonFile = {
@@ -21,11 +22,15 @@ export type ComparisonFile = {
   filenameEvidence?: { title: string; alternateTitle: string | null; creator: string | null } | null;
 };
 
-export function AniListComparison({ rootId, seriesKey, title, published, candidate, localFile, onSignedOut, onClose, onChange, stage, ...draft }: CoverDraftProps & {
+export function AniListComparison({ rootId, seriesKey, title, published, candidate, localFile, onSignedOut, onClose, onChange,
+  stage, onConfirm, confirmLabel = 'Confirm match', ...draft }: CoverDraftProps & {
   rootId: string; seriesKey: string; title: string; published?: boolean; candidate: Metadata;
   localFile?: ComparisonFile; stage?: boolean; onChange: () => void; onSignedOut: () => void; onClose: () => void;
+  onConfirm?: (cover?: CoverChoice) => void | Promise<void>; confirmLabel?: string;
 }) {
   const [selectedId, setSelectedId] = useState('');
+  const [selection, setSelection] = useState<{ fileId?: string; cover: CoverChoice }>();
+  const [confirming, setConfirming] = useState(false);
   const inventory = useInventoryPage<ComparisonFile>(localFile ? '' : `${ROOTS_URL}/${rootId}/files`, '', onSignedOut,
     { seriesKey, view: published ? 'library' : 'all' });
   const { details, error } = useSeriesDetails({ rootId, seriesKey, version: '', onSignedOut, published });
@@ -38,7 +43,17 @@ export function AniListComparison({ rootId, seriesKey, title, published, candida
   const filenameFacts = [detectedTitle !== localTitle && detectedTitle, file?.filenameEvidence?.alternateTitle,
     file?.filenameEvidence?.creator].filter(Boolean);
 
-  return <Modal title="Compare with AniList" wide onClose={onClose} headerClassName="border-b border-line pb-3">
+  async function confirm() {
+    if (!onConfirm || confirming) return;
+    setConfirming(true);
+    try {
+      await onConfirm((selection?.fileId === file?.id ? selection?.cover : undefined) ?? draft.coverDraft);
+    } finally {
+      setConfirming(false);
+    }
+  }
+
+  return <Modal title="Compare with AniList" wide onClose={() => { if (!confirming) onClose(); }} headerClassName="border-b border-line pb-3">
     <div className="grid min-w-0 gap-4">
       {releases.length > 1 && file && <Select label="Local release" value={file.id} onChange={setSelectedId}
         options={releases.map(item => ({ value: item.id, label: item.relativePath }))} />}
@@ -50,7 +65,8 @@ export function AniListComparison({ rootId, seriesKey, title, published, candida
         <Button variant="secondary" size="compact" onClick={inventory.retry}>Retry</Button>
       </div>}
       <SeriesCoverPicker key={file?.id} {...draft} url={seriesCoverUrl(rootId, seriesKey)} title={localTitle} candidate={candidate}
-        published={published} stage={stage} fileId={file?.id} onSignedOut={onSignedOut} onSaved={onChange} />
+        published={published} stage={stage || !!onConfirm} fileId={file?.id} onSignedOut={onSignedOut} onSaved={onChange}
+        onSelectionChange={cover => setSelection(cover ? { fileId: file?.id, cover } : undefined)} />
       <div className="grid gap-4 sm:grid-cols-2 sm:gap-5">
         <section aria-label="Local release evidence" className="grid min-w-0 content-start gap-3 wrap-anywhere">
           <h3 className="m-0 font-semibold">Local release evidence</h3>
@@ -86,6 +102,11 @@ export function AniListComparison({ rootId, seriesKey, title, published, candida
         </section>
       </div>
     </div>
+    {onConfirm && <ModalFooter>
+      <Button icon={Check} disabled={confirming} aria-busy={confirming} onClick={() => void confirm()}>
+        {confirming ? 'Confirming…' : confirmLabel}
+      </Button>
+    </ModalFooter>}
   </Modal>;
 }
 

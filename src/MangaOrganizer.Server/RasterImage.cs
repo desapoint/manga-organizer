@@ -8,11 +8,11 @@ internal sealed record RasterImage(byte[] Bytes, string MediaType, int Width, in
     private const int MaxDimension = 16000;
     private const int MaxPixels = 24_000_000;
 
-    public static bool IsPageName(string path) => Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".webp";
+    public static bool IsPageName(string path) => Path.GetExtension(path).ToLowerInvariant() is ".jpg" or ".jpeg" or ".png" or ".webp" or ".jxl";
 
     public static RasterImage? Read(Stream stream, long length, int maxBytes)
     {
-        if (length < 24 || length > maxBytes)
+        if (length < 2 || length > maxBytes)
         {
             return null;
         }
@@ -25,7 +25,9 @@ internal sealed record RasterImage(byte[] Bytes, string MediaType, int Width, in
         }
 
         ReadOnlySpan<byte> image = bytes;
-        var dimensions = Png(image) ?? Jpeg(image) ?? WebP(image);
+        var dimensions = IsJpegXl(image)
+            ? JpegXl.Dimensions(image)
+            : image.Length >= 24 ? Png(image) ?? Jpeg(image) ?? WebP(image) : null;
         if (dimensions is not { } result || result.Width is < 1 or > MaxDimension || result.Height is < 1 or > MaxDimension ||
             (long)result.Width * result.Height > MaxPixels)
         {
@@ -34,6 +36,9 @@ internal sealed record RasterImage(byte[] Bytes, string MediaType, int Width, in
 
         return new(bytes, result.MediaType, result.Width, result.Height);
     }
+
+    private static bool IsJpegXl(ReadOnlySpan<byte> image) =>
+        image.StartsWith<byte>([0xFF, 0x0A]) || image.StartsWith<byte>([0, 0, 0, 12, 0x4A, 0x58, 0x4C, 0x20, 13, 10, 0x87, 10]);
 
     private static (string MediaType, int Width, int Height)? Png(ReadOnlySpan<byte> image)
     {

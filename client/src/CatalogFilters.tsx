@@ -1,11 +1,11 @@
 import { SlidersHorizontal } from 'lucide-react';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { TagRulesFields, useTagNames } from './CollectionControls';
 import type { TagRules } from './CollectionControls';
 import { publicationStatuses, ROOTS_URL } from './library';
 import { Select } from './Select';
-import { Button, FormGroup, Modal } from './ui';
+import { Button, FormGroup, Modal, ModalFooter } from './ui';
 
 const ranges = [
   { label: 'Released chapters', min: 'minTotalChapters', max: 'maxTotalChapters', step: 1 },
@@ -70,6 +70,7 @@ export function CatalogFilters({ filters, onChange, ...context }: Props) {
 }
 
 function FiltersDialog({ rootId, version, onSignedOut, library, filters, onChange, onClose }: Props & { onClose: () => void }) {
+  const formId = useId();
   const [draft, setDraft] = useState(filters);
   const [error, setError] = useState('');
   const { tags, error: tagsError } = useTagNames(`${ROOTS_URL}/${rootId}/tags`, version, onSignedOut);
@@ -86,7 +87,7 @@ function FiltersDialog({ rootId, version, onSignedOut, library, filters, onChang
   }
 
   return <Modal title="Filters" onClose={onClose}>
-    <form className="grid gap-4" onSubmit={apply}>
+    <form id={formId} className="grid gap-4" onSubmit={apply}>
       {tagsError && <p role="alert" className="m-0 text-danger">Could not load saved tags.</p>}
       <FormGroup label="Tags and artwork">
         <TagRulesFields tags={tags} rules={draft} onChange={rules => setDraft(current => ({ ...current, ...rules }))} />
@@ -112,11 +113,11 @@ function FiltersDialog({ rootId, version, onSignedOut, library, filters, onChang
         </FormGroup>)}
         <p className="m-0 text-xs text-muted">Page ratios use indexed archive pages and the known released chapter total.</p>
       </div>}
-      {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}
-      <footer className="action-row justify-end border-t border-line pt-3">
+      <ModalFooter>
+        {error && <p role="alert" className="m-0 w-full text-sm text-danger">{error}</p>}
         <Button variant="ghost" onClick={() => { setError(''); setDraft(defaultCatalogFilters); }}>Reset</Button>
-        <Button type="submit">Apply filters</Button>
-      </footer>
+        <Button type="submit" form={formId}>Apply filters</Button>
+      </ModalFooter>
     </form>
   </Modal>;
 }

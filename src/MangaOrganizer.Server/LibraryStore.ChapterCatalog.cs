@@ -10,7 +10,19 @@ internal sealed partial class LibraryStore
         WHERE manifest.work_key IN (
         """ + " " + GroupWorkKeys + ")";
 
-    private static string ChapterCatalog(bool published) => "WITH RECURSIVE coverage AS MATERIALIZED (" + ScopedGroupCoverage(published)
+    private const string CompletedChapterNumbers = """
+        SELECT DISTINCT CAST(chapter AS INTEGER) FROM chapter_completion
+        WHERE owner_id = $owner AND work_key IN (
+        """ + " " + GroupWorkKeys + """
+        ) AND CAST(CAST(chapter AS INTEGER) AS TEXT) = chapter AND CAST(chapter AS INTEGER) BETWEEN 1 AND $released
+        """;
+
+    private const string AllChapterNumbers = """
+        SELECT 1 WHERE $released >= 1
+        UNION ALL SELECT value + 1 FROM numbers WHERE value < $released
+        """;
+
+    private static string ChapterCatalog(bool published, bool progressOnly = false) => "WITH RECURSIVE coverage AS MATERIALIZED (" + ScopedGroupCoverage(published)
         + "), readable_files AS (" + ReadableGroupFiles + SeriesVisibility(published) + $$"""
         ), readable AS (SELECT DISTINCT content_id FROM readable_files),
         volume_archives AS (
@@ -25,8 +37,7 @@ internal sealed partial class LibraryStore
             UNION
             SELECT volume, chapter FROM verified
         ), numbers(value) AS (
-            SELECT 1 WHERE $released >= 1
-            UNION ALL SELECT value + 1 FROM numbers WHERE value < $released
+            {{(progressOnly ? CompletedChapterNumbers : AllChapterNumbers)}}
         ), labels AS MATERIALIZED (
             SELECT volume, chapter FROM identified
             UNION ALL

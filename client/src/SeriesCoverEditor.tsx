@@ -1,15 +1,18 @@
 import { useState } from 'react';
+import { FileUpload } from './FileUpload';
 import { getCsrfToken } from './api';
 import { SeriesCoverPicker } from './SeriesCoverPicker';
 import type { CoverPickerProps } from './SeriesCoverPicker';
-import { Button } from './ui';
+import { Button, ModalFooter } from './ui';
 
 const maxImageBytes = 8 * 1024 * 1024;
 
-export function SeriesCoverEditor({ allowUpload = true, ...props }: CoverPickerProps & { allowUpload?: boolean }) {
+export function SeriesCoverEditor({ allowUpload = true, pinActions = false, ...props }: CoverPickerProps & { allowUpload?: boolean; pinActions?: boolean }) {
   const { url, published, onSaved, onSignedOut } = props;
   const [revision, setRevision] = useState(() => Date.now());
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
+  const file = files[0];
+  const oversized = !!file && file.size > maxImageBytes;
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [error, setError] = useState('');
@@ -27,7 +30,7 @@ export function SeriesCoverEditor({ allowUpload = true, ...props }: CoverPickerP
         const failure = await response.json().catch(() => null) as { message?: string } | null;
         throw new Error(failure?.message ?? 'Could not save the series cover. Reload the cover options and try again.');
       }
-      setFile(null);
+      setFiles([]);
       setRevision(value => value + 1);
       setNotice('Series cover saved.');
       onSaved();
@@ -38,19 +41,20 @@ export function SeriesCoverEditor({ allowUpload = true, ...props }: CoverPickerP
     }
   }
 
+  const uploadAction = <Button variant="secondary" disabled={busy || !file || oversized}
+    onClick={() => { if (file) void uploadCover(file); }}>{busy ? 'Uploading…' : 'Upload and use cover'}</Button>;
+
   return <div className="grid gap-3 py-2">
-    <SeriesCoverPicker key={revision} {...props} />
+    <SeriesCoverPicker key={revision} {...props} pinActions={pinActions} />
     {allowUpload && <div className="grid gap-2 border-t border-line pt-3">
-      <label className="grid min-w-0 gap-1 text-sm">Upload a cover
-        <input key={revision} type="file" accept="image/jpeg,image/png,image/webp" disabled={busy}
-          className="min-w-0" onChange={event => {
-            const image = event.target.files?.[0] ?? null;
-            setFile(image && image.size <= maxImageBytes ? image : null);
-            setError(image && image.size > maxImageBytes ? 'Choose an image up to 8 MiB.' : '');
-          }} />
-      </label>
-      <Button variant="secondary" className="justify-self-start" disabled={busy || !file}
-        onClick={() => { if (file) void uploadCover(file); }}>Upload and use cover</Button>
+      <FileUpload key={revision} label="Upload a cover" accept="image/jpeg,image/png,image/webp" hint="JPEG, PNG or WebP up to 8 MiB"
+        disabled={busy} files={files} aria-invalid={oversized || undefined} onFilesChange={selected => {
+          setFiles(selected);
+          setNotice('');
+          setError('');
+        }} />
+      {pinActions ? <ModalFooter>{uploadAction}</ModalFooter> : <div className="action-row">{uploadAction}</div>}
+      {oversized && <p role="alert" className="m-0 text-sm text-danger">Choose an image up to 8 MiB.</p>}
       {notice && <p role="status" className="m-0 text-sm text-muted">{notice}</p>}
       {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}
     </div>}

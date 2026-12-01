@@ -5,7 +5,7 @@ namespace MangaOrganizer.Server;
 
 internal readonly partial record struct BookNumbers(string? Volume, string? Chapter)
 {
-    internal const string VolumeMarker = "volume|vol|v|tome";
+    internal const string VolumeMarker = "volume|vol|v|tome|t";
     internal const string ChapterMarker = "chapter|chapitre|chap|ch|c|capítulo|capitulo|cap|kapitel|episode|ep";
 
     public static BookNumbers FromPath(string path, bool useRangeStart = false)

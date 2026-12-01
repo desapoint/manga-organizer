@@ -5,6 +5,7 @@ using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
 
+internal sealed record CoverReadingProgress(string Status, string? Unit, long Read, long Total);
 internal sealed record CatalogAniList(SeriesMetadata Metadata, string? Revision, bool Close);
 internal sealed record LibrarySeriesLocation(Guid RootId, string SeriesKey);
 internal sealed record CatalogSeries(Guid RootId, string Key, string Title, long FileCount, bool Suggested, bool HasCover, bool HasMetadata,
@@ -14,7 +15,8 @@ internal sealed record CatalogSeries(Guid RootId, string Key, string Title, long
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LookupTitle = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SeriesFileReview>? ReviewFiles = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HasLocalCover = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LocalCoverCandidateId = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LocalCoverCandidateId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CoverReadingProgress? ReadingProgress = null);
 
 internal sealed partial class LibraryStore
 {
@@ -131,7 +133,7 @@ internal sealed partial class LibraryStore
     }
 
     public CatalogPage<CatalogSeries> ReadSeries(Guid? id, int offset, int limit, SeriesFilters filters, string? sort = null,
-        string? seriesKey = null, Guid? manualCollection = null, string? view = null, LibraryFilters? advanced = null, Guid? owner = null)
+        string? seriesKey = null, Guid? manualCollection = null, string? view = null, LibraryFilters? advanced = null, Guid? owner = null, bool includeReading = false)
     {
         using var database = view is "cover" or "attention" ? OpenCoverDatabase() : OpenDatabase();
         RegisterTitleSearch(database);
@@ -194,13 +196,23 @@ internal sealed partial class LibraryStore
                 COALESCE((SELECT queued FROM metadata_suggestion s WHERE s.series_key = candidate.series_key), 0), can_confirm_match, manual_tags, review_files,
                 alternate_titles, summary_markup, has_local_cover, local_cover_id
             """;
+        includeReading = includeReading && published && owner.HasValue;
+        var readingFields = includeReading ? $$"""
+            , total_chapters, total_volumes, {{SeriesStarted}},
+            (SELECT json_group_array(member.series_key ORDER BY member.series_key)
+                FROM published_members member
+                WHERE member.root_id = candidate.root_id AND member.library_key = candidate.series_key)
+            """ : "";
+        if (includeReading && !command.Parameters.Contains("$readingOwner"))
+            command.Parameters.AddWithValue("$readingOwner", owner!.Value);
         command.CommandText = query + " SELECT root_id, series_key, title, file_count, suggested, has_cover, has_metadata"
-            + (includeMatches ? matchFields : ", cover_key") + filter +
+            + (includeMatches ? matchFields : ", cover_key") + readingFields + filter +
             " ORDER BY " + order + "title COLLATE NOCASE" + (sort == "title-desc" ? " DESC" : "") +
             ", series_key, root_id LIMIT $limit OFFSET $offset;";
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
         var items = new List<CatalogSeries>(limit);
+        var coverGroups = new List<(int Chapters, int Volumes, bool Started, string Keys)>();
         using var rows = command.ExecuteReader();
         while (rows.Read())
         {
@@ -220,6 +232,25 @@ internal sealed partial class LibraryStore
                 published ? ReadText(rows, 7) : null, lookupTitle,
                 includeMatches ? JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(20)) ?? [] : null,
                 includeMatches && rows.GetBoolean(23), includeMatches ? ReadText(rows, 24) : null));
+            if (includeReading)
+                coverGroups.Add((ReadInt(rows, 8) ?? 0, ReadInt(rows, 9) ?? 0, rows.GetBoolean(10), rows.GetString(11)));
+        }
+        rows.Close();
+
+        for (var index = 0; index < coverGroups.Count; index++)
+        {
+            var item = items[index];
+            var group = coverGroups[index];
+            using var progress = database.CreateCommand();
+            progress.Transaction = transaction;
+            progress.Parameters.AddWithValue("$root", item.RootId);
+            progress.Parameters.AddWithValue("$series", item.Key);
+            progress.Parameters.AddWithValue("$seriesKeys", group.Keys);
+            progress.Parameters.AddWithValue("$owner", owner!.Value);
+            items[index] = item with
+            {
+                ReadingProgress = ReadCoverProgress(progress, item.RootId, group.Chapters, group.Volumes, group.Started),
+            };
         }
 
         return new(total, items, lookupQueued);

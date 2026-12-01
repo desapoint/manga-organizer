@@ -6,7 +6,7 @@ import { postFileOperation } from './FileOperations';
 import type { Operation } from './FileOperations';
 import { formatSize } from './library';
 import { useToast } from './Toast';
-import { Button, Modal, SectionHeader } from './ui';
+import { Button, Modal, ModalFooter, SectionHeader } from './ui';
 
 type Entry = {
   id: string; state: Operation['state']; originalPath: string; trashPath: string; size: number;
@@ -85,7 +85,7 @@ export function ManagedTrash({ version, onSignedOut, onChanged }: {
       onSaved={() => { setEditing(null); retry(); }} />}
     {restoring && <Modal title="Restore selected files" onClose={() => { if (!busy) setRestoring(null); }}>
       <div className="grid gap-3">
-        <ul className="m-0 grid max-h-64 gap-2 overflow-auto pl-5 text-sm">
+        <ul className="m-0 grid gap-2 pl-5 text-sm">
           {restoring.map(entry => {
             const result = results?.find(item => item.id === entry.id);
             return <li key={entry.id} className="wrap-anywhere">
@@ -97,12 +97,12 @@ export function ManagedTrash({ version, onSignedOut, onChanged }: {
           })}
         </ul>
         {restoreError && <p role="alert" className="m-0 text-sm text-danger">{restoreError}</p>}
-        <div className="action-row justify-end">
+        <ModalFooter>
           {results ? <Button onClick={() => setRestoring(null)}>Done</Button> : <>
             <Button variant="secondary" disabled={busy} onClick={() => setRestoring(null)}>Cancel</Button>
             <Button icon={History} disabled={busy} onClick={() => void restore()}>{busy ? 'Restoring…' : 'Confirm restoration'}</Button>
           </>}
-        </div>
+        </ModalFooter>
       </div>
     </Modal>}
   </section>;
@@ -150,10 +150,10 @@ function TrashSettings({ entry, close, onSaved, onSignedOut }: {
         <span className="text-sm text-muted">Leave blank to keep the current date. Enter 0 to retain indefinitely.</span>
       </label>
       {error && <p role="alert" className="m-0 text-danger">{error}</p>}
-      <div className="action-row justify-end">
+      <ModalFooter>
         <Button variant="secondary" disabled={busy} onClick={close}>Cancel</Button>
         <Button disabled={busy || invalid} onClick={() => void save()}>Save settings</Button>
-      </div>
+      </ModalFooter>
     </div>
   </Modal>;
 }

@@ -1,11 +1,12 @@
 import { BookOpen, Check, Pencil, Plus } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { pageCountLabel, seriesReaderHref } from './library';
+import { MoreOptions } from './MoreOptions';
 import type { Details } from './SeriesInfo';
-import { ActionLink, Button, FormGroup, Modal, SectionHeader } from './ui';
+import { ActionLink, Button, FormGroup, Modal, ModalFooter, SectionHeader } from './ui';
 
 type Chapter = Details['chapters'][number];
 type Release = { contentId: string; relativePath: string; format: string; pageIndex: number | null; pageCount: number | null;
@@ -59,6 +60,7 @@ function ReleaseMetadataDialog({ url, label, onSignedOut, onChange, onClose }: P
   label: ReleaseLabel; onClose: () => void;
 }) {
   const path = url + '/release-metadata?' + new URLSearchParams({ volume: label.volume ?? '', chapter: label.chapter ?? '' });
+  const detailsForm = useId();
   const [draft, setDraft] = useState<ReleaseMetadata | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -93,7 +95,7 @@ function ReleaseMetadataDialog({ url, label, onSignedOut, onChange, onClose }: P
   return <Modal title={`Edit ${releaseLabel(label)} details`} onClose={() => { if (!busy) onClose(); }}>
     {!draft && !error && <p role="status">Loading details…</p>}
     {error && <p role="alert" className="text-danger">{error}</p>}
-    {draft && <form onSubmit={save}>
+    {draft && <form id={detailsForm} onSubmit={save}>
       <label className="grid gap-1">Title
         <input value={draft.title ?? ''} maxLength={300} disabled={busy}
           onChange={event => setDraft({ ...draft, title: event.target.value })} />
@@ -102,7 +104,9 @@ function ReleaseMetadataDialog({ url, label, onSignedOut, onChange, onClose }: P
         <textarea className="rounded-lg border border-control bg-field p-3" value={draft.summary ?? ''} maxLength={8000} disabled={busy}
           onChange={event => setDraft({ ...draft, summary: event.target.value })} />
       </label>
-      <Button type="submit" disabled={busy} className="justify-self-start">Save details</Button>
+      <ModalFooter>
+        <Button type="submit" form={detailsForm} disabled={busy}>Save details</Button>
+      </ModalFooter>
     </form>}
   </Modal>;
 }
@@ -134,6 +138,7 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, ...tool
 }) {
   const [limit, setLimit] = useState(50);
   const [releaseVolume, setReleaseVolume] = useState<string | null>(null);
+  const [manifestVolume, setManifestVolume] = useState<string | null>(null);
   const [editing, setEditing] = useState<ReleaseLabel | null>(null);
   const released = Array.from({ length: details.metadata?.totalVolumes ?? 0 }, (_, index) => String(index + 1));
   const volumes = [...new Set([...details.volumes, ...released])].sort((a, b) => Number(a) - Number(b));
@@ -159,12 +164,16 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, ...tool
           </div>
           <div className="action-row">
             {reading && <ActionLink variant="secondary" icon={BookOpen} href={seriesReaderHref(reading.contentId, rootId, seriesKey)}>Read volume</ActionLink>}
-            {reading && reading.releaseCount > 1 && <Button variant="ghost"
-              onClick={() => setReleaseVolume(volume)}>Choose release ({reading.releaseCount})</Button>}
-            <LinkVolumeChapters {...tools} volume={volume} />
-            <Button variant="ghost" onClick={() => onBrowse('chapters', volume)}>View chapters</Button>
-            <Button variant="ghost" onClick={() => onBrowse('files', volume)}>View files</Button>
-            {details.metadata && <Button variant="ghost" icon={Pencil} aria-label={`Edit volume ${volume} details`} onClick={() => setEditing({ volume })} />}
+            {details.metadata && <Button variant="ghost" icon={Pencil} aria-label={`Edit volume ${volume} details`}
+              title={`Edit volume ${volume} details`} className="size-11 px-0 py-0" onClick={() => setEditing({ volume })} />}
+            <MoreOptions label={`More options for volume ${volume}`} options={[
+              ...(reading && reading.releaseCount > 1 ? [{
+                label: `Choose release (${reading.releaseCount})`, onSelect: () => setReleaseVolume(volume),
+              }] : []),
+              { label: 'Link chapters', onSelect: () => setManifestVolume(volume) },
+              { label: 'View chapters', onSelect: () => onBrowse('chapters', volume) },
+              { label: 'View files', onSelect: () => onBrowse('files', volume) },
+            ]} />
           </div>
         </li>;
       })}
@@ -172,6 +181,7 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, ...tool
     {limit < volumes.length && <div className="p-4"><Button variant="secondary" onClick={() => setLimit(value => value + 50)}>Show more volumes</Button></div>}
     {releaseVolume && <VolumeReleasePicker {...tools} volume={releaseVolume} rootId={rootId} seriesKey={seriesKey}
       onClose={() => setReleaseVolume(null)} />}
+    {manifestVolume && <VolumeManifestDialog {...tools} volume={manifestVolume} onClose={() => setManifestVolume(null)} />}
     {editing && <ReleaseMetadataDialog {...tools} label={editing} onClose={() => setEditing(null)} />}
   </>;
 }
@@ -301,6 +311,7 @@ const statusClasses = {
 function ManifestEditor({ initial, volume: initialVolume, url, version, onChange, onSignedOut, onClose, published }: SeriesTools & {
   initial?: EditionVolume; volume?: string; onClose: () => void;
 }) {
+  const manifestForm = useId();
   const [edition, setEdition] = useState(initial?.edition ?? (initialVolume ? 'Default' : ''));
   const [volume, setVolume] = useState(initial?.volume ?? initialVolume ?? '');
   const [chapters, setChapters] = useState(initial?.chapters.join(', ') ?? '');
@@ -328,7 +339,7 @@ function ManifestEditor({ initial, volume: initialVolume, url, version, onChange
   }
 
   return <Modal title={initial ? 'Edit verified volume' : 'Add verified volume'} onClose={() => { if (!busy) onClose(); }}>
-    <form onSubmit={save}>
+    <form id={manifestForm} onSubmit={save}>
       <label className="grid gap-1">Edition <input disabled={!!initial} value={edition} maxLength={120} required
         placeholder="English digital edition" onChange={event => setEdition(event.target.value)} /></label>
       <label className="grid gap-1">Volume <input disabled={!!initial || !!initialVolume} value={volume} maxLength={13} required inputMode="decimal"
@@ -352,21 +363,15 @@ function ManifestEditor({ initial, volume: initialVolume, url, version, onChange
         </div>)}
       </FormGroup>}
       {error && <p role="alert" className="m-0 text-danger">{error}</p>}
-      <Button type="submit" disabled={!valid || busy} className="justify-self-start">Save verified volume</Button>
+      <ModalFooter>
+        <Button type="submit" form={manifestForm} disabled={!valid || busy}>Save verified volume</Button>
+      </ModalFooter>
     </form>
   </Modal>;
 }
 
-export function LinkVolumeChapters(props: SeriesTools & { volume: string }) {
-  const [opened, setOpened] = useState(false);
-  return <>
-    <Button variant="ghost" icon={Pencil} onClick={() => setOpened(true)}>Link chapters</Button>
-    {opened && <VolumeManifestDialog {...props} onClose={() => setOpened(false)} />}
-  </>;
-}
-
 function VolumeManifestDialog(props: SeriesTools & { volume: string; onClose: () => void }) {
-  const { items, error } = useSeriesList<EditionVolume>(props.url + '/edition-volumes?published=true', props.version, props.onSignedOut);
+  const { items, error } = useSeriesList<EditionVolume>(props.url + '/edition-volumes?published=' + Boolean(props.published), props.version, props.onSignedOut);
   if (!items) return <Modal title={`Link chapters for volume ${props.volume}`} onClose={props.onClose}>
     {error ? <p role="alert">Could not load this volume’s chapter list.</p> : <p role="status">Loading volume…</p>}
   </Modal>;

@@ -72,6 +72,7 @@
 
   * { box-sizing: border-box; }
   body { margin: 0; }
+  html:has(dialog:modal) { overflow: hidden; }
 
   h1 {
     margin: 0 0 1.5rem;

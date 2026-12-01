@@ -9,7 +9,7 @@ import { BatchOrganizer } from './BatchOrganizer';
 import { BulkCoverageRow, useBulkFileCoverage } from './BulkFileCoverage';
 import type { FileCoverageState } from './BulkFileCoverage';
 import { ChapterCoverage } from './ChapterCoverage';
-import { ChapterMappingEditor } from './ChapterMappingEditor';
+import { ChapterMappingDialog } from './ChapterMappingEditor';
 import { CatalogFilters, catalogFilterQuery, defaultCatalogFilters, filterCounts, readingOptions } from './CatalogFilters';
 import type { CatalogFilterValues, ReadingStatus } from './CatalogFilters';
 import { CollectionForm, SeriesCollectionMembership, useTagNames } from './CollectionControls';
@@ -18,11 +18,14 @@ import { FileMove } from './FileOperations';
 import { IntakeGroupingDialog } from './IntakeGrouping';
 import { hasIntakeSuggestion, IntakeCoverActions, IntakeSeriesMatch, LinkIntakeMatches } from './IntakeSeriesMatch';
 import { useToast } from './Toast';
+import { CoverDensity, CoverReadingOverlay, defaultCoverColumns } from './LibraryCoverSettings';
+import type { CoverReading } from './LibraryCoverSettings';
 import type { IntakeAniListMatch, IntakeCoverSource } from './IntakeSeriesMatch';
 import { EditReleaseTags, ReleaseSelectionActions, SelectReleaseCheckbox, useReleaseSelection } from './ReleaseTagsEditor';
 import type { LibraryRoot } from './library';
 import type { ReviewedFile } from './SeriesInfo';
-import { AniListSearchAction, MetadataDescription, MetadataDialogAction, publicationType, SeriesInfo, useSeriesDetails } from './SeriesInfo';
+import { AniListSearchAction, AniListSearchDialog, MetadataDescription, MetadataDialogAction, MetadataDraftDialog,
+  publicationType, SeriesInfo, useSeriesDetails } from './SeriesInfo';
 import { EditionCoverage, SeriesChapterList, SeriesVolumeList } from './EditionCoverage';
 import { FileCoverPreview, SeriesCover, SeriesCoverDialog, SeriesCoverPreview } from './SeriesCover';
 import { SeriesCoverEditor } from './SeriesCoverEditor';
@@ -31,7 +34,8 @@ import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
 import { duplicateCoverageHref, duplicateFoldersHref, duplicateToolsHref, formatSize, linkedSeriesAction, isReadableArchive, organizeToolsHref, pageCountLabel, ROOTS_URL,
   seriesHref, seriesReaderHref } from './library';
 import { Select } from './Select';
-import { ActionLink, Button, Modal, PageHeader, SearchField, SectionHeader, SegmentedControl, StickyActionBar } from './ui';
+import { MoreOptions } from './MoreOptions';
+import { ActionLink, Button, Modal, ModalFooter, PageHeader, SearchField, SectionHeader, SegmentedControl, StickyActionBar } from './ui';
 
 const PAGE_SIZE = 50;
 
@@ -63,7 +67,7 @@ type CatalogEntry = {
 
 export type Series = { rootId: string; key: string; title: string; fileCount: number; suggested: boolean; hasCover: boolean; hasMetadata: boolean; hasLocalCover?: boolean;
   aniList?: IntakeAniListMatch; lookupQueued?: boolean; coverSeriesKey?: string; localCoverCandidateId?: string;
-  lookupTitle?: string; reviewFiles?: ReviewedFile[] };
+  lookupTitle?: string; reviewFiles?: ReviewedFile[]; readingProgress?: CoverReading };
 type Page<T> = { total: number; items: T[]; lookupQueued?: boolean };
 type InventoryProps = { rootId: string; version: string; onSignedOut: () => void };
 type FileManagement = { onDataChanged: () => void; managedFolders: LibraryRoot[]; intakeDestinations?: LibraryRoot[];
@@ -287,7 +291,9 @@ function SplitIntakeFile({ rootId, file, onSignedOut, onChange }: {
       <div className="grid gap-3">
         <p className="m-0 text-sm wrap-anywhere"><code>{file.relativePath}</code></p>
         <p className="m-0 text-sm text-muted">Review this file as a separate group in Import. The file stays at its current path.</p>
-        <Button variant="secondary" icon={Split} disabled={busy} onClick={() => void split()}>Split file</Button>
+        <ModalFooter>
+          <Button variant="secondary" icon={Split} disabled={busy} onClick={() => void split()}>Split file</Button>
+        </ModalFooter>
       </div>
     </Modal>}
   </>;
@@ -659,15 +665,23 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
   );
 }
 
-export function CoverGrid({ series, coverVersion }: { series: Series[]; coverVersion: string }) {
+export function CoverGrid({ series, coverVersion, coverColumns = defaultCoverColumns }: {
+  series: Series[]; coverVersion: string; coverColumns?: number;
+}) {
+  const gridTemplateColumns = coverColumns === defaultCoverColumns ? undefined :
+    `repeat(auto-fill, minmax(min(100%, max(5.5rem, calc((100% + var(--cover-gap)) / ${coverColumns} - var(--cover-gap) - .01px))), 1fr))`;
   return (
-    <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(min(100%,8rem),1fr))] gap-4 p-0 sm:gap-5" role="list" aria-label="Series covers">
+    <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(min(100%,8rem),1fr))] gap-(--cover-gap) p-0
+      [--cover-gap:1rem] sm:[--cover-gap:1.25rem]" role="list" aria-label="Series covers" style={{ gridTemplateColumns }}>
       {series.map(item => (
         <li key={item.rootId + item.key} className="min-w-0">
           <a href={seriesHref(item.rootId, item.key)} className="group grid h-full content-start gap-1 rounded-xl border border-transparent
             p-1 text-ink no-underline hover:border-line hover:bg-panel">
-            <SeriesCover rootId={item.rootId} seriesKey={item.coverSeriesKey ?? item.key} available={item.hasCover}
-              revision={coverVersion} className="aspect-[2/3] rounded-lg" />
+            <div className="relative">
+              <SeriesCover rootId={item.rootId} seriesKey={item.coverSeriesKey ?? item.key} available={item.hasCover}
+                revision={coverVersion} className="aspect-[2/3] rounded-lg" />
+              {item.readingProgress && <CoverReadingOverlay reading={item.readingProgress} />}
+            </div>
             <span className="line-clamp-2 min-h-10 px-1 pt-1 text-sm font-semibold wrap-anywhere" title={item.title}>{item.title}</span>
             <span className="px-1 pb-1 text-xs text-muted">{item.fileCount.toLocaleString()} {item.fileCount === 1 ? 'file' : 'files'}</span>
           </a>
@@ -692,7 +706,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   seriesKey: string; coverVersion: string; rootPath?: string; onInventoryChanged: () => void; intakePreview?: boolean; openFiles?: boolean;
 }) {
   const [revision, setRevision] = useState(0);
-  const [dialog, setDialog] = useState<'info' | 'cover' | 'cover-editor' | null>(null);
+  const [dialog, setDialog] = useState<'info' | 'cover' | 'cover-editor' | 'metadata' | 'anilist' | 'chapter-mappings' | null>(null);
   const [selectedView, setView] = useState<SeriesView | null>(openFiles ? 'files' : null);
   const [volume, setVolume] = useState<string | null>(null);
   const catalog = { ...inventory, version: `${inventory.version}:${revision}` };
@@ -712,6 +726,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const seriesUrl = `${ROOTS_URL}/${rootId}/series/${seriesKey}`;
   const selectedVolumePages = details?.volumeReading.find(item => item.volume === volume)?.pageCount;
   const seriesTools = { url: seriesUrl, version, onSignedOut, onChange: onDataChanged, published };
+  const editor = { rootId, seriesKey, title, published, reviewFiles: series?.reviewFiles, onSignedOut, onChange: onDataChanged };
   const view = selectedView ?? details?.defaultInventoryView ?? (detailsLoading && !details ? null : 'files');
   return (
     <section className="workspace-page" aria-labelledby="series-heading">
@@ -732,14 +747,14 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
               {reading.pageIndex !== null ? 'Continue reading' : reading.hasFinishedFile ? 'Read next file' : 'Start reading'}
             </ActionLink>}
             <Button variant="secondary" icon={Info} onClick={() => setDialog('info')}>More info</Button>
-            {metadata && <Button variant="secondary" icon={ImagePlus} onClick={() => setDialog('cover-editor')}>Change cover</Button>}
-            <MetadataDialogAction rootId={rootId} seriesKey={seriesKey} title={title} metadata={metadata} published={published} reviewFiles={series.reviewFiles}
-              onChange={onDataChanged} onSignedOut={onSignedOut} />
-            <AniListSearchAction rootId={rootId} seriesKey={seriesKey} title={title} published={published} reviewFiles={series.reviewFiles}
-              onChange={onDataChanged} onSignedOut={onSignedOut} />
-            <ChapterMappingEditor rootId={rootId} seriesKey={seriesKey} published={published} version={version} onSignedOut={onSignedOut} />
-            <ActionLink variant="ghost" href={duplicateCoverageHref({ rootId, seriesKey })}>Review duplicates in Tools</ActionLink>
-            <ActionLink variant="ghost" href={duplicateFoldersHref({ rootId, seriesKey })}>Compare folders in Tools</ActionLink>
+            <MoreOptions options={[
+              ...(metadata ? [{ label: 'Change cover', icon: ImagePlus, onSelect: () => setDialog('cover-editor') }] : []),
+              { label: 'Edit metadata', onSelect: () => setDialog('metadata') },
+              { label: 'Find on AniList', onSelect: () => setDialog('anilist') },
+              { label: 'Chapter mappings', onSelect: () => setDialog('chapter-mappings') },
+              { label: 'Review duplicates in Tools', href: duplicateCoverageHref({ rootId, seriesKey }) },
+              { label: 'Compare folders in Tools', href: duplicateFoldersHref({ rootId, seriesKey }) },
+            ]} />
           </div>}
           {reading?.pageIndex != null && <p className="m-0 text-sm text-muted wrap-anywhere">
             Page {reading.pageIndex + 1} of {reading.pageCount} · {reading.relativePath.split('/').at(-1)}</p>}
@@ -787,15 +802,18 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
       {dialog === 'cover' && <SeriesCoverDialog title={title} onClose={() => setDialog(null)}
         rootId={rootId} seriesKey={series?.coverSeriesKey ?? seriesKey} available revision={coverVersion} />}
       {dialog === 'cover-editor' && <Modal title="Change series cover" wide onClose={() => setDialog(null)}>
-        <SeriesCoverEditor url={seriesUrl} title={title} published={published} onSaved={onDataChanged} onSignedOut={onSignedOut} />
+        <SeriesCoverEditor pinActions url={seriesUrl} title={title} published={published} onSaved={onDataChanged} onSignedOut={onSignedOut} />
       </Modal>}
+      {dialog === 'metadata' && <MetadataDraftDialog {...editor} metadata={metadata} onClose={() => setDialog(null)} />}
+      {dialog === 'anilist' && <AniListSearchDialog {...editor} onClose={() => setDialog(null)} />}
+      {dialog === 'chapter-mappings' && <ChapterMappingDialog {...editor} version={version} onClose={() => setDialog(null)} />}
     </section>
   );
 }
 
-function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, search, sort, filters, catalogView, focusSeriesKey, reading = 'all',
+function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, coverColumns, search, sort, filters, catalogView, focusSeriesKey, reading = 'all',
   ...inventory }: InventoryActions & {
-  scanComplete: boolean; onInspect?: Inspect; coverVersion: string; coverGrid: boolean; search: string; sort: SeriesSort | IntakeSort;
+  scanComplete: boolean; onInspect?: Inspect; coverVersion: string; coverGrid: boolean; coverColumns?: number; search: string; sort: SeriesSort | IntakeSort;
   filters: CatalogFilterValues; catalogView: CatalogView; focusSeriesKey?: string; reading?: ReadingStatus;
 }) {
   const { rootId, version, onSignedOut } = inventory;
@@ -807,6 +825,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, se
   params.set('search', search);
   params.set('sort', sort);
   params.set('view', catalogView);
+  if (coverGrid && catalogView === 'library') params.set('includeReading', 'true');
   if (focusSeriesKey) params.set('seriesKey', focusSeriesKey);
   const { page, offset, setOffset, error, retry } = useInventoryPage<Series>(`${ROOTS_URL}/${rootId}/series`,
     `${version}:${lookupRevision}`, onSignedOut, params);
@@ -865,7 +884,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, se
             catalogView === 'pending' ? 'No files awaiting import.' : 'No series match this view.'}</p>))}
       {page && page.total > 0 && (
         <>
-          {coverGrid ? <CoverGrid series={page.items} coverVersion={coverVersion} /> : (
+          {coverGrid ? <CoverGrid series={page.items} coverVersion={coverVersion} coverColumns={coverColumns} /> : (
             <ul className={`m-0 grid min-w-0 list-none gap-2 p-0 ${onInspect ? 'intake-series-list' : ''}`} role="list" aria-label="Series groups">
               {page.items.map(series => <SeriesRow key={series.key} series={series} catalogView={catalogView} initiallyOpen={!!focusSeriesKey}
                 coverDraft={coverDrafts[series.key]} onCoverDraftChange={choice => setCoverDraft(series.key, choice)}
@@ -909,7 +928,7 @@ function IntakeDetails({ item, rootId, rootPath, version, onSignedOut, onClose }
             {originals.error && <InventoryError retry={originals.retry}>Could not load original locations.</InventoryError>}
             {!originals.page && !originals.error && <span role="status">Loading original locations…</span>}
             {originals.page && <>
-              <ul className="m-0 grid max-h-48 list-none gap-1 overflow-auto p-0" aria-label="Original file paths" role="list">
+              <ul className="m-0 grid list-none gap-1 p-0" aria-label="Original file paths" role="list">
                 {originals.page.items.map(file => <li key={file.id}><code>{file.relativePath}</code></li>)}
               </ul>
               <PageControls label="Original locations pages" offset={originals.offset} count={originals.page.items.length}
@@ -936,11 +955,11 @@ function IntakeDetails({ item, rootId, rootPath, version, onSignedOut, onClose }
           {!item.file.hasCover && !item.file.seriesCoverKey && <div><dt className="text-muted">Artwork</dt><dd>Missing cover</dd></div>}
         </>}
       </dl>
-      {item.kind === 'file' && (item.file.indexedLocations ?? 0) > 1 &&
-        <ActionLink variant="secondary" className="mt-4"
-          href={duplicateToolsHref({ rootId, seriesKey: item.file.seriesKey }, item.file.id)} onClick={onClose}>
+      {item.kind === 'file' && (item.file.indexedLocations ?? 0) > 1 && <ModalFooter>
+        <ActionLink variant="secondary" href={duplicateToolsHref({ rootId, seriesKey: item.file.seriesKey }, item.file.id)} onClick={onClose}>
           Compare indexed copies in Tools
-        </ActionLink>}
+        </ActionLink>
+      </ModalFooter>}
     </Modal>
   );
 }
@@ -955,6 +974,7 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
   const [item, setItem] = useState<Inspection | null>(null);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
+  const [coverColumns, setCoverColumns] = useState(defaultCoverColumns);
   const [seriesSort, setSeriesSort] = useState<SeriesSort>('title');
   const [intakeSort, setIntakeSort] = useState<IntakeSort>('indexed');
   const [fileSort, setFileSort] = useState<FileSort>('path');
@@ -1012,6 +1032,7 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
         <SegmentedControl label="Inventory view" value={view} options={options}
           onChange={view => { setView(view); setItem(null); }} />
       </div>
+      {view === 'covers' && <CoverDensity columns={coverColumns} onChange={setCoverColumns} onSignedOut={inventory.onSignedOut} />}
       <div className="flex flex-wrap items-end gap-3">
         {intake && <Select label="Intake filter" className="w-62 max-w-full" value={intakeView} options={intakeViews} onChange={value => {
           setIntakeView(value);
@@ -1041,7 +1062,7 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
         reading={reading} onCoverageChanged={intake ? undefined : catalog.onDataChanged} /> :
         <GroupedInventory key={JSON.stringify([view, catalogView, query, groupSort, reading, filters])}
           {...catalog} scanComplete={scanComplete} onInspect={onInspect} catalogView={catalogView}
-          coverVersion={coverVersion} coverGrid={view === 'covers'} search={query} sort={groupSort} filters={filters} reading={intake ? undefined : reading} />}
+          coverVersion={coverVersion} coverGrid={view === 'covers'} coverColumns={coverColumns} search={query} sort={groupSort} filters={filters} reading={intake ? undefined : reading} />}
       {intakeDetails}
     </section>
   );

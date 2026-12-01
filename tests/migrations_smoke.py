@@ -44,6 +44,7 @@ def verified_snapshot(data, source_schema, target_schema):
 
 def drop_admission_and_chapter_schema(database):
     database.executescript("""
+        ALTER TABLE library_settings DROP COLUMN cover_columns;
         ALTER TABLE library_file DROP COLUMN indexed_at;
         ALTER TABLE library_content DROP COLUMN archive_page_count;
         DROP VIEW existing_chapter_labels;

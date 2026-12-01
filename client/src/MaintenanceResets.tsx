@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import type { LibraryRoot } from './library';
 import { Select } from './Select';
-import { Button, FormGroup, Modal, SectionHeader } from './ui';
+import { Button, FormGroup, Modal, ModalFooter, SectionHeader } from './ui';
 
 const endpoint = '/api/maintenance/resets';
 const levels = [
@@ -27,6 +27,7 @@ export function MaintenanceResets({ roots, onSignedOut, onChanged }: {
 }) {
   const [level, setLevel] = useState<Level>('catalog');
   const [selected, setSelected] = useState<string[]>([]);
+  const formId = useId();
   const [preview, setPreview] = useState<Preview | null>(null);
   const [confirmation, setConfirmation] = useState('');
   const [recent, setRecent] = useState<Result[]>([]);
@@ -131,7 +132,7 @@ export function MaintenanceResets({ roots, onSignedOut, onChanged }: {
       </ul>
     </details>}
     {preview && <Modal title="Review data reset" onClose={close}>
-      <form onSubmit={apply}>
+      <form id={formId} onSubmit={apply}>
         <p className="m-0 text-sm">{descriptions[preview.level]}</p>
         {preview.rootIds.length > 0 && <p className="m-0 text-sm text-muted">Folders · {preview.rootIds.map(id => {
           const folder = roots?.find(item => item.id === id);
@@ -147,11 +148,11 @@ export function MaintenanceResets({ roots, onSignedOut, onChanged }: {
           <input value={confirmation} onChange={event => setConfirmation(event.target.value)} disabled={busy} autoComplete="off" />
         </label>
         {error && <p role="alert" className="m-0 text-danger">{error}</p>}
-        <div className="action-row">
-          <Button type="submit" disabled={busy || confirmation !== preview.confirmation || !preview.affected.some(item => item.count > 0)}>
+        <ModalFooter>
+          <Button type="submit" form={formId} disabled={busy || confirmation !== preview.confirmation || !preview.affected.some(item => item.count > 0)}>
             {busy ? 'Verifying backup and applying…' : 'Apply reset'}</Button>
           <Button variant="secondary" onClick={close} disabled={busy}>Cancel</Button>
-        </div>
+        </ModalFooter>
       </form>
     </Modal>}
   </section>;
