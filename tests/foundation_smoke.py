@@ -1658,11 +1658,14 @@ def verify_series_inventory_defaults(owner, root, path):
         "Fir Shelf": ("Vol.01", "Ch.01", "Ch.02"),
         "Maple Shelf": ("",),
         "Poplar Shelf": ("Vol.01",),
+        "Willow Shelf": ("Vol.01", "Vol.02", "Vol.03", "Ch.07", "Ch.07 (Digital)"),
     }
     for index, (title, entries) in enumerate(samples.items()):
         for number, entry in enumerate(entries):
             with ZipFile(folder / (f"{title} {entry}".strip() + ".cbz"), "w") as archive:
                 archive.writestr("01.png", synthetic_png(80 + index, 90 + number, 100))
+                if title == "Maple Shelf":
+                    archive.writestr("02.png", synthetic_png(80 + index, 90 + number, 101))
     owner.scan(root)
 
     def details(title, chapters=None, volumes=None, status=None):
@@ -1691,15 +1694,20 @@ def verify_series_inventory_defaults(owner, root, path):
     (series,) = owner.series(root, "?view=library&search=Poplar+Shelf")["items"]
     endpoint = f"{LIBRARY_ROOTS}/{root}/series/{series['key']}/chapter-progress?published=true"
 
-    def check_progress(status, count, total):
-        query = "?view=library&search=Poplar+Shelf&includeReading=true&limit=1"
+    def check_progress(status, count, total, unit="chapters", title="Poplar Shelf", files_count=1):
+        query = "?" + urlencode({"view": "library", "search": title, "includeReading": "true", "limit": 1})
         page = owner.series(root, query + "&reading=" + status)
         assert page["total"] == 1
-        assert page["items"][0]["readingProgress"] == {"status": status, "unit": "chapters", "read": count, "total": total}
+        assert page["items"][0]["readingProgress"] == {"status": status, "unit": unit, "read": count, "total": total}
         for other in {"reading", "waiting", "completed"} - {status}:
             assert owner.series(root, query + "&reading=" + other)["total"] == 0
-        files = owner.files(root, "?view=library&search=Poplar+Shelf&reading=" + status)
-        assert files["total"] == 1 and files["items"][0]["relativePath"].endswith("Poplar Shelf Vol.01.cbz")
+        files = owner.files(root, "?" + urlencode({"view": "library", "search": title, "reading": status}))
+        assert files["total"] == files_count
+        assert all(title in file["relativePath"] for file in files["items"])
+
+    def update_reading(file, completed=True, revision=0, page=0):
+        owner.request(f"/api/reader/{file['contentId']}/progress", 200, method="PUT", token=owner.csrf(),
+                      body={"updateId": str(uuid4()), "baseRevision": revision, "pageIndex": page, "completed": completed})
 
     for chapter in range(1, 4):
         owner.request(endpoint, 204, method="PUT", token=owner.csrf(), body={"chapter": str(chapter), "completed": True})
@@ -1707,9 +1715,33 @@ def verify_series_inventory_defaults(owner, root, path):
             check_progress("reading", 1, 3)
     check_progress("completed", 3, 3)
     assert details("Poplar Shelf", 3, 1, "RELEASING")["readCatalogChapters"] == 3
+    check_progress("reading", 3, 3)
+    (volume,) = owner.files(root, "?view=library&search=Poplar+Shelf")["items"]
+    update_reading(volume)
     check_progress("waiting", 3, 3)
     details("Poplar Shelf", 4, 1, "RELEASING")
-    check_progress("reading", 3, 4)
+    check_progress("waiting", 1, 1, unit="volumes")
+
+    details("Maple Shelf", status="RELEASING")
+    (unnumbered,) = owner.files(root, "?view=library&search=Maple+Shelf")["items"]
+    update_reading(unnumbered, completed=False)
+    check_progress("reading", 0, 1, unit=None, title="Maple Shelf")
+    update_reading(unnumbered, revision=1, page=1)
+    check_progress("waiting", 1, 1, unit=None, title="Maple Shelf")
+
+    assert details("Willow Shelf", status="RELEASING")["defaultInventoryView"] == "volumes"
+    willow_files = owner.files(root, "?view=library&search=Willow+Shelf")["items"]
+    assert len(willow_files) == 5
+    for file in willow_files:
+        if not file["relativePath"].endswith("(Digital).cbz"):
+            update_reading(file)
+    check_progress("reading", 3, 3, unit="volumes", title="Willow Shelf", files_count=5)
+    (willow,) = owner.series(root, "?view=library&search=Willow+Shelf")["items"]
+    marks = f"{LIBRARY_ROOTS}/{root}/series/{willow['key']}/chapter-progress?published=true"
+    owner.request(marks, 204, method="PUT", token=owner.csrf(), body={"chapter": "7", "completed": True})
+    check_progress("waiting", 3, 3, unit="volumes", title="Willow Shelf", files_count=5)
+    owner.request(marks, 204, method="PUT", token=owner.csrf(), body={"chapter": "7", "completed": False})
+    check_progress("reading", 3, 3, unit="volumes", title="Willow Shelf", files_count=5)
     for file in folder.iterdir():
         file.unlink()
     folder.rmdir()

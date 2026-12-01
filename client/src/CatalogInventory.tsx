@@ -19,7 +19,7 @@ import { FileMove } from './FileOperations';
 import { IntakeGroupingDialog } from './IntakeGrouping';
 import { hasIntakeSuggestion, IntakeCoverActions, IntakeSeriesMatch, LinkIntakeMatches } from './IntakeSeriesMatch';
 import { useToast } from './Toast';
-import { CoverDensity, CoverReadingOverlay, defaultCoverColumns } from './LibraryCoverSettings';
+import { CoverDensity, CoverReadingBadge, CoverReadingOverlay, defaultCoverColumns, readingBadges } from './LibraryCoverSettings';
 import type { CoverReading } from './LibraryCoverSettings';
 import type { IntakeAniListMatch, IntakeCoverSource } from './IntakeSeriesMatch';
 import { EditReleaseTags, ReleaseSelectionActions, SelectReleaseCheckbox, useReleaseSelection } from './ReleaseTagsEditor';
@@ -719,8 +719,11 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const { rootId, version, onSignedOut } = catalog;
   const published = !intakePreview;
   const catalogView = published ? 'library' : 'all';
-  const { page, error, retry } = useInventoryPage<Series>(`${ROOTS_URL}/${rootId}/series`, version, onSignedOut, { seriesKey, view: catalogView });
+  const { page, error, retry } = useInventoryPage<Series>(`${ROOTS_URL}/${rootId}/series`, version, onSignedOut,
+    { seriesKey, view: catalogView, includeReading: String(published) });
   const series = page?.items[0];
+  const readingStatus = series?.readingProgress?.status;
+  const coverDescription = readingStatus && readingStatus !== 'unstarted' ? readingBadges[readingStatus].label : undefined;
   const { details, error: detailsError, loading: detailsLoading } = useSeriesDetails({ rootId, seriesKey, version, onSignedOut, published });
   const metadata = details?.metadata ?? null;
   const reading = details?.reading;
@@ -757,8 +760,12 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
       {intakePreview && <div className="action-row surface p-3"><p className="m-0 text-sm">These files are still in Import.</p>
         <ActionLink href={`#intake/${rootId}/${seriesKey}`} variant="secondary">Review in Import</ActionLink></div>}
       <div className="surface grid min-w-0 gap-4 bg-linear-to-br from-nav-active/45 to-panel p-4 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center sm:gap-6 sm:p-6">
-        {series?.hasCover && <Button variant="ghost" className="w-24 justify-self-start p-0 sm:w-37" aria-label="Enlarge cover" onClick={() => setDialog('cover')}>
-          <SeriesCover rootId={rootId} seriesKey={series?.coverSeriesKey ?? seriesKey} available revision={coverVersion} className="aspect-[2/3] w-full rounded-lg" />
+        {series?.hasCover && <Button variant="ghost" className="w-24 justify-self-start p-0 sm:w-37" aria-label="Enlarge cover"
+          aria-description={coverDescription} onClick={() => setDialog('cover')}>
+          <span className="relative block w-full">
+            <SeriesCover rootId={rootId} seriesKey={series.coverSeriesKey ?? seriesKey} available revision={coverVersion} className="aspect-[2/3] w-full rounded-lg" />
+            <CoverReadingBadge status={readingStatus} />
+          </span>
         </Button>}
         <div className="grid min-w-0 gap-3">
           <PageHeader id="series-heading" section="Library" title={title} />
@@ -1081,7 +1088,8 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
           <Select label="Sort files" value={fileSort} options={fileSortOptions} onChange={setFileSort} className="w-58 max-w-full" />) :
           (intake ? <Select label="Sort series" value={intakeSort} options={intakeSortOptions} onChange={setIntakeSort} className="w-50 max-w-full" /> :
             <Select label="Sort series" value={seriesSort} options={librarySortOptions} onChange={setSeriesSort} className="w-58 max-w-full" />)}
-        {!intake && <Select label="Reading status" value={reading} options={readingOptions} onChange={setReading} className="w-40 max-w-full" />}
+        {!intake && <Select label="Reading status" value={reading} options={readingOptions} iconPlacement="end"
+          onChange={setReading} className="w-40 max-w-full" />}
         {(!intake || view !== 'files') && <CatalogFilters rootId={inventory.rootId} version={inventory.version} library={!intake}
           onSignedOut={inventory.onSignedOut} filters={filters} onChange={setFilters} />}
       </div>

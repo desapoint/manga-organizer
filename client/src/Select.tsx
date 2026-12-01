@@ -12,13 +12,14 @@ export type SelectOption<Value extends string> = {
   description?: string;
 };
 
-export function Select<Value extends string>({ label, value, options, onChange, disabled, hideLabel = false, className = '' }: {
+export function Select<Value extends string>({ label, value, options, onChange, disabled, hideLabel = false, iconPlacement = 'start', className = '' }: {
   label: string;
   value: Value;
   options: readonly SelectOption<Value>[];
   onChange: (value: Value) => void;
   disabled?: boolean;
   hideLabel?: boolean;
+  iconPlacement?: 'start' | 'end';
   className?: string;
 }) {
   const id = useId();
@@ -53,8 +54,8 @@ export function Select<Value extends string>({ label, value, options, onChange, 
                   </SelectPrimitive.ItemIndicator>
                   <SelectPrimitive.ItemText>
                     {option.icon || option.labelDetail ? <span className="flex min-w-0 items-center gap-2">
-                      {option.icon && <option.icon className="size-4 shrink-0 text-muted" aria-hidden="true" />}
-                      <span className="select-option-label min-w-0">
+                      {option.icon && <option.icon className={`size-4 shrink-0 text-muted ${iconPlacement === 'end' ? 'order-last' : ''}`} aria-hidden="true" />}
+                      <span className="select-option-label min-w-0 flex-1">
                         {option.label}{option.labelDetail && <span className="sr-only">, {option.labelDetail}</span>}
                       </span>
                     </span> : option.label}

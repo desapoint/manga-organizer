@@ -95,17 +95,22 @@ export const readingBadges = {
 
 export type CoverReading = { status: 'unstarted' | keyof typeof readingBadges; unit: 'volumes' | 'chapters' | null; read: number; total: number };
 
+export function CoverReadingBadge({ status }: { status?: CoverReading['status'] }) {
+  if (!status || status === 'unstarted') return null;
+  const { label, Icon } = readingBadges[status];
+  return <span role="img" aria-label={label} title={label}
+    className={`absolute inset-e-0 top-0 size-10 rounded-tr-lg [clip-path:polygon(0_0,100%_0,100%_100%)]
+      ${status === 'waiting' ? 'bg-warning text-canvas' : 'bg-accent text-accent-ink'}`}>
+    <Icon aria-hidden="true" className="absolute inset-e-0.5 top-0.5 size-4" />
+  </span>;
+}
+
 export function CoverReadingOverlay({ reading }: { reading: CoverReading }) {
   const [hoverX, setHoverX] = useState<number | null>(null);
-  const badge = reading.status === 'unstarted' ? null : readingBadges[reading.status];
   const unit = reading.total === 1 ? reading.unit?.slice(0, -1) : reading.unit;
   const count = `${reading.read}/${reading.total} ${unit}`;
   return <>
-    {badge && <span role="img" aria-label={badge.label} title={badge.label}
-      className={`absolute inset-e-0 top-0 size-10 rounded-tr-lg [clip-path:polygon(0_0,100%_0,100%_100%)]
-        ${reading.status === 'waiting' ? 'bg-warning text-canvas' : 'bg-accent text-accent-ink'}`}>
-      <badge.Icon aria-hidden="true" className="absolute inset-e-0.5 top-0.5 size-4" />
-    </span>}
+    <CoverReadingBadge status={reading.status} />
     {!!reading.unit && reading.total > 0 && <div role="progressbar" aria-label="Reading progress"
       aria-valuemin={0} aria-valuemax={reading.total} aria-valuenow={reading.read} aria-valuetext={count}
       className="absolute inset-x-0 bottom-0 h-[5px] rounded-b-lg bg-black/65"
