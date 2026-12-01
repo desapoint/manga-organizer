@@ -1,13 +1,16 @@
-import { Check, Eye } from 'lucide-react';
+import { Check, Eye, Hourglass, LayoutGrid } from 'lucide-react';
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { getCsrfToken } from './api';
 import { useToast } from './Toast';
 
 export const defaultCoverColumns = 10;
+const minCoverColumns = 2;
+const maxCoverColumns = 14;
 const preferencesUrl = '/api/library/preferences';
 
-export function CoverDensity({ columns, onChange, onSignedOut }: {
-  columns: number; onChange: (columns: number) => void; onSignedOut: () => void;
+export function CoverDensity({ columns, visible, onChange, onSignedOut }: {
+  columns: number; visible: boolean; onChange: (columns: number) => void; onSignedOut: () => void;
 }) {
   const id = useId();
   const notify = useToast();
@@ -67,29 +70,41 @@ export function CoverDensity({ columns, onChange, onSignedOut }: {
     }
   }
 
-  return <div className="flex w-full max-w-64 flex-wrap items-center gap-x-3 gap-y-1">
-    <label htmlFor={id} className="text-sm font-medium">Covers per row</label>
-    <input id={id} type="range" min={2} max={14} value={columns} disabled={!ready}
-      className="w-22 grow cursor-pointer accent-accent disabled:cursor-default"
+  const fill = (columns - minCoverColumns) / (maxCoverColumns - minCoverColumns) * 100;
+  return <div className={`flex h-13.5 w-28 min-w-0 items-center gap-1 rounded-xl border border-line bg-field
+    px-1.5 sm:w-64 sm:gap-2 sm:px-3 ${visible ? '' : 'invisible'}`}>
+    <label htmlFor={id} title="Covers per row" className="flex shrink-0 items-center gap-1.5">
+      <LayoutGrid aria-hidden="true" className="size-4 text-accent-readable" />
+      <span className="sr-only text-xs font-semibold sm:not-sr-only">Covers per row</span>
+    </label>
+    <input id={id} type="range" min={minCoverColumns} max={maxCoverColumns} value={columns} disabled={!ready}
+      className="cover-density-slider m-0 h-11 w-0 min-w-0 flex-1 cursor-pointer rounded-md disabled:cursor-default disabled:opacity-60"
+      style={{ '--cover-density-fill': `${fill}%` } as CSSProperties}
       onChange={event => void save(Number(event.currentTarget.value))} />
-    <output htmlFor={id} className="w-5 text-end text-sm tabular-nums text-muted">{columns}</output>
+    <output htmlFor={id} className="grid size-6 shrink-0 place-items-center rounded-md bg-nav-active text-xs font-semibold tabular-nums text-accent-readable">
+      {columns}
+    </output>
   </div>;
 }
 
-export type CoverReading = { status: 'unstarted' | 'reading' | 'completed'; unit: 'volumes' | 'chapters' | null; read: number; total: number };
+export const readingBadges = {
+  reading: { label: 'Reading', Icon: Eye },
+  completed: { label: 'Completed', Icon: Check },
+  waiting: { label: 'Waiting for new releases', Icon: Hourglass },
+};
+
+export type CoverReading = { status: 'unstarted' | keyof typeof readingBadges; unit: 'volumes' | 'chapters' | null; read: number; total: number };
 
 export function CoverReadingOverlay({ reading }: { reading: CoverReading }) {
   const [hoverX, setHoverX] = useState<number | null>(null);
-  const completed = reading.status === 'completed';
-  const Icon = completed ? Check : Eye;
-  const label = completed ? 'Completed' : 'Reading';
+  const badge = reading.status === 'unstarted' ? null : readingBadges[reading.status];
   const unit = reading.total === 1 ? reading.unit?.slice(0, -1) : reading.unit;
   const count = `${reading.read}/${reading.total} ${unit}`;
   return <>
-    {reading.status !== 'unstarted' && <span role="img" aria-label={label}
-      className="pointer-events-none absolute inset-e-0 top-0 size-10 rounded-tr-lg bg-accent text-accent-ink
-        [clip-path:polygon(0_0,100%_0,100%_100%)]">
-      <Icon aria-hidden="true" className="absolute inset-e-0.5 top-0.5 size-4" />
+    {badge && <span role="img" aria-label={badge.label} title={badge.label}
+      className={`absolute inset-e-0 top-0 size-10 rounded-tr-lg [clip-path:polygon(0_0,100%_0,100%_100%)]
+        ${reading.status === 'waiting' ? 'bg-warning text-canvas' : 'bg-accent text-accent-ink'}`}>
+      <badge.Icon aria-hidden="true" className="absolute inset-e-0.5 top-0.5 size-4" />
     </span>}
     {!!reading.unit && reading.total > 0 && <div role="progressbar" aria-label="Reading progress"
       aria-valuemin={0} aria-valuemax={reading.total} aria-valuenow={reading.read} aria-valuetext={count}

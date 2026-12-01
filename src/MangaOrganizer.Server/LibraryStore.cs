@@ -149,9 +149,10 @@ internal sealed partial class LibraryStore
             command.Parameters.AddWithValue("$id", id);
             if (!command.Parameters.Contains("$seriesKey")) command.Parameters.AddWithValue("$seriesKey", DBNull.Value);
             var candidate = SeriesFilterCandidates(advanced);
-            var filters = SeriesQuery("library") + SeriesCoverageFilter(advanced) +
-                ", filtered_series AS (SELECT candidate.root_id, candidate.series_key FROM " + candidate + " candidate WHERE "
-                + SeriesTagFilter + BindAdvancedFilter(command, advanced, owner) + ") ";
+            var query = SeriesQuery("library") + SeriesCoverageFilter(advanced);
+            var filter = " FROM " + candidate + " candidate WHERE " + SeriesTagFilter + BindAdvancedFilter(command, advanced, owner);
+            if (BindCoverReadingFilter(command, query, filter, advanced?.Reading, owner) is not null) filter += CoverReadingFilter;
+            var filters = query + ", filtered_series AS (SELECT candidate.root_id, candidate.series_key" + filter + ") ";
             volumeCoverage = filters + (volumeCoverage.Length == 0 ? "" : ", " + volumeCoverage["WITH ".Length..]);
             scope += """
                  AND EXISTS (SELECT 1 FROM published_members member JOIN filtered_series matched

@@ -1,14 +1,67 @@
 using Microsoft.Data.Sqlite;
+using System.Text.Json;
 
 namespace MangaOrganizer.Server;
 
 internal sealed partial class LibraryStore
 {
+    private readonly record struct CoverReadingGroup(Guid RootId, string SeriesKey, int Chapters, int Volumes, bool Started,
+        string MemberKeys, string? PublicationStatus);
+
+    private static string CoverReadingFields => $$"""
+        candidate.total_chapters, candidate.total_volumes, {{SeriesStarted}},
+        (SELECT json_group_array(member.series_key ORDER BY member.series_key)
+            FROM published_members member
+            WHERE member.root_id = candidate.root_id AND member.library_key = candidate.series_key), candidate.status
+        """;
+
+    private static CoverReadingGroup ReadCoverReadingGroup(SqliteDataReader rows, int fields) =>
+        new(rows.GetGuid(0), rows.GetString(1), ReadInt(rows, fields) ?? 0, ReadInt(rows, fields + 1) ?? 0,
+            rows.GetBoolean(fields + 2), rows.GetString(fields + 3), ReadText(rows, fields + 4));
+
+    private const string CoverReadingFilter = """
+         AND lower(candidate.root_id) || '/' || candidate.series_key IN (SELECT value FROM json_each($readingMatches))
+        """;
+
+    private static Dictionary<(Guid RootId, string SeriesKey), CoverReadingProgress>? BindCoverReadingFilter(
+        SqliteCommand command, string query, string filter, string? reading, Guid? owner)
+    {
+        if (reading is not ("reading" or "waiting" or "completed") || owner is null) return null;
+
+        command.CommandText = query + " SELECT candidate.root_id, candidate.series_key, " + CoverReadingFields + filter;
+        var groups = new List<CoverReadingGroup>();
+        using (var rows = command.ExecuteReader())
+        {
+            while (rows.Read()) groups.Add(ReadCoverReadingGroup(rows, 2));
+        }
+
+        var matches = new Dictionary<(Guid RootId, string SeriesKey), CoverReadingProgress>();
+        foreach (var group in groups)
+        {
+            var progress = ReadCoverProgress(command, group, owner.Value);
+            if (progress.Status == reading) matches.Add((group.RootId, group.SeriesKey), progress);
+        }
+        command.Parameters.AddWithValue("$readingMatches", JsonSerializer.Serialize(matches.Keys.Select(key => $"{key.RootId:D}/{key.SeriesKey}")));
+        return matches;
+    }
+
+    private static CoverReadingProgress ReadCoverProgress(SqliteCommand listing, CoverReadingGroup group, Guid owner)
+    {
+        using var command = listing.Connection!.CreateCommand();
+        command.Transaction = listing.Transaction;
+        command.Parameters.AddWithValue("$root", group.RootId);
+        command.Parameters.AddWithValue("$series", group.SeriesKey);
+        command.Parameters.AddWithValue("$seriesKeys", group.MemberKeys);
+        command.Parameters.AddWithValue("$owner", owner);
+        return ReadCoverProgress(command, group.RootId, group.Chapters, group.Volumes, group.Started, group.PublicationStatus);
+    }
+
     private static CoverReadingProgress ReadCoverProgress(SqliteCommand command, Guid root, int totalChapters,
-        int totalVolumes, bool started)
+        int totalVolumes, bool started, string? publicationStatus)
     {
         var view = ReadDefaultInventoryView(command, totalChapters, totalVolumes);
-        (long read, long total) counts = view switch
+        string? unit = view == "files" ? null : view;
+        (long Read, long Total) counts = view switch
         {
             "chapters" when !started && totalChapters > 0 => (0, totalChapters),
             "chapters" => ReadChapterProgress(command, root, totalChapters),
@@ -17,11 +70,27 @@ internal sealed partial class LibraryStore
             _ when started => ReadFileProgress(command),
             _ => (0, 0),
         };
-        var status = counts.total > 0 && counts.read == counts.total ? "completed" : started ? "reading" : "unstarted";
-        return new(status, view == "files" ? null : view, counts.read, counts.total);
+        if (started && view != "chapters" && (totalChapters > 0 || counts.Read == 0))
+        {
+            var chapters = ReadChapterProgress(command, root, totalChapters);
+            if (totalChapters > 0 && chapters.Read == totalChapters || counts.Read == 0 && chapters.Read > 0)
+            {
+                unit = "chapters";
+                counts = chapters;
+            }
+        }
+
+        var continuing = publicationStatus?.Trim().Replace(' ', '_').ToUpperInvariant()
+            is "RELEASING" or "CURRENTLY_RELEASING" or "ONGOING" or "CONTINUING" or "HIATUS";
+        var readAll = counts.Total > 0 && counts.Read == counts.Total;
+        var knownTotal = unit == "chapters" && totalChapters > 0 || unit == "volumes" && totalVolumes > 0;
+        var status = !started ? "unstarted"
+            : continuing ? readAll && knownTotal ? "waiting" : "reading"
+            : readAll ? "completed" : "reading";
+        return new(status, unit, counts.Read, counts.Total);
     }
 
-    private static (long, long) ReadChapterProgress(SqliteCommand command, Guid root, int released)
+    private static (long Read, long Total) ReadChapterProgress(SqliteCommand command, Guid root, int released)
     {
         AddWorkKey(command, root);
         // Include tracked chapters without materializing every missing released chapter.

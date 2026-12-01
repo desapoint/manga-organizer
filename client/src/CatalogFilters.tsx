@@ -4,6 +4,7 @@ import type { FormEvent } from 'react';
 import { TagRulesFields, useTagNames } from './CollectionControls';
 import type { TagRules } from './CollectionControls';
 import { publicationStatuses, ROOTS_URL } from './library';
+import { readingBadges } from './LibraryCoverSettings';
 import { Select } from './Select';
 import { Button, FormGroup, Modal, ModalFooter } from './ui';
 
@@ -15,8 +16,14 @@ const ranges = [
 type Boundary = typeof ranges[number]['min' | 'max'];
 type Availability = 'all' | 'complete' | 'missing' | 'unknown';
 const publicationOptions = [{ value: 'all', label: 'Any status' }, ...publicationStatuses] as const;
-export const readingOptions = [{ value: 'all', label: 'All series' }, { value: 'started', label: 'Started' },
-  { value: 'not-started', label: 'Not started' }] as const;
+export const readingOptions = [
+  { value: 'all', label: 'All series' },
+  { value: 'started', label: 'Started' },
+  { value: 'reading', label: readingBadges.reading.label, icon: readingBadges.reading.Icon },
+  { value: 'waiting', label: readingBadges.waiting.label, icon: readingBadges.waiting.Icon },
+  { value: 'completed', label: readingBadges.completed.label, icon: readingBadges.completed.Icon },
+  { value: 'not-started', label: 'Not started' },
+] as const;
 export type ReadingStatus = typeof readingOptions[number]['value'];
 export type CatalogFilterValues = TagRules & {
   coverOnly: boolean; availability: Availability; publicationStatus: typeof publicationOptions[number]['value'];

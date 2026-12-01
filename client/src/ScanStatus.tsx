@@ -2,7 +2,7 @@ import { Folder, Info, File } from 'lucide-react';
 import { useId, useState } from 'react';
 import { formatSize, hasPendingScanLookups, scanIsActive, scanLabels } from './library';
 import type { LibraryRoot, ScanSnapshot } from './library';
-import { Button, Modal } from './ui';
+import { Button, Modal, ProgressBar } from './ui';
 
 const stages = [
   { phase: 'discovering', label: 'Find files' },
@@ -77,8 +77,8 @@ export function ScanStatus({ root }: { root: LibraryRoot }) {
         <p id={titleId} className="m-0 font-semibold" role="status">{status ? `${status} ${details.title}` : details.title}</p>
         {details.counter && <span className="ms-auto text-end text-sm text-muted tabular-nums">{details.counter}</span>}
       </div>
-      {phase !== 'queued' && <progress aria-labelledby={titleId} max={details.total || 1} value={details.value}
-        className="progress-bar scan-progress-bar" data-animated={active} />}
+      {phase !== 'queued' && <ProgressBar aria-labelledby={titleId} max={details.total || 1} value={details.value}
+        variant="striped" animated={active} />}
       {details.detail && <p className="m-0 text-sm text-muted">{details.detail}</p>}
       {path && <div className="flex min-w-0 flex-wrap items-start gap-2">
         {folder && <code aria-label="Current folder" className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-inset px-2 py-1 text-xs text-muted wrap-anywhere">

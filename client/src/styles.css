@@ -96,6 +96,37 @@
   dd { @apply mt-1 mb-0 wrap-anywhere; margin-inline-start: 0; }
 }
 
+.cover-density-slider {
+  appearance: none;
+  background: linear-gradient(to right, var(--color-accent) var(--cover-density-fill), var(--color-control) var(--cover-density-fill))
+    center / calc(100% - .875rem) .25rem no-repeat;
+}
+
+.cover-density-slider::-webkit-slider-thumb {
+  appearance: none;
+  box-sizing: border-box;
+  width: .875rem;
+  height: .875rem;
+  border: 2px solid var(--color-field);
+  border-radius: 50%;
+  background: var(--color-accent);
+  box-shadow: 0 0 0 1px var(--color-accent);
+}
+
+.cover-density-slider::-moz-range-thumb {
+  box-sizing: border-box;
+  width: .875rem;
+  height: .875rem;
+  border: 2px solid var(--color-field);
+  border-radius: 50%;
+  background: var(--color-accent);
+  box-shadow: 0 0 0 1px var(--color-accent);
+}
+
+@media (forced-colors: active) {
+  .cover-density-slider { appearance: auto; background: none; }
+}
+
 .select-list {
   --select-list-height: min(20rem, var(--radix-select-content-available-height));
   max-height: var(--select-list-height);
@@ -251,19 +282,19 @@
     border-radius: inherit;
     background-color: var(--color-accent);
   }
-  .scan-progress-bar::-webkit-progress-value {
+  .progress-bar-striped::-webkit-progress-value {
     background-image: repeating-linear-gradient(135deg, transparent 0 8px, rgb(0 0 0 / 13%) 8px 16px);
   }
-  .scan-progress-bar::-moz-progress-bar {
+  .progress-bar-striped::-moz-progress-bar {
     background-image: repeating-linear-gradient(135deg, transparent 0 8px, rgb(0 0 0 / 13%) 8px 16px);
   }
-  .scan-progress-bar:indeterminate {
+  .progress-bar-striped:indeterminate {
     background-image: repeating-linear-gradient(135deg, transparent 0 8px, var(--color-line) 8px 16px);
   }
   @media (prefers-reduced-motion: no-preference) {
-    .scan-progress-bar[data-animated=true]:indeterminate { animation: scan-stripes .85s linear infinite; }
-    .scan-progress-bar[data-animated=true]::-webkit-progress-value { animation: scan-stripes .85s linear infinite; }
-    .scan-progress-bar[data-animated=true]::-moz-progress-bar { animation: scan-stripes .85s linear infinite; }
+    .progress-bar-striped[data-animated=true]:indeterminate { animation: scan-stripes .85s linear infinite; }
+    .progress-bar-striped[data-animated=true]::-webkit-progress-value { animation: scan-stripes .85s linear infinite; }
+    .progress-bar-striped[data-animated=true]::-moz-progress-bar { animation: scan-stripes .85s linear infinite; }
   }
 }
 

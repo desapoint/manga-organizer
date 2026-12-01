@@ -2,7 +2,7 @@ import { ArrowUpRight, BookOpen, FolderCog, Library } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { LibraryRoot } from './library';
 import { SeriesCoverPreview } from './SeriesCover';
-import { ActionLink, ScanBadge, SectionHeader } from './ui';
+import { ActionLink, ProgressBar, ScanBadge, SectionHeader } from './ui';
 
 type Resume = { contentId: string; title: string; rootId: string; seriesKey: string; hasCover: boolean;
   lastScannedAt: string | null; pageIndex: number; pageCount: number };
@@ -38,7 +38,7 @@ export function Overview({ roots, onSignedOut }: { roots: LibraryRoot[]; onSigne
           <strong>{resume.title}</strong>
           <div className="grid max-w-72 gap-1 text-sm text-muted">
             <span>Page {resume.pageIndex + 1} of {resume.pageCount}</span>
-            <progress aria-label="Reading position" className="h-2 w-full accent-accent" value={resume.pageIndex + 1} max={resume.pageCount} />
+            <ProgressBar aria-label="Reading position" value={resume.pageIndex + 1} max={resume.pageCount} />
           </div>
           <ActionLink className="justify-self-start" icon={BookOpen} href={`#read/${resume.contentId}`}>Resume reading</ActionLink>
         </div>

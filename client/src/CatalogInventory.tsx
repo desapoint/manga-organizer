@@ -1,6 +1,7 @@
 import {
   ArrowDown, ArrowDownAZ, ArrowDownWideNarrow, ArrowDownZA, ArrowLeft, ArrowUp, ArrowUpNarrowWide, BookOpen, ChevronLeft,
-  ChevronRight, ChevronsLeft, ChevronsRight, Group, ImagePlus, Info, Library, ListChecks, ListMinus, ListOrdered, ListPlus, ListX, Split, X,
+  ChevronRight, ChevronsLeft, ChevronsRight, Copy, Folders, Group, ImagePlus, Info, Library, ListChecks, ListMinus,
+  ListOrdered, ListPlus, ListTree, ListX, Pencil, RefreshCw, Search, Split, X,
 } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -35,7 +36,7 @@ import { duplicateCoverageHref, duplicateFoldersHref, duplicateToolsHref, format
   seriesHref, seriesReaderHref } from './library';
 import { Select } from './Select';
 import { MoreOptions } from './MoreOptions';
-import { ActionLink, Button, Modal, ModalFooter, PageHeader, SearchField, SectionHeader, SegmentedControl, StickyActionBar } from './ui';
+import { ActionLink, Button, Modal, ModalFooter, PageHeader, ProgressBar, SearchField, SectionHeader, SegmentedControl, StickyActionBar } from './ui';
 
 const PAGE_SIZE = 50;
 
@@ -698,7 +699,7 @@ function CollectionTotal({ label, value, total }: { label: string; value: number
   return <div className="grid min-w-0 gap-1.5">
     <strong className="text-sm">{label}</strong>
     <span className="text-sm text-muted">{value.toLocaleString()}{total === null ? ' · released total unknown' : ` of ${total.toLocaleString()}`}</span>
-    {!!total && <progress className="progress-bar" aria-label={label} value={Math.min(value, total)} max={total} />}
+    {!!total && <ProgressBar aria-label={label} value={Math.min(value, total)} max={total} />}
   </div>;
 }
 
@@ -706,6 +707,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   seriesKey: string; coverVersion: string; rootPath?: string; onInventoryChanged: () => void; intakePreview?: boolean; openFiles?: boolean;
 }) {
   const [revision, setRevision] = useState(0);
+  const [refreshingProgress, setRefreshingProgress] = useState(false);
   const [dialog, setDialog] = useState<'info' | 'cover' | 'cover-editor' | 'metadata' | 'anilist' | 'chapter-mappings' | null>(null);
   const [selectedView, setView] = useState<SeriesView | null>(openFiles ? 'files' : null);
   const [volume, setVolume] = useState<string | null>(null);
@@ -724,10 +726,31 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const reading = details?.reading;
   const title = metadata?.title ?? series?.title ?? 'Series';
   const seriesUrl = `${ROOTS_URL}/${rootId}/series/${seriesKey}`;
+  const notify = useToast();
   const selectedVolumePages = details?.volumeReading.find(item => item.volume === volume)?.pageCount;
   const seriesTools = { url: seriesUrl, version, onSignedOut, onChange: onDataChanged, published };
   const editor = { rootId, seriesKey, title, published, reviewFiles: series?.reviewFiles, onSignedOut, onChange: onDataChanged };
   const view = selectedView ?? details?.defaultInventoryView ?? (detailsLoading && !details ? null : 'files');
+
+  async function refreshProgress() {
+    setRefreshingProgress(true);
+    try {
+      const response = await fetch(seriesUrl + '/metadata/anilist/refresh-progress?published=' + published,
+        { method: 'POST', headers: { 'X-CSRF-Token': await getCsrfToken() } });
+      if (response.status === 401) return onSignedOut();
+      if (!response.ok) {
+        const failure = await response.json().catch(() => null) as { message?: string } | null;
+        throw new Error(failure?.message ?? 'Could not refresh release progress from AniList.');
+      }
+      onDataChanged();
+      notify('success', 'Release totals and status refreshed from AniList.');
+    } catch (error) {
+      notify('error', error instanceof Error ? error.message : 'Could not refresh release progress from AniList.');
+    } finally {
+      setRefreshingProgress(false);
+    }
+  }
+
   return (
     <section className="workspace-page" aria-labelledby="series-heading">
       <ActionLink href="#library" variant="ghost" icon={ArrowLeft} className="justify-self-start">Back to library</ActionLink>
@@ -747,13 +770,13 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
               {reading.pageIndex !== null ? 'Continue reading' : reading.hasFinishedFile ? 'Read next file' : 'Start reading'}
             </ActionLink>}
             <Button variant="secondary" icon={Info} onClick={() => setDialog('info')}>More info</Button>
-            <MoreOptions options={[
+            <MoreOptions variant="secondary" options={[
               ...(metadata ? [{ label: 'Change cover', icon: ImagePlus, onSelect: () => setDialog('cover-editor') }] : []),
-              { label: 'Edit metadata', onSelect: () => setDialog('metadata') },
-              { label: 'Find on AniList', onSelect: () => setDialog('anilist') },
-              { label: 'Chapter mappings', onSelect: () => setDialog('chapter-mappings') },
-              { label: 'Review duplicates in Tools', href: duplicateCoverageHref({ rootId, seriesKey }) },
-              { label: 'Compare folders in Tools', href: duplicateFoldersHref({ rootId, seriesKey }) },
+              { label: 'Edit metadata', icon: Pencil, onSelect: () => setDialog('metadata') },
+              { label: 'Find on AniList', icon: Search, onSelect: () => setDialog('anilist') },
+              { label: 'Chapter mappings', icon: ListTree, onSelect: () => setDialog('chapter-mappings') },
+              { label: 'Review duplicates in Tools', icon: Copy, href: duplicateCoverageHref({ rootId, seriesKey }) },
+              { label: 'Compare folders in Tools', icon: Folders, href: duplicateFoldersHref({ rootId, seriesKey }) },
             ]} />
           </div>}
           {reading?.pageIndex != null && <p className="m-0 text-sm text-muted wrap-anywhere">
@@ -765,11 +788,17 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
       {page && !series && <div className="action-row"><p className="m-0">No confirmed files are published for this series in this folder.</p>
         <ActionLink variant="secondary" href={organizeToolsHref(rootId, seriesKey)}>Review files in Tools</ActionLink></div>}
       {series && detailsError && <p role="alert" className="m-0 text-danger">{detailsError}</p>}
-      {series && details && <section aria-label="Reading and collection progress" className="surface grid gap-4 p-4 sm:grid-cols-3">
-        <CollectionTotal label="Read chapters · released" value={details.readCatalogChapters}
-          total={metadata?.totalChapters ?? details.availableChapters} />
-        <CollectionTotal label="Indexed chapters · released" value={details.availableChapters} total={metadata?.totalChapters ?? null} />
-        <CollectionTotal label="Indexed volumes · released" value={details.indexedVolumes} total={metadata?.totalVolumes ?? null} />
+      {series && details && <section aria-label="Reading and collection progress" className="surface flex flex-wrap items-center justify-end gap-4 p-4">
+        <div className="grid min-w-0 flex-[1_1_29rem] gap-4 sm:grid-cols-3">
+          <CollectionTotal label="Read chapters · released" value={details.readCatalogChapters}
+            total={metadata?.totalChapters ?? details.availableChapters} />
+          <CollectionTotal label="Indexed chapters · released" value={details.availableChapters} total={metadata?.totalChapters ?? null} />
+          <CollectionTotal label="Indexed volumes · released" value={details.indexedVolumes} total={metadata?.totalVolumes ?? null} />
+        </div>
+        {metadata?.providerId && <Button variant="secondary" icon={RefreshCw} disabled={refreshingProgress}
+          className={`size-11 shrink-0 px-0 py-0 ${refreshingProgress ? '[&>svg]:motion-safe:animate-spin' : ''}`}
+          aria-label="Refresh release totals and status from AniList" title="Refresh release totals and status from AniList"
+          aria-busy={refreshingProgress} onClick={() => void refreshProgress()} />}
       </section>}
       {series && <EditionCoverage {...seriesTools} editable={false}
         onBrowse={number => { setVolume(number); setView('chapters'); }} />}
@@ -1029,10 +1058,15 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
     <section className="grid min-w-0 gap-3" aria-labelledby="inventory-heading">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SectionHeader id="inventory-heading" title={intake ? 'Incoming inventory' : 'Inventory'} />
-        <SegmentedControl label="Inventory view" value={view} options={options}
-          onChange={view => { setView(view); setItem(null); }} />
+        <div className="ms-auto flex max-w-full items-center gap-2">
+          {coverView && <CoverDensity columns={coverColumns} visible={view === 'covers'}
+            onChange={setCoverColumns} onSignedOut={inventory.onSignedOut} />}
+          <div className="shrink-0">
+            <SegmentedControl label="Inventory view" value={view} options={options} compactOnNarrowScreens={coverView}
+              onChange={view => { setView(view); setItem(null); }} />
+          </div>
+        </div>
       </div>
-      {view === 'covers' && <CoverDensity columns={coverColumns} onChange={setCoverColumns} onSignedOut={inventory.onSignedOut} />}
       <div className="flex flex-wrap items-end gap-3">
         {intake && <Select label="Intake filter" className="w-62 max-w-full" value={intakeView} options={intakeViews} onChange={value => {
           setIntakeView(value);

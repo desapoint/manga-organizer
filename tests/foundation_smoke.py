@@ -938,6 +938,7 @@ def verify_external_metadata(executable, fixture):
                 "coverImage": {"medium": "https://s4.anilist.co.invalid/file/anilistcdn/media/manga/cover/fake.jpg"}}
 
     shared_work = {"id": 789, "title": {"english": "Shared work fixture"}, "chapters": 4, "volumes": 2}
+    release_progress = {"id": 123, "status": "FINISHED", "chapters": 15, "volumes": 4}
     cover_requests = []
     reject_cover = threading.Event()
 
@@ -957,7 +958,9 @@ def verify_external_metadata(executable, fixture):
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             variables = request["variables"]
-            if not all(field in request["query"] for field in ("coverImage", "genres", "isMediaSpoiler", "staff")):
+            if variables == {"id": 123} and "{id status chapters volumes}" in request["query"]:
+                response = {"data": {"Media": release_progress}}
+            elif not all(field in request["query"] for field in ("coverImage", "genres", "isMediaSpoiler", "staff")):
                 response = {"errors": [{"message": "Missing provider fields"}]}
             elif variables == {"title": "Issue 01"}:
                 response = {"data": {"Page": {"media": [media_result, no_cover]}}}
@@ -1089,8 +1092,18 @@ def verify_external_metadata(executable, fixture):
                 assert browser.series(root_id, "?includeTag=slow+burn&view=library")["total"] == 1
                 assert browser.series(root_id, "?search=My+corrected+title&excludeTag=Slow+burn&view=library")["total"] == 0
                 refreshed = json.loads(browser.request(url + "/metadata", 200, method="PUT", token=browser.csrf(),
-                    body={**edit, "providerId": 123, "useEditedFields": True, "summary": result["summary"]}))
+                    body={**edit, "providerId": 123, "useEditedFields": True, "summary": result["summary"], "status": "RELEASING"}))
                 assert refreshed["tags"] == expected_tags
+                sync = url + "/metadata/anilist/refresh-progress?published=true"
+                Browser(address).request(sync, 401, method="POST")
+                browser.request(sync, 400, method="POST")
+                browser.request(sync, 204, method="POST", token=browser.csrf())
+                expected = {**refreshed, "status": "FINISHED", "totalChapters": 15, "totalVolumes": 4}
+                assert json.loads(browser.request(url + "/details?published=true", 200))["metadata"] == expected
+                release_progress.update(chapters=None, volumes=None)
+                browser.request(sync, 204, method="POST", token=browser.csrf())
+                assert json.loads(browser.request(url + "/details?published=true", 200))["metadata"] == expected
+                assert browser.request(url + "/cover?highResolution=true", 200) == cached_cover
                 browser.request(f"{LIBRARY_ROOTS}/{root_id}/series?includeTag=Doujinshi&excludeTag=doujinshi", 400)
                 Browser(address).request(collections, 401)
                 browser.request(collections, 400, method="POST", body={"name": "Favorites"})
@@ -1644,6 +1657,7 @@ def verify_series_inventory_defaults(owner, root, path):
         "Elm Shelf": ("Ch.01", "Vol.02 Ch.2-5"),
         "Fir Shelf": ("Vol.01", "Ch.01", "Ch.02"),
         "Maple Shelf": ("",),
+        "Poplar Shelf": ("Vol.01",),
     }
     for index, (title, entries) in enumerate(samples.items()):
         for number, entry in enumerate(entries):
@@ -1651,11 +1665,11 @@ def verify_series_inventory_defaults(owner, root, path):
                 archive.writestr("01.png", synthetic_png(80 + index, 90 + number, 100))
     owner.scan(root)
 
-    def details(title, chapters=None, volumes=None):
+    def details(title, chapters=None, volumes=None, status=None):
         (series,) = owner.series(root, "?search=" + title.replace(" ", "+"))["items"]
         endpoint = f"{LIBRARY_ROOTS}/{root}/series/{series['key']}"
         owner.request(endpoint + "/metadata", 200, method="PUT", token=owner.csrf(),
-                      body={"kind": "manga", "title": title, "totalChapters": chapters, "totalVolumes": volumes})
+                      body={"kind": "manga", "title": title, "totalChapters": chapters, "totalVolumes": volumes, "status": status})
         return json.loads(owner.request(endpoint + "/details?published=true", 200))
 
     birch = details("Birch Shelf", 6, 2)
@@ -1671,6 +1685,31 @@ def verify_series_inventory_defaults(owner, root, path):
     assert details("Maple Shelf", 10, 2)["defaultInventoryView"] == "files"
     reading = owner.series(root, "?view=library&includeReading=true&search=Birch+Shelf")["items"][0]["readingProgress"]
     assert reading == {"status": "unstarted", "unit": "volumes", "read": 0, "total": 2}
+
+    poplar = details("Poplar Shelf", 3, 1, "FINISHED")
+    assert poplar["availableChapters"] == 0 and poplar["defaultInventoryView"] == "volumes"
+    (series,) = owner.series(root, "?view=library&search=Poplar+Shelf")["items"]
+    endpoint = f"{LIBRARY_ROOTS}/{root}/series/{series['key']}/chapter-progress?published=true"
+
+    def check_progress(status, count, total):
+        query = "?view=library&search=Poplar+Shelf&includeReading=true&limit=1"
+        page = owner.series(root, query + "&reading=" + status)
+        assert page["total"] == 1
+        assert page["items"][0]["readingProgress"] == {"status": status, "unit": "chapters", "read": count, "total": total}
+        for other in {"reading", "waiting", "completed"} - {status}:
+            assert owner.series(root, query + "&reading=" + other)["total"] == 0
+        files = owner.files(root, "?view=library&search=Poplar+Shelf&reading=" + status)
+        assert files["total"] == 1 and files["items"][0]["relativePath"].endswith("Poplar Shelf Vol.01.cbz")
+
+    for chapter in range(1, 4):
+        owner.request(endpoint, 204, method="PUT", token=owner.csrf(), body={"chapter": str(chapter), "completed": True})
+        if chapter == 1:
+            check_progress("reading", 1, 3)
+    check_progress("completed", 3, 3)
+    assert details("Poplar Shelf", 3, 1, "RELEASING")["readCatalogChapters"] == 3
+    check_progress("waiting", 3, 3)
+    details("Poplar Shelf", 4, 1, "RELEASING")
+    check_progress("reading", 3, 4)
     for file in folder.iterdir():
         file.unlink()
     folder.rmdir()

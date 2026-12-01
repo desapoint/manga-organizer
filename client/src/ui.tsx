@@ -79,6 +79,12 @@ export function SectionHeader({ id, title }: { id?: string; title: string }) {
   return <h2 id={id} className="m-0 text-lg font-semibold tracking-tight">{title}</h2>;
 }
 
+export function ProgressBar({ variant = 'solid', animated = false, className = '', ...props }:
+  ComponentProps<'progress'> & { variant?: 'solid' | 'striped'; animated?: boolean }) {
+  return <progress {...props} className={`progress-bar ${variant === 'striped' ? 'progress-bar-striped' : ''} ${className}`}
+    data-animated={animated} />;
+}
+
 export function StickyActionBar({ label, children, trailing }: { label: string; children: ReactNode; trailing?: ReactNode }) {
   return <div role="group" aria-label={label}
     className="surface sticky top-[env(safe-area-inset-top)] z-10 flex flex-wrap items-center justify-between gap-2 p-2 shadow-sm">
@@ -162,18 +168,21 @@ export function Modal({ title, onClose, children, className = '', headerClassNam
   </dialog>;
 }
 
-export function SegmentedControl<Value extends string>({ label, value, options, onChange }: {
+export function SegmentedControl<Value extends string>({ label, value, options, onChange, compactOnNarrowScreens = false }: {
   label: string;
   value: Value;
   options: readonly { value: Value; label: string }[];
   onChange: (value: Value) => void;
+  compactOnNarrowScreens?: boolean;
 }) {
+  const padding = compactOnNarrowScreens ? 'min-w-11 px-1.5 min-[360px]:px-3' : 'px-3';
   return (
     <div role="group" aria-label={label} className="inline-flex w-fit flex-wrap gap-1 rounded-xl border border-line bg-field p-1">
       {options.map(option => (
         <button key={option.value} type="button" aria-pressed={value === option.value}
-          className="min-h-11 cursor-pointer rounded-lg border border-transparent bg-transparent px-3
-            text-sm font-semibold text-muted hover:bg-nav-hover aria-pressed:border-nav-line aria-pressed:bg-nav-active aria-pressed:text-ink"
+          className={`min-h-11 cursor-pointer rounded-lg border border-transparent bg-transparent
+            text-sm font-semibold text-muted hover:bg-nav-hover aria-pressed:border-nav-line aria-pressed:bg-nav-active
+            aria-pressed:text-ink ${padding}`}
           onClick={() => onChange(option.value)}>{option.label}</button>
       ))}
     </div>
