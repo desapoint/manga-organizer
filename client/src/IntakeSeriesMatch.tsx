@@ -1,31 +1,34 @@
-import { Check, ExternalLink, ImageIcon, Link2 } from 'lucide-react';
+import { Check, ImageIcon, Link2 } from 'lucide-react';
 import { useState } from 'react';
-import { AniListComparison } from './AniListComparison';
+import { AniListCandidateReview } from './AniListCandidateReview';
+import type { CandidateReview } from './AniListCandidateReview';
+import { AniListSuggestionMenu } from './AniListSuggestionMenu';
 import { getCsrfToken } from './api';
 import type { Series } from './CatalogInventory';
 import { linkedSeriesAction } from './library';
 import { ProviderCoverPreview } from './SeriesCover';
 import { coverForMatch, saveSeriesCoverPreference, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
-import { AniListSearchAction, MetadataDescription, MetadataStatus, publicationType } from './SeriesInfo';
+import { AniListSearchAction, publicationType } from './SeriesInfo';
 import type { Metadata } from './SeriesInfo';
 import { useToast } from './Toast';
-import { ActionLink, Button, Modal, ModalFooter } from './ui';
+import { Button } from './ui';
 
-export type IntakeAniListMatch = { metadata: Metadata; revision: string | null; close: boolean };
+export type IntakeAniListMatch = { metadata: Metadata; revision: string | null; close: boolean; alternatives?: Metadata[] };
 type Props = { series: Series; onSignedOut: () => void; onSaved: () => void };
 
 export function hasIntakeSuggestion(series: Series) {
   return !!(series.aniList?.revision && series.aniList.metadata.providerId);
 }
 
-async function confirmMatch(series: Series, onSignedOut: () => void, token: string, coverDraft?: CoverChoice) {
+async function confirmMatch(series: Series, onSignedOut: () => void, token: string, coverDraft?: CoverChoice,
+  candidate = series.aniList?.metadata) {
   const match = series.aniList;
-  if (!match?.revision || !match.metadata.providerId) return null;
+  if (!match?.revision || !candidate?.providerId) return null;
   const response = await fetch(`/api/metadata-suggestions/${series.rootId}/${series.key}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
-    body: JSON.stringify({ revision: match.revision, providerId: match.metadata.providerId, reviewFiles: series.reviewFiles, cover: coverForMatch(coverDraft, match.metadata.providerId) }),
+    body: JSON.stringify({ revision: match.revision, providerId: candidate.providerId, reviewFiles: series.reviewFiles, cover: coverForMatch(coverDraft, candidate.providerId) }),
   });
   if (response.status === 401) {
     onSignedOut();
@@ -38,21 +41,24 @@ async function confirmMatch(series: Series, onSignedOut: () => void, token: stri
   return await response.json() as Metadata;
 }
 
-export function IntakeSeriesMatch({ series, onSignedOut, onSaved, disabled = false, ...draft }: Props & CoverDraftProps & { disabled?: boolean }) {
+export function IntakeSeriesMatch({ series, metadata, onSelect, onSignedOut, onSaved, disabled = false, ...draft }: Props & CoverDraftProps & {
+  metadata?: Metadata; onSelect: (candidate: Metadata) => void; disabled?: boolean;
+}) {
   const match = series.aniList;
-  const metadata = match?.metadata;
-  const [details, setDetails] = useState<Series | null>(null);
+  const matches = match ? [match.metadata, ...(match.alternatives ?? [])] : [];
+  const selected = Math.max(0, matches.findIndex(candidate => candidate.providerId === metadata?.providerId));
+  const [preview, setPreview] = useState<{ review: CandidateReview; series: Series; matches: Metadata[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [assigning, setAssigning] = useState(false);
   const notify = useToast();
   const saving = busy || assigning;
 
-  async function apply(review: Series, cover = draft.coverDraft) {
+  async function apply(review: Series, candidate: Metadata, cover = draft.coverDraft) {
     setBusy(true);
     try {
-      const saved = await confirmMatch(review, onSignedOut, await getCsrfToken(), cover);
+      const saved = await confirmMatch(review, onSignedOut, await getCsrfToken(), cover, candidate);
       if (saved) {
-        setDetails(null);
+        setPreview(null);
         draft.onCoverDraftChange?.(undefined);
         notify('success', `Linked ${saved.title} to AniList.`, linkedSeriesAction(review.rootId, review.key));
         onSaved();
@@ -64,25 +70,32 @@ export function IntakeSeriesMatch({ series, onSignedOut, onSaved, disabled = fal
     }
   }
 
+  function openReview(review: CandidateReview) {
+    setPreview({ review, series, matches });
+  }
+
   return <>
     <div className="intake-series-match flex min-w-0 items-center">
-      {metadata ? <div className="flex min-w-0 w-full items-center gap-2 px-1">
+      {metadata && match ? <div className="flex min-w-0 w-full items-center gap-2 px-1">
         <ProviderCoverPreview title={metadata.title} src={metadata.providerDetails?.coverUrl ?? undefined}
           largeSrc={metadata.providerDetails?.coverLargeUrl ?? undefined} className="intake-series-thumbnail shrink-0" />
-        <button type="button" onClick={() => setDetails(series)} aria-label={`AniList details for ${metadata.title}`}
+        <button type="button" onClick={() => openReview({ index: selected, view: 'details' })} aria-label={`AniList details for ${metadata.title}`}
         title={metadata.title} disabled={saving || disabled}
         className="flex flex-1 min-w-0 cursor-pointer items-center gap-2 rounded-lg border-0 bg-transparent px-1 py-1 text-start text-ink
           enabled:hover:bg-nav-hover disabled:cursor-default">
         <span className="min-w-0">
           <strong className="block truncate text-sm">{metadata.title}</strong>
-          <span className="block truncate text-xs text-muted">{match.revision ? match.close ? 'Close AniList match' : 'AniList suggestion' : 'Linked to AniList'}
+          <span className="block truncate text-xs text-muted">{match.revision ? match.close && selected === 0 ? 'Close AniList match' : 'AniList suggestion' : 'Linked to AniList'}
             {metadata.providerDetails?.format?.toUpperCase() === 'NOVEL' && ` · ${publicationType(metadata)}`}</span>
         </span>
-      </button></div> : series.lookupQueued && <span className="truncate px-1 text-xs text-muted">AniList lookup queued</span>}
+      </button>
+        {matches.length > 1 && <AniListSuggestionMenu matches={matches} selected={selected} disabled={saving || disabled}
+          onSelect={onSelect} onReview={openReview} />}
+      </div> : series.lookupQueued && <span className="truncate px-1 text-xs text-muted">AniList lookup queued</span>}
     </div>
     <div className="intake-series-confirm grid min-w-0 justify-items-end">
       {(match?.revision || saving) && <Button icon={Check} variant="secondary" className="w-full max-w-39 px-2"
-        disabled={saving || disabled} aria-busy={saving} onClick={() => void apply(series)}>
+        disabled={saving || disabled} aria-busy={saving} onClick={() => { if (metadata) void apply(series, metadata); }}>
         <span className="truncate">{saving ? 'Linking…' : 'Confirm match'}</span>
       </Button>}
     </div>
@@ -90,42 +103,11 @@ export function IntakeSeriesMatch({ series, onSignedOut, onSaved, disabled = fal
       <AniListSearchAction {...draft} rootId={series.rootId} seriesKey={series.key} title={series.title} lookupTitle={series.lookupTitle} iconOnly intake
         reviewFiles={series.reviewFiles} disabled={saving || disabled} onAssigningChange={setAssigning} onChange={onSaved} onSignedOut={onSignedOut} />
     </div>
-    {details?.aniList && <IntakeMatchDialog {...draft} onSaved={onSaved} series={details} match={details.aniList} busy={busy} onSignedOut={onSignedOut}
-      onClose={() => { if (!busy) setDetails(null); }} onConfirm={cover => apply(details, cover)} />}
-  </>;
-}
-
-function IntakeMatchDialog({ series, match, busy, onClose, onConfirm, onSignedOut, onSaved, ...draft }: CoverDraftProps & {
-  series: Series; match: IntakeAniListMatch; busy: boolean; onSaved: () => void; onClose: () => void;
-  onConfirm: (cover?: CoverChoice) => Promise<void>; onSignedOut: () => void;
-}) {
-  const [comparing, setComparing] = useState(false);
-  const { metadata } = match;
-
-  return <>
-    <Modal title={metadata.title} wide onClose={onClose}
-      headerClassName="border-b border-line pb-3 sm:pb-4 [&_h2]:wrap-anywhere [&_h2]:text-xl sm:[&_h2]:text-2xl">
-      <div className="grid gap-5 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-6">
-        <aside aria-label="Cover and publication status" className="grid min-w-0 justify-items-start self-start gap-2.5">
-          <ProviderCoverPreview src={metadata.providerDetails?.coverUrl ?? undefined}
-            largeSrc={metadata.providerDetails?.coverLargeUrl ?? undefined} title={metadata.title}
-            className="h-36 max-h-[45dvh] w-24 rounded-lg sm:h-54 sm:w-36 [&_img]:object-top" />
-          {metadata.providerUrl && <ActionLink variant="secondary" icon={ExternalLink} href={metadata.providerUrl}
-            target="_blank" rel="noreferrer">Open AniList</ActionLink>}
-          <MetadataStatus metadata={metadata} />
-        </aside>
-        <MetadataDescription metadata={metadata} layout="preview" />
-      </div>
-      <ModalFooter>
-        {match.revision && series.reviewFiles && <p className="m-0 text-end text-sm text-muted">
-          This confirms {series.reviewFiles.length.toLocaleString()} reviewed {series.reviewFiles.length === 1 ? 'file' : 'files'}.
-        </p>}
-        <Button variant="secondary" disabled={busy} onClick={() => setComparing(true)}>Compare</Button>
-        {match.revision && <Button icon={Check} disabled={busy} onClick={() => void onConfirm()}>{busy ? 'Confirming…' : 'Confirm match'}</Button>}
-      </ModalFooter>
-    </Modal>
-    {comparing && <AniListComparison {...draft} stage={!!match.revision} onChange={onSaved} rootId={series.rootId} seriesKey={series.key} title={series.title}
-      candidate={metadata} onSignedOut={onSignedOut} onClose={() => setComparing(false)} onConfirm={match.revision ? onConfirm : undefined} />}
+    {preview && <AniListCandidateReview {...draft} review={preview.review} matches={preview.matches} rootId={preview.series.rootId}
+      seriesKey={preview.series.key} title={preview.series.title} stage={!!preview.series.aniList?.revision}
+      reviewedFileCount={preview.series.aniList?.revision ? preview.series.reviewFiles?.length : undefined}
+      onChange={onSaved} onSignedOut={onSignedOut} onClose={() => setPreview(null)}
+      onConfirm={preview.series.aniList?.revision ? (candidate, cover) => apply(preview.series, candidate, cover) : undefined} />}
   </>;
 }
 

@@ -3083,6 +3083,10 @@ def verify_metadata_queue(executable, fixture):
                 alpha = rows["Alpha Shelf"]
                 assert alpha["candidates"][0]["matchingTitle"] == "Alpha Shelf"
                 assert len(rows["Beta Shelf"]["candidates"]) == 2 and rows["Gamma Shelf"]["candidates"] == []
+                beta = browser.series(root, "?view=all&search=Beta+Shelf")["items"][0]["aniList"]
+                assert beta["metadata"]["providerId"] == 22 and not beta["close"]
+                assert [match["providerId"] for match in beta["alternatives"]] == [23]
+                assert beta["revision"] == rows["Beta Shelf"]["revision"]
                 close = browser.series(root, "?view=close&limit=1")
                 assert close["total"] == 1 and close["items"][0]["title"] == "Alpha Shelf"
                 assert close["items"][0]["aniList"]["close"] and close["items"][0]["aniList"]["metadata"]["providerId"] == 21

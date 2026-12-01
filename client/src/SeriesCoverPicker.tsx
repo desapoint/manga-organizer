@@ -75,7 +75,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   const [options, setOptions] = useState<Options | null>(null);
   const [offset, setOffset] = useState(0);
   const [browse, setBrowse] = useState(false);
-  const [selection, setSelection] = useState<CoverChoice>();
+  const [coverSelection, setSelection] = useState<CoverChoice>();
   const [local, setLocal] = useState<Candidate>();
   const [version, setVersion] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
@@ -98,6 +98,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   }, [url, query, version, revision, onSignedOut]);
 
   const providerId = candidate?.providerId ?? options?.aniListProviderId;
+  const selection = coverForMatch(coverSelection, providerId);
   const cachedProvider = options?.hasCachedAniListCover && providerId === options.aniListProviderId
     ? url + '/cover?revision=' + version : undefined;
   const providerSrc = hideProvider ? undefined : cachedProvider ?? (candidate ? candidate.providerDetails?.coverUrl : options?.aniListCoverUrl);

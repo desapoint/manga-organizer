@@ -1,9 +1,9 @@
-import { Check } from 'lucide-react';
+import { Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { formatSize, isReadableArchive, ROOTS_URL } from './library';
 import { Select } from './Select';
-import { SeriesCoverPicker, seriesCoverUrl } from './SeriesCoverPicker';
+import { coverForMatch, SeriesCoverPicker, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
 import { MetadataDescription, MetadataStatus, useSeriesDetails } from './SeriesInfo';
 import type { Metadata } from './SeriesInfo';
@@ -22,11 +22,24 @@ export type ComparisonFile = {
   filenameEvidence?: { title: string; alternateTitle: string | null; creator: string | null } | null;
 };
 
+export type CandidateNavigation = { index: number; count: number; onNavigate: (index: number) => void };
+
+export function AniListCandidatePager({ index, count, onNavigate, disabled = false }: CandidateNavigation & { disabled?: boolean }) {
+  if (count < 2) return null;
+  return <div role="group" aria-label="AniList match navigation" className="me-auto inline-flex items-center gap-1.5">
+    <Button variant="secondary" icon={ChevronLeft} className="size-11 px-0 py-0" aria-label="Previous match" title="Previous match"
+      disabled={disabled || index === 0} onClick={() => onNavigate(index - 1)} />
+    <span role="status" className="px-1 text-sm whitespace-nowrap text-muted tabular-nums">{index + 1} of {count}</span>
+    <Button variant="secondary" icon={ChevronRight} className="size-11 px-0 py-0" aria-label="Next match" title="Next match"
+      disabled={disabled || index === count - 1} onClick={() => onNavigate(index + 1)} />
+  </div>;
+}
+
 export function AniListComparison({ rootId, seriesKey, title, published, candidate, localFile, onSignedOut, onClose, onChange,
-  stage, onConfirm, confirmLabel = 'Confirm match', ...draft }: CoverDraftProps & {
+  stage, onConfirm, confirmLabel = 'Confirm match', navigation, ...draft }: CoverDraftProps & {
   rootId: string; seriesKey: string; title: string; published?: boolean; candidate: Metadata;
   localFile?: ComparisonFile; stage?: boolean; onChange: () => void; onSignedOut: () => void; onClose: () => void;
-  onConfirm?: (cover?: CoverChoice) => void | Promise<void>; confirmLabel?: string;
+  onConfirm?: (cover?: CoverChoice) => void | Promise<void>; confirmLabel?: string; navigation?: CandidateNavigation;
 }) {
   const [selectedId, setSelectedId] = useState('');
   const [selection, setSelection] = useState<{ fileId?: string; cover: CoverChoice }>();
@@ -47,7 +60,8 @@ export function AniListComparison({ rootId, seriesKey, title, published, candida
     if (!onConfirm || confirming) return;
     setConfirming(true);
     try {
-      await onConfirm((selection?.fileId === file?.id ? selection?.cover : undefined) ?? draft.coverDraft);
+      const localSelection = selection?.fileId === file?.id ? selection?.cover : undefined;
+      await onConfirm(coverForMatch(localSelection, candidate.providerId) ?? coverForMatch(draft.coverDraft, candidate.providerId));
     } finally {
       setConfirming(false);
     }
@@ -97,16 +111,18 @@ export function AniListComparison({ rootId, seriesKey, title, published, candida
         </section>
         <section aria-label="AniList metadata" className="grid min-w-0 content-start gap-3">
           <h3 className="m-0 font-semibold">AniList metadata</h3>
+          <p className="m-0 font-semibold wrap-anywhere">{candidate.title}</p>
           <PublicationCounts metadata={candidate} />
-          <MetadataDescription metadata={candidate} layout="preview" />
+          <MetadataDescription key={candidate.providerId} metadata={candidate} layout="preview" />
         </section>
       </div>
     </div>
-    {onConfirm && <ModalFooter>
-      <Button icon={Check} disabled={confirming} aria-busy={confirming} onClick={() => void confirm()}>
+    <ModalFooter>
+      {navigation && <AniListCandidatePager {...navigation} disabled={confirming} />}
+      {onConfirm && <Button icon={Check} disabled={confirming} aria-busy={confirming} onClick={() => void confirm()}>
         {confirming ? 'Confirming…' : confirmLabel}
-      </Button>
-    </ModalFooter>}
+      </Button>}
+    </ModalFooter>
   </Modal>;
 }
 

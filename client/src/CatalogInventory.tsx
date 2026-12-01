@@ -24,7 +24,7 @@ import type { CoverReading } from './LibraryCoverSettings';
 import type { IntakeAniListMatch, IntakeCoverSource } from './IntakeSeriesMatch';
 import { EditReleaseTags, ReleaseSelectionActions, SelectReleaseCheckbox, useReleaseSelection } from './ReleaseTagsEditor';
 import type { LibraryRoot } from './library';
-import type { ReviewedFile } from './SeriesInfo';
+import type { Metadata, ReviewedFile } from './SeriesInfo';
 import { AniListSearchAction, AniListSearchDialog, MetadataDescription, MetadataDialogAction, MetadataDraftDialog,
   publicationType, SeriesInfo, useSeriesDetails } from './SeriesInfo';
 import { EditionCoverage, SeriesChapterList, SeriesVolumeList } from './EditionCoverage';
@@ -599,11 +599,14 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   );
 }
 
-function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, actionsDisabled, initiallyOpen, coverDraft, onCoverDraftChange, ...inventory }: InventoryActions & CoverDraftProps & {
+function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, actionsDisabled, initiallyOpen, coverDraft, onCoverDraftChange,
+  selectedMatch = series.aniList?.metadata, onSelectMatch, ...inventory }: InventoryActions & CoverDraftProps & {
   series: Series; onInspect?: Inspect; coverVersion: string; catalogView: CatalogView;
   selection?: { checked: boolean; disabled: boolean; toggle: () => void };
   actionsDisabled?: boolean;
   initiallyOpen?: boolean;
+  selectedMatch?: Metadata;
+  onSelectMatch: (candidate: Metadata) => void;
 }) {
   const [open, setOpen] = useState(!!initiallyOpen);
   const filesId = useId();
@@ -619,7 +622,7 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
         <SeriesCoverPreview title={series.title} rootId={inventory.rootId} seriesKey={series.key} available={!!series.hasLocalCover} localOnly
           revision={coverVersion} className="intake-series-thumbnail" />
         <ChooseSeriesCover {...draft} iconOnly url={seriesCoverUrl(inventory.rootId, series.key)} title={series.title}
-          candidate={series.aniList?.metadata} stage={!!series.aniList?.revision} onSignedOut={inventory.onSignedOut} onSaved={inventory.onDataChanged} />
+          candidate={selectedMatch} stage={!!series.aniList?.revision} onSignedOut={inventory.onSignedOut} onSaved={inventory.onDataChanged} />
         <button type="button" className="intake-series-title flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-lg
           border-0 bg-transparent p-1 text-start text-ink hover:bg-nav-hover"
           title={series.title} aria-expanded={open} aria-controls={filesId} onClick={() => setOpen(value => !value)}>
@@ -630,7 +633,8 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
           <ChevronRight aria-hidden="true" className={`size-4 shrink-0 text-muted ${open ? 'rotate-90' : ''}`} />
         </button>
       </div>
-      <IntakeSeriesMatch {...draft} series={series} disabled={actionsDisabled} onSignedOut={inventory.onSignedOut} onSaved={inventory.onDataChanged} />
+      <IntakeSeriesMatch {...draft} series={series} metadata={selectedMatch} onSelect={onSelectMatch}
+        disabled={actionsDisabled} onSignedOut={inventory.onSignedOut} onSaved={inventory.onDataChanged} />
       <Button variant="ghost" icon={Info} className="intake-series-info size-11 px-0 py-0" aria-label={`Intake details for ${series.title}`}
         title="Intake details" onClick={() => onInspect({ kind: 'series', series })} />
     </div>
@@ -639,7 +643,7 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
         <FileInventory {...inventory} seriesKey={series.key} onInspect={onInspect} management={inventory} catalogView={catalogView}
           importGroupSize={series.fileCount} seriesToolbar={actions => <SeriesInfo {...draft} rootId={inventory.rootId} seriesKey={series.key}
             title={series.title} lookupTitle={series.lookupTitle} version={inventory.version} onChange={inventory.onDataChanged} onSignedOut={inventory.onSignedOut}
-            suggestion={series.aniList?.revision ? series.aniList.metadata : undefined} reviewFiles={series.reviewFiles} actions={actions} />} />
+            suggestion={series.aniList?.revision ? selectedMatch : undefined} reviewFiles={series.reviewFiles} actions={actions} />} />
       </>}
     </div>
   </li>;
@@ -855,6 +859,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
   const { rootId, version, onSignedOut } = inventory;
   const [lookupRevision, setLookupRevision] = useState(0);
   const [coverDrafts, setCoverDrafts] = useState<Record<string, CoverChoice>>({});
+  const [matchChoices, setMatchChoices] = useState<Record<string, { revision: string; providerId: number }>>({});
   const [batchAction, setBatchAction] = useState<'link' | IntakeCoverSource | null>(null);
   const [grouping, setGrouping] = useState<Series[] | null>(null);
   const params = catalogFilterQuery(filters, catalogView === 'library', reading);
@@ -874,11 +879,27 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
   const canSelect = !!onInspect && !focusSeriesKey;
   const pageKeys = canSelect ? page?.items.map(item => item.key) ?? [] : [];
   const selection = useReleaseSelection(String(offset), pageKeys, canSelect);
-  const selected = page?.items.filter(item => selection.selected.has(item.key)) ?? [];
+  const selected = (page?.items ?? []).filter(item => selection.selected.has(item.key)).map(item => {
+    const chosen = selectedMatch(item);
+    return chosen && item.aniList ? { ...item, aniList: { ...item.aniList, metadata: chosen } } : item;
+  });
   const suggestionKeys = canSelect ? page?.items.filter(hasIntakeSuggestion).map(item => item.key) ?? [] : [];
   const allSuggestionsSelected = suggestionKeys.length > 0 && suggestionKeys.every(key => selection.selected.has(key));
   const suggestionLabel = allSuggestionsSelected ? 'Deselect suggestions' : 'Select suggestions';
   const batchBusy = batchAction !== null;
+
+  function selectedMatch(item: Series) {
+    const choice = matchChoices[item.key];
+    const match = item.aniList;
+    if (!choice || choice.revision !== match?.revision) return;
+    return match.alternatives?.find(candidate => candidate.providerId === choice.providerId);
+  }
+
+  function selectMatch(item: Series, candidate: Metadata) {
+    const revision = item.aniList?.revision;
+    const providerId = candidate.providerId;
+    if (revision && providerId !== null) setMatchChoices(current => ({ ...current, [item.key]: { revision, providerId } }));
+  }
 
   function setCoverDraft(key: string, choice: CoverChoice | undefined) {
     setCoverDrafts(current => {
@@ -923,6 +944,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
           {coverGrid ? <CoverGrid series={page.items} coverVersion={coverVersion} coverColumns={coverColumns} /> : (
             <ul className={`m-0 grid min-w-0 list-none gap-2 p-0 ${onInspect ? 'intake-series-list' : ''}`} role="list" aria-label="Series groups">
               {page.items.map(series => <SeriesRow key={series.key} series={series} catalogView={catalogView} initiallyOpen={!!focusSeriesKey}
+                selectedMatch={selectedMatch(series)} onSelectMatch={candidate => selectMatch(series, candidate)}
                 coverDraft={coverDrafts[series.key]} onCoverDraftChange={choice => setCoverDraft(series.key, choice)}
                 onInspect={onInspect} coverVersion={coverVersion} {...inventory} actionsDisabled={batchBusy} selection={canSelect ? {
                   checked: selection.selected.has(series.key),

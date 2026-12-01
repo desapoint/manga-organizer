@@ -6,7 +6,8 @@ using Microsoft.Data.Sqlite;
 namespace MangaOrganizer.Server;
 
 internal sealed record CoverReadingProgress(string Status, string? Unit, long Read, long Total);
-internal sealed record CatalogAniList(SeriesMetadata Metadata, string? Revision, bool Close);
+internal sealed record CatalogAniList(SeriesMetadata Metadata, string? Revision, bool Close,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SeriesMetadata>? Alternatives = null);
 internal sealed record LibrarySeriesLocation(Guid RootId, string SeriesKey);
 internal sealed record CatalogSeries(Guid RootId, string Key, string Title, long FileCount, bool Suggested, bool HasCover, bool HasMetadata,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CatalogAniList? AniList = null,
@@ -258,9 +259,10 @@ internal sealed partial class LibraryStore
         }
         if (!rows.GetBoolean(18) || ReadText(rows, 15) is not { } revision || ReadText(rows, 16) is not { } candidates) return null;
         if (JsonSerializer.Deserialize<MetadataProposal[]>(candidates) is not { Length: > 0 } proposals) return null;
-        var exact = proposals.Where(proposal => proposal.MatchingTitle is not null).ToArray();
-        return exact.Length == 1 ? new(exact[0].Match.ToMetadata(), revision, true)
-            : proposals.Length == 1 ? new(proposals[0].Match.ToMetadata(), revision, false) : null;
+        var best = proposals[0];
+        var close = best.MatchingTitle is not null && proposals.Count(proposal => proposal.MatchingTitle is not null) == 1;
+        var alternatives = proposals.Length > 1 ? proposals.Skip(1).Select(proposal => proposal.Match.ToMetadata()).ToArray() : null;
+        return new(best.Match.ToMetadata(), revision, close, alternatives);
     }
 
     public IReadOnlyList<string> ReadSeriesTags(Guid? root)
