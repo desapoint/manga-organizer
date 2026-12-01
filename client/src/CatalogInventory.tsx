@@ -63,6 +63,7 @@ export type Series = { rootId: string; key: string; title: string; fileCount: nu
 type Page<T> = { total: number; items: T[]; lookupQueued?: boolean };
 type InventoryProps = { rootId: string; version: string; onSignedOut: () => void };
 type FileManagement = { onDataChanged: () => void; managedFolders: LibraryRoot[]; intakeDestinations?: LibraryRoot[];
+  intakeRootPath?: string;
   onQuickScan?: () => void; onMoved: (intakeTransfer?: boolean) => void };
 type InventoryActions = InventoryProps & FileManagement;
 type Inspection = { kind: 'series'; series: Series } | { kind: 'file'; file: CatalogEntry }
@@ -488,8 +489,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
     if (entries) entries.push(file);
     else visibleFolders.set(directory, [file]);
   }
-  const folderInfo = new Map(folders?.map((folder, index) => [folder.directory,
-    { ids: folder.fileIds, label: folder.directory ? `Folder ${index + 1}` : 'Intake root' }]));
+  const idsByFolder = new Map(folders?.map(folder => [folder.directory, folder.fileIds]));
 
   function selectionState(ids: string[]) {
     if (!ids.some(id => selection.selected.has(id))) return false;
@@ -526,14 +526,15 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
           </div>
           <ul className={`catalog-files ${rowLayout}`} role="list" aria-label={label}>
             {[...visibleFolders].flatMap(([directory, entries]) => {
-              const folder = folderInfo.get(directory);
-              const folderIds = folder?.ids ?? [];
-              const folderLabel = folder?.label ?? 'Folder';
+              const folderIds = idsByFolder.get(directory) ?? [];
+              const folderLabel = directory || management?.intakeRootPath || 'Intake root';
               return [
                 showFolders && onInspect && <li key={`folder:${directory}`} className="catalog-folder-heading">
                   <SelectReleaseCheckbox label={`Select all eligible files in ${folderLabel}`} checked={selectionState(folderIds)}
                     disabled={!folderIds.length} onChange={() => selection.toggle(folderIds)} />
-                  <span className="min-w-0 wrap-anywhere">{folderLabel}</span>
+                  <span className="min-w-0 wrap-anywhere">{folderLabel}{' '}
+                    <span className="text-muted tabular-nums">({folderIds.length.toLocaleString()})</span>
+                  </span>
                   <Button variant="ghost" icon={Info} aria-label={`Open ${folderLabel} details`} title="Folder details"
                     onClick={() => onInspect({ kind: 'folder', directory })} />
                 </li>,
@@ -911,7 +912,8 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
   const activeFilters = filterCounts(filters);
   const [catalogRevision, setCatalogRevision] = useState(0);
   const notify = useToast();
-  const catalog = { ...inventory, version: `${inventory.version}:${catalogRevision}`, managedFolders, intakeDestinations, onQuickScan,
+  const catalog = { ...inventory, version: `${inventory.version}:${catalogRevision}`, managedFolders, intakeDestinations,
+    intakeRootPath: intake ? rootPath : undefined, onQuickScan,
     onDataChanged: () => {
       setCatalogRevision(value => value + 1);
       setItem(null);
