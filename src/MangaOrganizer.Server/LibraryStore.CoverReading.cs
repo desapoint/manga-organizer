@@ -61,10 +61,11 @@ internal sealed partial class LibraryStore
     {
         var view = ReadDefaultInventoryView(command, totalChapters, totalVolumes);
         string? unit = view == "files" ? null : view;
+        long? releasedChaptersRead = null;
         (long Read, long Total) counts = view switch
         {
             "chapters" when !started && totalChapters > 0 => (0, totalChapters),
-            "chapters" => ReadChapterProgress(command, root, totalChapters),
+            "chapters" => ReadChapterProgress(command, root, totalChapters, out releasedChaptersRead),
             "volumes" when !started && totalVolumes > 0 => (0, totalVolumes),
             "volumes" => ReadVolumeProgress(command, totalVolumes),
             _ when started => ReadFileProgress(command),
@@ -72,7 +73,7 @@ internal sealed partial class LibraryStore
         };
         if (started && view != "chapters" && (totalChapters > 0 || counts.Read == 0))
         {
-            var chapters = ReadChapterProgress(command, root, totalChapters);
+            var chapters = ReadChapterProgress(command, root, totalChapters, out releasedChaptersRead);
             if (totalChapters > 0 && chapters.Read == totalChapters || counts.Read == 0 && chapters.Read > 0)
             {
                 unit = "chapters";
@@ -82,9 +83,12 @@ internal sealed partial class LibraryStore
 
         var continuing = publicationStatus?.Trim().Replace(' ', '_').ToUpperInvariant()
             is "RELEASING" or "CURRENTLY_RELEASING" or "ONGOING" or "CONTINUING" or "HIATUS";
+        var caughtUp = started && continuing && (releasedChaptersRead is { } read
+            ? read == totalChapters
+            : ReadLocalReleasesComplete(command, root, totalChapters));
         var readAll = counts.Total > 0 && counts.Read == counts.Total;
         var status = !started ? "unstarted" : continuing
-            ? ReadLocalReleasesComplete(command, root, totalChapters) ? "waiting" : "reading"
+            ? caughtUp ? "waiting" : "reading"
             : readAll ? "completed" : "reading";
         return new(status, unit, counts.Read, counts.Total);
     }
@@ -98,19 +102,29 @@ internal sealed partial class LibraryStore
         }
     }
 
-    private static (long Read, long Total) ReadChapterProgress(SqliteCommand command, Guid root, int released)
+    private static (long Read, long Total) ReadChapterProgress(SqliteCommand command, Guid root, int released, out long? releasedChaptersRead)
     {
         BindCoverChapterCatalog(command, root, released);
-        command.CommandText = ChapterCatalog(true, progressOnly: true) + """
-            SELECT CASE WHEN $totalChapters > 0 THEN COUNT(DISTINCT CASE WHEN completed
-                        AND CAST(CAST(chapter AS INTEGER) AS TEXT) = chapter
-                        AND CAST(chapter AS INTEGER) BETWEEN 1 AND $totalChapters THEN chapter END)
-                    ELSE COALESCE(SUM(completed), 0) END, COUNT(*)
+        command.CommandText = ChapterCatalog(true, progressOnly: true, includeManualCompletion: true) + """
+            , numbered_chapters AS (
+                SELECT CAST(chapter AS INTEGER) AS number, completed FROM catalog
+                WHERE CAST(CAST(chapter AS INTEGER) AS TEXT) = chapter
+                    AND CAST(chapter AS INTEGER) > 0
+                    AND (NOT missing OR manual_completed IS NOT NULL)
+            )
+            SELECT CASE WHEN $released > 0 THEN (
+                    SELECT COUNT(DISTINCT number) FROM numbered_chapters WHERE number <= $released AND completed)
+                    ELSE COALESCE(SUM(completed), 0) END, COUNT(*),
+                CASE WHEN $released > 0 THEN (
+                    SELECT COUNT(*) > 0 AND MAX(number) <= $released AND COUNT(*) = COUNT(DISTINCT number) FROM numbered_chapters)
+                    ELSE 0 END
             FROM catalog;
             """;
         using var rows = command.ExecuteReader();
         rows.Read();
-        return (rows.GetInt64(0), released > 0 ? released : rows.GetInt64(1));
+        var read = rows.GetInt64(0);
+        releasedChaptersRead = rows.GetBoolean(2) ? read : null;
+        return (read, released > 0 ? released : rows.GetInt64(1));
     }
 
     private static bool ReadLocalReleasesComplete(SqliteCommand command, Guid root, int released)

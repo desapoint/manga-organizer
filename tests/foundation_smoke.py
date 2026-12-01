@@ -1657,6 +1657,7 @@ def verify_series_inventory_defaults(owner, root, path):
         "Elm Shelf": ("Ch.01", "Vol.02 Ch.2-5"),
         "Fir Shelf": ("Vol.01", "Ch.01", "Ch.02"),
         "Maple Shelf": ("",),
+        "Oak Shelf": ("Vol.01 Ch.01", "Vol.02 Ch.01"),
         "Poplar Shelf": ("Vol.01",),
         "Willow Shelf": ("Vol.01", "Vol.02", "Vol.03", "Ch.07", "Ch.07 (Digital)"),
     }
@@ -1715,18 +1716,38 @@ def verify_series_inventory_defaults(owner, root, path):
             check_progress("reading", 1, 3)
     check_progress("completed", 3, 3)
     assert details("Poplar Shelf", 3, 1, "RELEASING")["readCatalogChapters"] == 3
-    check_progress("reading", 3, 3)
+    check_progress("waiting", 3, 3)
     (volume,) = owner.files(root, "?view=library&search=Poplar+Shelf")["items"]
     update_reading(volume)
-    check_progress("waiting", 3, 3)
     details("Poplar Shelf", 4, 1, "RELEASING")
-    check_progress("waiting", 1, 1, unit="volumes")
+    check_progress("reading", 1, 1, unit="volumes")
+    owner.request(endpoint, 204, method="PUT", token=owner.csrf(), body={"chapter": "4", "completed": True})
+    check_progress("waiting", 4, 4)
+
+    details("Cedar Shelf", 3, 1, "HIATUS")
+    for file in owner.files(root, "?view=library&search=Cedar+Shelf")["items"]:
+        update_reading(file)
+    check_progress("reading", 2, 3, title="Cedar Shelf", files_count=2)
+    details("Cedar Shelf", 1, 1, "HIATUS")
+    (cedar_series,) = owner.series(root, "?view=library&search=Cedar+Shelf")["items"]
+    cedar_marks = f"{LIBRARY_ROOTS}/{root}/series/{cedar_series['key']}/chapter-progress?published=true"
+    owner.request(cedar_marks, 204, method="PUT", token=owner.csrf(), body={"volume": "1", "chapter": "2", "completed": False})
+    check_progress("reading", 1, 1, title="Cedar Shelf", files_count=2)
+    owner.request(cedar_marks, 204, method="PUT", token=owner.csrf(), body={"volume": "1", "chapter": "2", "completed": True})
+    check_progress("waiting", 1, 1, title="Cedar Shelf", files_count=2)
+
+    details("Oak Shelf", 2, 2, "RELEASING")
+    for file in owner.files(root, "?view=library&search=Oak+Shelf")["items"]:
+        update_reading(file)
+    check_progress("waiting", 1, 2, title="Oak Shelf", files_count=2)
 
     details("Maple Shelf", status="RELEASING")
     (unnumbered,) = owner.files(root, "?view=library&search=Maple+Shelf")["items"]
     update_reading(unnumbered, completed=False)
     check_progress("reading", 0, 1, unit=None, title="Maple Shelf")
     update_reading(unnumbered, revision=1, page=1)
+    check_progress("waiting", 1, 1, unit=None, title="Maple Shelf")
+    details("Maple Shelf", 8, status="RELEASING")
     check_progress("waiting", 1, 1, unit=None, title="Maple Shelf")
 
     assert details("Willow Shelf", status="RELEASING")["defaultInventoryView"] == "volumes"
