@@ -9,7 +9,7 @@ internal sealed record ArchiveCoverInspection(CoverSource? Cover, int PageCount)
 
 internal static class CoverArt
 {
-    private static readonly string[] Extensions = [".png", ".jpg", ".jpeg", ".webp"];
+    private static readonly string[] Extensions = [".png", ".jpg", ".jpeg", ".webp", ".jxl", ".jpe", ".jfif", ".gif", ".bmp"];
 
     public static IReadOnlyList<FileInfo> Sidecars(DirectoryInfo directory)
     {
@@ -62,7 +62,7 @@ internal static class CoverArt
                         return new CoverSource(path, size, modified, null, saved, stamp);
 
                     using var stream = new FileStream(handle, FileAccess.Read);
-                    return stream.Length == size && RasterImage.Read(stream, size, RasterImage.MaxCoverBytes) is { } image
+                    return stream.Length == size && RasterImage.Read(stream, size, RasterImage.MaxSourceCoverBytes) is { } image
                         && cache.Store(image) is { } digest ? new CoverSource(path, size, modified, null, digest, stamp) : null;
                 });
             }
@@ -93,16 +93,10 @@ internal static class CoverArt
                 var pages = ArchivePages.Entries(archive).ToArray();
                 if (pages.Length == 0 || !findCover) return new ArchiveCoverInspection(null, pages.Length);
 
-                var designated = ComicInfoCover(archive);
-                var candidates = new List<ComicEntry>();
-                if (designated is >= 0 && designated < pages.Length) candidates.Add(pages[designated.Value]);
-                candidates.AddRange(pages.Take(1).Where(page => Path.GetFileNameWithoutExtension(page.Name) == "000"));
-                candidates.AddRange(pages.Where(IsNamedCover));
-                candidates.AddRange(pages.Take(24));
-                foreach (var entry in candidates.Distinct())
+                foreach (var entry in ArchiveCoverCandidates(archive, pages).Concat(pages.Take(24)).Distinct())
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (ArchivePages.Read(entry, RasterImage.MaxCoverBytes) is { } image && cache.Store(image) is { } digest)
+                    if (ArchivePages.Read(entry, ArchivePages.MaxPageBytes) is { } image && cache.Store(image) is { } digest)
                         return new ArchiveCoverInspection(new(relativePath, size, modifiedAt, entry.FullName, digest), pages.Length);
                 }
 
@@ -115,8 +109,25 @@ internal static class CoverArt
         }
     }
 
-    internal static bool IsNamedCover(ComicEntry entry) =>
-        Path.GetFileNameWithoutExtension(entry.Name).ToLowerInvariant() is "cover" or "front-cover" or "front_cover" or "front cover" or "frontcover";
+    internal static IEnumerable<ComicEntry> ArchiveCoverCandidates(ComicArchive archive, IReadOnlyList<ComicEntry> pages)
+    {
+        var designated = ComicInfoCover(archive);
+        if (designated is >= 0 && designated < pages.Count) yield return pages[designated.Value];
+
+        foreach (var page in pages.Where(page => IsZeroPage(page) || IsNamedCover(page))
+                     .OrderBy(page => page.FullName.Count(character => character == '/'))
+                     .ThenBy(page => !IsZeroPage(page))
+                     .ThenBy(page => SidecarNumber(page.Name) ?? 0))
+        {
+            yield return page;
+        }
+    }
+
+    internal static bool IsNamedCover(ComicEntry entry) => SidecarNumber(entry.Name) is not null ||
+        Path.GetFileNameWithoutExtension(entry.Name).ToLowerInvariant() is "front-cover" or "front_cover" or "front cover" or "frontcover";
+
+    private static bool IsZeroPage(ComicEntry entry) =>
+        Path.GetFileNameWithoutExtension(entry.Name) is { Length: > 0 } name && name.All(character => character == '0');
 
     private static int? ComicInfoCover(ComicArchive archive)
     {
@@ -139,13 +150,13 @@ internal static class CoverArt
         {
             using var archive = ArchivePages.Open(stream);
             var entry = archive is null ? null : ArchivePages.Entries(archive).FirstOrDefault(entry => entry.FullName == source.ArchiveEntry);
-            return entry is null ? null : ArchivePages.Read(entry, RasterImage.MaxCoverBytes);
+            return entry is null ? null : ArchivePages.Read(entry, ArchivePages.MaxPageBytes);
         });
         return image is not null && SHA256.HashData(image.Bytes).AsSpan().SequenceEqual(source.Sha256) ? image : null;
     }
 
     private static RasterImage? ReadSidecar(FileInfo file, long size, DateTimeOffset modifiedAt) =>
-        MediaFiles.Read(file, size, modifiedAt, stream => RasterImage.Read(stream, size, RasterImage.MaxCoverBytes));
+        MediaFiles.Read(file, size, modifiedAt, stream => RasterImage.Read(stream, size, RasterImage.MaxSourceCoverBytes));
 
     private static T? WithArchive<T>(FileInfo file, long size, DateTimeOffset modifiedAt, Func<FileStream, T?> read) where T : class
     {

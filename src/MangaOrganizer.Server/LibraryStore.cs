@@ -401,7 +401,8 @@ internal sealed partial class LibraryStore
                     SELECT DISTINCT sha256 FROM scan_hash WHERE sha256 IS NOT NULL
                     ON CONFLICT(sha256) DO NOTHING;
                 UPDATE library_content AS content SET archive_page_count = counts.page_count
-                    FROM scan_archive_pages counts WHERE content.sha256 = counts.archive_sha;
+                    FROM scan_archive_pages counts WHERE content.sha256 = counts.archive_sha
+                        AND content.archive_page_count IS NOT counts.page_count;
                 INSERT INTO inferred_volume_chapters(content_id, volume, chapters, source)
                     SELECT c.id, MIN(s.volume_hint), MIN(h.detected_chapters), MIN(h.chapter_source)
                     FROM scan_hash h JOIN scan_file s ON s.relative_path = h.relative_path

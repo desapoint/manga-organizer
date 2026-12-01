@@ -66,7 +66,7 @@ Each confirmed series owns one metadata record. Files reference it by internal s
 
 Use the pencil action on a Library chapter or volume to save its title and summary, including entries without a local file. These details belong to the series and its chapter or volume number. Archive coverage is edited separately using **Assign volume or chapters** in the Files tab.
 
-Under **Edit metadata → Series cover**, choose a scanned archive or folder cover, use the linked AniList artwork, or upload a JPEG, PNG or WebP image up to 8 MiB. A chosen local image is saved in the catalog as a WebP cover. The preference survives scans, file moves and artwork-cache clears, and **Use automatic cover** restores the scanner’s selection. With an AniList link, the preference applies to that AniList entry across the catalog.
+Under **Edit metadata → Series cover**, choose a scanned archive or folder cover, use the linked AniList artwork, or upload a JPEG, PNG or WebP image up to 64 MiB. A chosen local image is saved in the catalog as a WebP cover. The preference survives scans, file moves and artwork-cache clears, and **Use automatic cover** restores the scanner’s selection. With an AniList link, the preference applies to that AniList entry across the catalog.
 
 ## Duplicate and version workbench
 
@@ -90,7 +90,9 @@ Numbered filenames with a shared creator and title can form one suggested series
 
 Use the round checkboxes in the Import series list or choose **Select suggestions** to toggle the entries with an AniList suggestion on the current page. The action bar stays visible while scrolling on both the Series and Files tabs. Choose **Use AniList cover** or **Use local cover** to apply one cover source across the series selection. **Use local cover** selects the exact local thumbnail beside the series title. Cover choices for unlinked series are kept for review and applied when metadata is saved. Cover choices keep the selection checked.
 
-Choose **Link selected to AniList** to confirm the displayed suggestions. Entries without a suggestion are skipped. Choose **Group selected** with two or more entries, then enter a shared title or include a single saved series as the destination. Review the group as intake, confirm it with manual metadata, or explicitly link it to AniList. Grouping preserves media paths and file identities. Correct conflicting saved associations in Tools before grouping those files. Linking and grouping clear the selection.
+Choose **Link selected to AniList** to confirm the displayed suggestions. Entries without a suggestion are skipped. In an Import suggestion’s details or comparison, **Select for later** sets the match shown on the row. The selection stays in the current browser tab while the suggestion is current. **Confirm match** applies the association immediately.
+
+Choose **Group selected** with two or more entries, then enter a shared title or choose a destination that already has a selected match. A single saved series in the selection remains the destination when present. Grouping into an unconfirmed destination keeps its AniList selection for review on the Import row, where confirmation includes the newly grouped files. Grouping preserves media paths and file identities. Correct conflicting saved associations in Tools before grouping those files. Linking and grouping clear the checked rows.
 
 The Library groups files that were explicitly linked to the same AniList ID within the selected library folder. The series page includes the files, chapters, volumes and reading history from those confirmed groups. Existing links can still open the grouped page. Import keeps local groups available for correcting an association. Library folder selection continues to limit the visible inventory.
 

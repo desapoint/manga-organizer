@@ -6,10 +6,12 @@ namespace MangaOrganizer.Server;
 
 internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? transaction = null)
 {
-    public const int ArchiveCodecVersion = 1;
+    public const int ArchiveCodecVersion = 3;
     public static string MediaType(byte[] bytes) =>
         bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8 ? "image/jpeg" : "image/webp";
     private const int MaxEdge = 2048;
+    private const int PreferredBytes = 512 * 1024;
+    private const int MaxCachedBytes = 8 * 1024 * 1024;
 
     public static void Attach(SqliteConnection database, string dataDirectory)
     {
@@ -74,16 +76,36 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
 
     public static byte[]? Encode(RasterImage image)
     {
-        if (image.MediaType == JpegXl.MediaType) return JpegXl.ToJpeg(image, MaxEdge);
+        if (image.MediaType == JpegXl.MediaType)
+        {
+            var jpeg = JpegXl.ToJpeg(image, MaxEdge);
+            if (jpeg is { Length: > PreferredBytes } && Math.Max(image.Width, image.Height) > 1600)
+                jpeg = JpegXl.ToJpeg(image, 1600) ?? jpeg;
+            return jpeg is { Length: <= MaxCachedBytes } ? jpeg : null;
+        }
         using var bitmap = SKBitmap.Decode(image.Bytes);
         if (bitmap is null) return null;
-        var scale = Math.Min(1d, (double)MaxEdge / Math.Max(bitmap.Width, bitmap.Height));
+        var edge = Math.Max(bitmap.Width, bitmap.Height);
+        using var resized = edge > MaxEdge ? Resize(bitmap, MaxEdge) : null;
+        if (edge > MaxEdge && resized is null) return null;
+        var cover = resized ?? bitmap;
+        using var high = cover.Encode(SKEncodedImageFormat.Webp, 88);
+        if (high is { Size: <= PreferredBytes }) return high.ToArray();
+        using var compact = cover.Encode(SKEncodedImageFormat.Webp, 80);
+        if (compact is { Size: <= PreferredBytes }) return compact.ToArray();
+
+        using var smaller = edge > 1600 ? Resize(cover, 1600) : null;
+        using var reduced = (smaller ?? cover).Encode(SKEncodedImageFormat.Webp, 76);
+        var encoded = reduced ?? compact ?? high;
+        return encoded is { Size: <= MaxCachedBytes } ? encoded.ToArray() : null;
+    }
+
+    private static SKBitmap? Resize(SKBitmap bitmap, int maxEdge)
+    {
+        var scale = (double)maxEdge / Math.Max(bitmap.Width, bitmap.Height);
         var size = new SKImageInfo(Math.Max(1, (int)Math.Round(bitmap.Width * scale)),
             Math.Max(1, (int)Math.Round(bitmap.Height * scale)), bitmap.ColorType, bitmap.AlphaType, bitmap.ColorSpace);
-        using var resized = scale < 1 ? bitmap.Resize(size, new SKSamplingOptions(SKCubicResampler.Mitchell)) : null;
-        if (scale < 1 && resized is null) return null;
-        using var encoded = (resized ?? bitmap).Encode(SKEncodedImageFormat.Webp, 88);
-        return encoded?.ToArray();
+        return bitmap.Resize(size, new SKSamplingOptions(SKCubicResampler.Mitchell));
     }
 
     public byte[]? Read(byte[] digest)

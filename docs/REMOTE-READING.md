@@ -17,7 +17,9 @@ The owner requires one primary server for the main library and its reading progr
 | Next formats | More RAR variants and loose image folders | Verify solid and split RAR variants and folder page order. Use the same reading and progress contract as CBZ and ZIP. |
 | Later formats | CB7/7z, PDF and fixed-layout EPUB | Qualify each decoder on Windows and Docker and verify that its page anchors survive ordinary client handoffs. |
 
-JPEG XL pages are served as JPEG and JPEG XL covers are cached as JPEG. The server retains the original archive. Quick scan refreshes the page count and archive cover for previously indexed files after the decoder upgrade. Page `000` participates in normal reading order and supplies the fallback cover when it is the first page.
+JPEG XL pages are served as JPEG and JPEG XL covers are cached as JPEG. The server retains the original archive. Quick scan refreshes archive covers after a decoder upgrade. The reader shows the recognized archive cover as page 1 and counts it once. A readable ComicInfo `FrontCover` takes precedence. Otherwise, filenames such as `0.png`, `00.png`, `000.png`, `cover.png`, and `front-cover.png` can identify the cover. The rest of the pages retain natural order. ZIP entries with Windows path separators participate in the same safe page order.
+
+The reader shows the saved chapter or volume title when available, with the series title as the fallback. Show known volume and chapter numbers and the filename. Separate dialogs show series metadata and file details. The bottom slider and page-number field support direct navigation. The reader's direction setting applies to the slider, arrow keys, page buttons and tap zones.
 
 Reflowable EPUB and text annotations are deferred. The format stages are implementation targets. [Current catalog support](FILE-ORGANIZATION.md#read-only-catalog)
 

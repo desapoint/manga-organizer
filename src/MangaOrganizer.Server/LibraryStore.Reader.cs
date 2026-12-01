@@ -1,9 +1,11 @@
 using Microsoft.Data.Sqlite;
+using System.Text.Json;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record ReaderSource(Guid RootId, string SeriesKey, string RootPath, string RelativePath, long Size,
+internal sealed record ReaderSource(string FileId, Guid RootId, string SeriesKey, string RootPath, string RelativePath, long Size,
     DateTimeOffset ModifiedAt, byte[] Hash);
+internal sealed record ReaderSeries(string? Title, string? ReleaseTitle, string? Volume, string[] Chapters, SeriesMetadata? Metadata);
 internal sealed record ReadingProgress(int PageIndex, int Revision, bool Completed);
 internal sealed record ReadingChange(Guid UpdateId, int BaseRevision, int PageIndex, bool? Completed);
 internal sealed record ReadingResult(ReadingProgress Progress, bool Conflict);
@@ -20,7 +22,7 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
         command.CommandText = """
-            SELECT r.id, f.series_key, folder.path, f.relative_path, f.size, f.modified_at, c.sha256
+            SELECT f.id, r.id, f.series_key, folder.path, f.relative_path, f.size, f.modified_at, c.sha256
             FROM library_file f JOIN library_content c ON c.id = f.content_id
             JOIN library_folder folder ON folder.root_id = f.root_id JOIN library_root r ON r.id = f.root_id
             WHERE c.id = $id AND f.extension IN ('cbz', 'zip', 'cbr', 'rar')
@@ -31,10 +33,48 @@ internal sealed partial class LibraryStore
         using var rows = command.ExecuteReader();
         while (rows.Read())
         {
-            sources.Add(new(rows.GetGuid(0), rows.GetString(1), rows.GetString(2), rows.GetString(3), rows.GetInt64(4),
-                rows.GetDateTimeOffset(5), rows.GetFieldValue<byte[]>(6)));
+            sources.Add(new(rows.GetString(0), rows.GetGuid(1), rows.GetString(2), rows.GetString(3), rows.GetString(4), rows.GetInt64(5),
+                rows.GetDateTimeOffset(6), rows.GetFieldValue<byte[]>(7)));
         }
         return sources;
+    }
+
+    public ReaderSeries? ReadReaderSeries(ReaderSource source, string contentId)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, source.RootId, source.SeriesKey);
+        command.Parameters.AddWithValue("$file", source.FileId);
+        command.Parameters.AddWithValue("$content", contentId);
+        command.CommandText = $$"""
+            SELECT f.series_title, f.volume_hint, f.chapter_hint, {{FinishedOneShot}}, {{InferredFileVolume}}, {{AssignedFileChapters}},
+                c.manual_volume, {{InferredFileChapters}}
+            FROM library_file_numbered f JOIN library_content c ON c.id = f.content_id
+            WHERE f.root_id = $root AND f.id = $file AND f.content_id = $content;
+            """;
+        FileCoverageState coverage;
+        string? title;
+        using (var rows = command.ExecuteReader())
+        {
+            if (!rows.Read()) return null;
+            title = ReadText(rows, 0);
+            coverage = FileCoverage(ReadText(rows, 1), ReadText(rows, 2), rows.GetBoolean(3), ReadText(rows, 4),
+                JsonSerializer.Deserialize<string[][]>(rows.GetString(5)) ?? [], ReadText(rows, 6), ReadText(rows, 7));
+        }
+        var metadata = ReadMetadata(command);
+        string? releaseTitle = null;
+        if (metadata is not null && !coverage.MultipleVolumes && (coverage.Volume is not null || coverage.Chapters.Length == 1))
+        {
+            command.Parameters.AddWithValue("$volume", coverage.Volume ?? "");
+            command.Parameters.AddWithValue("$chapter", coverage.Chapters is [var chapter] ? chapter : "");
+            command.CommandText = """
+                SELECT title FROM series_release_metadata
+                WHERE volume = $volume AND (chapter = $chapter OR chapter = '' AND $volume <> '') AND title IS NOT NULL
+                    AND series_id =
+                """ + " " + MetadataIdForGroup + " ORDER BY chapter = $chapter DESC LIMIT 1;";
+            releaseTitle = command.ExecuteScalar() as string;
+        }
+        return new(metadata?.Title ?? title, releaseTitle, coverage.Volume, coverage.Chapters, metadata);
     }
 
     public ReadingProgress ReadProgress(Guid owner, string content)

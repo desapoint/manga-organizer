@@ -4,17 +4,19 @@ using Microsoft.Extensions.Caching.Memory;
 namespace MangaOrganizer.Server;
 
 internal sealed record ArchivePage(string Name, int Width, int Height, byte[] Hash);
-internal sealed record ReaderBook(string Title, IReadOnlyList<ArchivePage> Pages);
+internal sealed record ReaderBook(string Title, IReadOnlyList<ArchivePage> Pages, ReaderSource Source);
 
 internal sealed class BookReader(LibraryStore store) : IDisposable
 {
-    private const int MaxPageBytes = 16 * 1024 * 1024;
-    private const long MaxDecodedArchiveBytes = 768L * 1024 * 1024;
+    private const long MaxDecodedArchiveBytes = 2L * 1024 * 1024 * 1024;
     private readonly MemoryCache manifests = new(new MemoryCacheOptions { SizeLimit = 24_000 });
 
-    public ReaderBook? Open(string contentId, CancellationToken cancellationToken)
+    public ReaderBook? Open(string contentId, CancellationToken cancellationToken, string? preferredFile = null, Guid? root = null, string? series = null)
     {
-        foreach (var source in store.ReadSources(contentId))
+        var sources = store.ReadSources(contentId).OrderByDescending(source => source.FileId == preferredFile)
+            .ThenByDescending(source => source.RootId == root && source.SeriesKey == series)
+            .ThenByDescending(source => source.RootId == root);
+        foreach (var source in sources)
         {
             cancellationToken.ThrowIfCancellationRequested();
             var file = FindCurrentFile(source);
@@ -27,7 +29,7 @@ internal sealed class BookReader(LibraryStore store) : IDisposable
                 manifests.Set(contentId, pages, new MemoryCacheEntryOptions { Size = pages.Count, SlidingExpiration = TimeSpan.FromMinutes(12) });
             }
 
-            return new(file.Name, pages);
+            return new(file.Name, pages, source);
         }
         return null;
     }
@@ -45,7 +47,7 @@ internal sealed class BookReader(LibraryStore store) : IDisposable
                 using var archive = ArchivePages.Open(stream);
                 if (archive is null) return null;
                 var entry = ArchivePages.Entries(archive).FirstOrDefault(entry => entry.FullName == expected.Name);
-                return entry is null ? null : ArchivePages.Read(entry, MaxPageBytes);
+                return entry is null ? null : ArchivePages.Read(entry, ArchivePages.MaxPageBytes);
             });
             if (page is not null && SHA256.HashData(page.Bytes).AsSpan().SequenceEqual(expected.Hash))
             {
@@ -90,20 +92,37 @@ internal sealed class BookReader(LibraryStore store) : IDisposable
         using var archive = ArchivePages.Open(stream);
         if (archive is null) return null;
 
+        var entries = ArchivePages.Entries(archive).ToArray();
+        var coverCandidates = CoverArt.ArchiveCoverCandidates(archive, entries)
+            .Distinct().Select((entry, rank) => (entry.FullName, Rank: rank))
+            .ToDictionary(candidate => candidate.FullName, candidate => candidate.Rank, StringComparer.Ordinal);
         var pages = new List<ArchivePage>();
+        var coverIndex = 0;
+        var coverRank = int.MaxValue;
         long readBytes = 0;
-        foreach (var entry in ArchivePages.Entries(archive))
+        foreach (var entry in entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (entry.Length > MaxPageBytes) continue;
+            if (entry.Length > ArchivePages.MaxPageBytes) continue;
             readBytes += entry.Length;
             if (readBytes > MaxDecodedArchiveBytes) return null;
-            if (ArchivePages.Read(entry, MaxPageBytes) is { } page)
+            if (ArchivePages.Read(entry, ArchivePages.MaxPageBytes) is { } page)
             {
+                if (coverCandidates.TryGetValue(entry.FullName, out var rank) && rank < coverRank)
+                {
+                    coverIndex = pages.Count;
+                    coverRank = rank;
+                }
                 pages.Add(new(entry.FullName, page.Width, page.Height, SHA256.HashData(page.Bytes)));
             }
         }
 
+        if (coverIndex > 0)
+        {
+            var cover = pages[coverIndex];
+            pages.RemoveAt(coverIndex);
+            pages.Insert(0, cover);
+        }
         return pages.Count > 0 ? pages : null;
     }
 }

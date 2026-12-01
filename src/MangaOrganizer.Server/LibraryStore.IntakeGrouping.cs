@@ -4,7 +4,8 @@ namespace MangaOrganizer.Server;
 
 internal sealed partial class LibraryStore
 {
-    public string? GroupIntakeSeries(Guid root, string[] keys, string title, string? target, bool confirm, string kind, SeriesTag[]? tags)
+    public string? GroupIntakeSeries(Guid root, string[] keys, string title, string? target, bool confirm, string kind, SeriesTag[]? tags,
+        PendingMetadataMatch? pendingMatch)
     {
         using var database = OpenCoverDatabase();
         database.CreateFunction<string, string, string?>("selected_title_chapter", SeriesSuggestions.ChapterForSelectedTitle, isDeterministic: true);
@@ -38,8 +39,20 @@ internal sealed partial class LibraryStore
         }
 
         var existing = target is null ? null : ReadMetadata(command);
-        if (target is not null && existing is null) return "The chosen series has no saved metadata. Refresh the inventory and try again.";
         var groupTitle = existing?.Title ?? title;
+        if (pendingMatch is not null)
+        {
+            if (existing is not null || ReadSuggestedMetadata(command, pendingMatch.Revision, pendingMatch.ProviderId) is null)
+                return "The selected AniList suggestion changed. Refresh the inventory and select a match again.";
+            command.CommandText = "SELECT MIN(series_title) FROM library_file WHERE root_id = $root AND series_key = $series;";
+            if (command.ExecuteScalar() is not string pendingTitle)
+                return "The chosen series changed. Refresh the inventory and try again.";
+            groupTitle = pendingTitle;
+        }
+        else if (target is not null && existing is null)
+        {
+            return "The chosen series has no saved metadata. Refresh the inventory and try again.";
+        }
         command.Parameters.AddWithValue("$groupTitle", groupTitle);
         command.CommandText = """
             INSERT INTO import_file_split(file_id, content_id)
@@ -62,7 +75,7 @@ internal sealed partial class LibraryStore
             else
                 AttachSeriesMetadata(command);
         }
-        else if (existing is null)
+        else if (target is null)
         {
             command.CommandText = """
                 INSERT INTO metadata_suggestion(series_key, title, revision, queued, requested_at)

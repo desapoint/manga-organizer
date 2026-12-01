@@ -1,4 +1,4 @@
-import { Check, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Bookmark, Check, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { formatSize, isReadableArchive, ROOTS_URL } from './library';
@@ -36,10 +36,11 @@ export function AniListCandidatePager({ index, count, onNavigate, disabled = fal
 }
 
 export function AniListComparison({ rootId, seriesKey, title, published, candidate, localFile, onSignedOut, onClose, onChange,
-  stage, onConfirm, confirmLabel = 'Confirm match', navigation, ...draft }: CoverDraftProps & {
+  stage, onConfirm, onSelectForLater, confirmLabel = 'Confirm match', navigation, ...draft }: CoverDraftProps & {
   rootId: string; seriesKey: string; title: string; published?: boolean; candidate: Metadata;
   localFile?: ComparisonFile; stage?: boolean; onChange: () => void; onSignedOut: () => void; onClose: () => void;
   onConfirm?: (cover?: CoverChoice) => void | Promise<void>; confirmLabel?: string; navigation?: CandidateNavigation;
+  onSelectForLater?: (cover?: CoverChoice) => void;
 }) {
   const [selectedId, setSelectedId] = useState('');
   const [selection, setSelection] = useState<{ fileId?: string; cover: CoverChoice }>();
@@ -55,13 +56,14 @@ export function AniListComparison({ rootId, seriesKey, title, published, candida
   const localTitle = details?.metadata?.title ?? detectedTitle ?? title;
   const filenameFacts = [detectedTitle !== localTitle && detectedTitle, file?.filenameEvidence?.alternateTitle,
     file?.filenameEvidence?.creator].filter(Boolean);
+  const localSelection = selection?.fileId === file?.id ? selection?.cover : undefined;
+  const chosenCover = coverForMatch(localSelection, candidate.providerId) ?? coverForMatch(draft.coverDraft, candidate.providerId);
 
   async function confirm() {
     if (!onConfirm || confirming) return;
     setConfirming(true);
     try {
-      const localSelection = selection?.fileId === file?.id ? selection?.cover : undefined;
-      await onConfirm(coverForMatch(localSelection, candidate.providerId) ?? coverForMatch(draft.coverDraft, candidate.providerId));
+      await onConfirm(chosenCover);
     } finally {
       setConfirming(false);
     }
@@ -119,6 +121,8 @@ export function AniListComparison({ rootId, seriesKey, title, published, candida
     </div>
     <ModalFooter>
       {navigation && <AniListCandidatePager {...navigation} disabled={confirming} />}
+      {onSelectForLater && <Button variant="secondary" icon={Bookmark} disabled={confirming}
+        onClick={() => onSelectForLater(chosenCover)}>Select for later</Button>}
       {onConfirm && <Button icon={Check} disabled={confirming} aria-busy={confirming} onClick={() => void confirm()}>
         {confirming ? 'Confirming…' : confirmLabel}
       </Button>}

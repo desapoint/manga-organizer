@@ -16,18 +16,28 @@ internal static class ReaderEndpoints
             return store.ReadResume(owner) is { } resume ? Results.Ok(resume) : Results.NoContent();
         });
 
-        reader.MapGet("/{contentId}", (string contentId, HttpContext context, LibraryStore store, BookReader books,
+        reader.MapGet("/{contentId}", (string contentId, string? file, Guid? root, string? series, HttpContext context, LibraryStore store, BookReader books,
             CancellationToken cancellationToken) =>
         {
             if (!TryOwner(context, out var owner)) return Results.Unauthorized();
             if (!TryContentId(contentId, out var content)) return Results.NotFound();
-            if (books.Open(content, cancellationToken) is not { } book) return Unavailable();
+            if (books.Open(content, cancellationToken, file, root, series) is not { } book) return Unavailable();
 
             return Results.Ok(new
             {
                 book.Title,
                 PageCount = book.Pages.Count,
                 Progress = store.ReadProgress(owner, content),
+                Series = store.ReadReaderSeries(book.Source, content),
+                File = new
+                {
+                    book.Source.RootPath,
+                    book.Source.RelativePath,
+                    book.Source.Size,
+                    book.Source.ModifiedAt,
+                    Format = Path.GetExtension(book.Title).TrimStart('.').ToUpperInvariant(),
+                    Sha256 = Convert.ToHexStringLower(book.Source.Hash),
+                },
             });
         });
 

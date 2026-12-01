@@ -4,7 +4,9 @@ using Microsoft.AspNetCore.Mvc;
 namespace MangaOrganizer.Server;
 
 internal sealed record IntakeTargetChange(Guid? TargetRoot);
-internal sealed record IntakeGroupChange(string[]? SeriesKeys, string? Title, string? TargetSeriesKey, bool Confirm, string? Kind, SeriesTag?[]? Tags = null);
+internal sealed record PendingMetadataMatch(string Revision, int ProviderId);
+internal sealed record IntakeGroupChange(string[]? SeriesKeys, string? Title, string? TargetSeriesKey, bool Confirm, string? Kind,
+    SeriesTag?[]? Tags = null, PendingMetadataMatch? PendingMatch = null);
 
 internal static class LibraryEndpoints
 {
@@ -135,11 +137,13 @@ internal static class LibraryEndpoints
             if (selected.Length != keys.Length || (target is null && string.IsNullOrEmpty(title))
                 || (target is not null && !selected.Contains(target, StringComparer.Ordinal))) return Results.BadRequest();
 
+            if (change.PendingMatch is { } pending && (target is null || change.Confirm || pending.ProviderId <= 0 ||
+                pending.Revision is not { Length: 32 } revision || !revision.All(char.IsAsciiHexDigit))) return Results.BadRequest();
             if (!SeriesTag.TryNormalize(change.Tags, out var tags))
                 return Results.BadRequest(new { message = SeriesTag.InvalidMessage });
             if (tags is not null && (!change.Confirm || target is not null)) return Results.BadRequest();
 
-            var error = store.GroupIntakeSeries(id, selected, title ?? "", target, change.Confirm, change.Kind ?? "manga", tags);
+            var error = store.GroupIntakeSeries(id, selected, title ?? "", target, change.Confirm, change.Kind ?? "manga", tags, change.PendingMatch);
             return error is null ? Results.NoContent() : Results.Conflict(new { message = error });
         }).WithMetadata(new RequestSizeLimitAttribute(128 * 1024));
 

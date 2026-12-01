@@ -1,7 +1,7 @@
 import { BookOpen, Search, X } from 'lucide-react';
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import type { ComponentProps, MouseEvent, ReactNode } from 'react';
+import type { ComponentProps, CSSProperties, MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { ScanState } from './library';
 import { ToastAnchor } from './Toast';
@@ -83,6 +83,14 @@ export function ProgressBar({ variant = 'solid', animated = false, className = '
   ComponentProps<'progress'> & { variant?: 'solid' | 'striped'; animated?: boolean }) {
   return <progress {...props} className={`progress-bar ${variant === 'striped' ? 'progress-bar-striped' : ''} ${className}`}
     data-animated={animated} />;
+}
+
+export function RangeSlider({ min, max, value, className = '', style, ...props }:
+  Omit<ComponentProps<'input'>, 'type' | 'min' | 'max' | 'value'> & { min: number; max: number; value: number }) {
+  const fill = max > min ? 100 * (value - min) / (max - min) : 0;
+  return <input {...props} type="range" min={min} max={max} value={value}
+    className={`range-slider m-0 h-11 min-w-0 cursor-pointer rounded-md disabled:cursor-default disabled:opacity-60 ${className}`}
+    style={{ ...style, '--range-fill': `${fill}%` } as CSSProperties} />;
 }
 
 export function StickyActionBar({ label, children, trailing }: { label: string; children: ReactNode; trailing?: ReactNode }) {

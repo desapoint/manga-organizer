@@ -1,8 +1,8 @@
 import { Check, Eye, Hourglass, LayoutGrid } from 'lucide-react';
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
-import type { CSSProperties } from 'react';
 import { getCsrfToken } from './api';
 import { useToast } from './Toast';
+import { RangeSlider } from './ui';
 
 export const defaultCoverColumns = 10;
 const minCoverColumns = 2;
@@ -70,16 +70,13 @@ export function CoverDensity({ columns, visible, onChange, onSignedOut }: {
     }
   }
 
-  const fill = (columns - minCoverColumns) / (maxCoverColumns - minCoverColumns) * 100;
   return <div className={`flex h-13.5 w-28 min-w-0 items-center gap-1 rounded-xl border border-line bg-field
     px-1.5 sm:w-64 sm:gap-2 sm:px-3 ${visible ? '' : 'invisible'}`}>
     <label htmlFor={id} title="Covers per row" className="flex shrink-0 items-center gap-1.5">
       <LayoutGrid aria-hidden="true" className="size-4 text-accent-readable" />
       <span className="sr-only text-xs font-semibold sm:not-sr-only">Covers per row</span>
     </label>
-    <input id={id} type="range" min={minCoverColumns} max={maxCoverColumns} value={columns} disabled={!ready}
-      className="cover-density-slider m-0 h-11 w-0 min-w-0 flex-1 cursor-pointer rounded-md disabled:cursor-default disabled:opacity-60"
-      style={{ '--cover-density-fill': `${fill}%` } as CSSProperties}
+    <RangeSlider id={id} min={minCoverColumns} max={maxCoverColumns} value={columns} disabled={!ready} className="w-0 flex-1"
       onChange={event => void save(Number(event.currentTarget.value))} />
     <output htmlFor={id} className="grid size-6 shrink-0 place-items-center rounded-md bg-nav-active text-xs font-semibold tabular-nums text-accent-readable">
       {columns}

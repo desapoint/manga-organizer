@@ -62,7 +62,7 @@ internal sealed partial class LibraryStore
 
     public bool SaveFileCoverage(Guid root, IReadOnlyList<FileCoverageEdit> edits, bool published)
     {
-        using var database = OpenDatabase();
+        using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var check = database.CreateCommand();
         check.Transaction = transaction;
@@ -98,6 +98,7 @@ internal sealed partial class LibraryStore
             write.Parameters.AddWithValue("$content", edit.ContentId);
             WriteCoverage(write, edit.Volume, edit.Chapters, edit.Volume.Length > 0 && edit.Chapters.Length == 0);
         }
+        RefreshCoversForCoverage(database, transaction, edits.Select(edit => edit.ContentId));
         RecordChapterIdentities(database, write);
         transaction.Commit();
         return true;

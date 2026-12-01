@@ -107,6 +107,11 @@ export function IntakeSeriesMatch({ series, metadata, onSelect, onSignedOut, onS
       seriesKey={preview.series.key} title={preview.series.title} stage={!!preview.series.aniList?.revision}
       reviewedFileCount={preview.series.aniList?.revision ? preview.series.reviewFiles?.length : undefined}
       onChange={onSaved} onSignedOut={onSignedOut} onClose={() => setPreview(null)}
+      onSelectForLater={preview.series.aniList?.revision ? (candidate, cover) => {
+        onSelect(candidate);
+        if (cover) draft.onCoverDraftChange?.(cover);
+        notify('success', `Selected ${candidate.title} for later confirmation.`);
+      } : undefined}
       onConfirm={preview.series.aniList?.revision ? (candidate, cover) => apply(preview.series, candidate, cover) : undefined} />}
   </>;
 }
