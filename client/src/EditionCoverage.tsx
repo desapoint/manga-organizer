@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import { PageControls, useInventoryPage } from './CatalogInventory';
-import { seriesReaderHref } from './library';
+import { pageCountLabel, seriesReaderHref } from './library';
 import type { Details } from './SeriesInfo';
 import { ActionLink, Button, Modal, SectionHeader } from './ui';
 
@@ -116,7 +116,7 @@ function VolumeReleasePicker({ volume, rootId, seriesKey, url, version, onSigned
         <div className="min-w-0 wrap-anywhere">
           <code>{file.relativePath}</code>
           <p className="m-0 text-sm text-muted">{file.format.toUpperCase()}{file.unresolvedVolume && ' · Chapter coverage unknown'}
-            {file.pageIndex !== null && ` · Page ${file.pageIndex + 1} of ${file.pageCount}`}</p>
+            {file.pageIndex !== null ? ` · Page ${file.pageIndex + 1} of ${file.pageCount}` : file.pageCount != null && ` · ${pageCountLabel(file.pageCount)}`}</p>
         </div>
         <ActionLink href={seriesReaderHref(file.contentId, rootId, seriesKey)} icon={BookOpen} variant="secondary"
           onClick={onClose}>{file.pageIndex === null ? 'Open file' : 'Resume file'}</ActionLink>
@@ -142,6 +142,7 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, ...tool
         const reading = readings.get(volume);
         return <li key={volume} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
           <div className="grid min-w-0"><strong>Volume {volume}</strong>
+            {reading?.pageCount != null && <span className="text-sm text-muted">{pageCountLabel(reading.pageCount)}</span>}
             {details.volumeTitles[volume] && <span className="wrap-anywhere text-sm text-muted">{details.volumeTitles[volume]}</span>}
           </div>
           <div className="action-row">
@@ -196,7 +197,7 @@ function ReleasePicker({ chapter, rootId, seriesKey, url, version, onSignedOut, 
         {items.map(file => <li key={file.contentId} className="flex flex-wrap items-center justify-between gap-2 py-3">
           <div className="min-w-0">
             <code>{file.relativePath}</code>
-            <p className="m-0 text-sm text-muted">{file.format.toUpperCase()}{file.pageIndex !== null && ` · Page ${file.pageIndex + 1} of ${file.pageCount}`}</p>
+            <p className="m-0 text-sm text-muted">{file.format.toUpperCase()}{file.pageIndex !== null ? ` · Page ${file.pageIndex + 1} of ${file.pageCount}` : file.pageCount != null && ` · ${pageCountLabel(file.pageCount)}`}</p>
             {file.preferred && <p className="m-0 text-sm text-positive">Preferred release</p>}
           </div>
           <div className="action-row">
@@ -250,7 +251,12 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
         <div className="grid min-w-0"><strong>{/^\d/.test(chapter.chapter) ? `Chapter ${chapter.chapter}` : chapter.chapter}</strong>
           {chapter.title && <span className="wrap-anywhere">{chapter.title}</span>}
           <span className="text-sm text-muted">
-          {chapter.volume ? `Volume ${chapter.volume} · ` : ''}{chapter.completed ? 'Read' : 'Unread'}
+          {chapter.volume || chapter.fromVolumeArchive ? <>
+            {chapter.volume ? `Volume ${chapter.volume}` : 'Bundle'}
+            {chapter.fromVolumeArchive && chapter.pageCount != null && ` (${pageCountLabel(chapter.pageCount)})`}{' · '}
+          </> : null}
+          {chapter.completed ? 'Read' : 'Unread'}
+          {!chapter.fromVolumeArchive && chapter.pageCount != null && ` · ${pageCountLabel(chapter.pageCount)}`}
           {chapter.missing ? ' · Missing local file' : chapter.readableFiles === 0 && ' · No readable file'}
         </span></div>
         <div className="action-row">
@@ -298,7 +304,7 @@ function ManifestEditor({ initial, volume: initialVolume, url, version, onChange
     setBusy(true);
     setError('');
     try {
-      await saveSeries(url + '/edition-volumes' + (published ? '?published=true' : ''), { edition, volume: volume.trim(), chapters: chapters.split(',').map(item => item.trim()).filter(Boolean),
+      await saveSeries(url + '/edition-volumes' + (published ? '?published=true' : ''), { edition, volume: volume.trim(), chapters: chapters.split(/[,\n]/).map(item => item.trim()).filter(Boolean),
         contentIds: ids, fullVolumeContentId: full }, onSignedOut);
       onChange();
       onClose();
@@ -316,8 +322,8 @@ function ManifestEditor({ initial, volume: initialVolume, url, version, onChange
       <label className="grid gap-1">Volume <input disabled={!!initial || !!initialVolume} value={volume} maxLength={13} required inputMode="decimal"
         onChange={event => { setVolume(event.target.value); setIds([]); setFull(null); }} /></label>
       <label className="grid gap-1">Verified chapters <textarea required value={chapters} maxLength={8000}
-        onChange={event => setChapters(event.target.value)} placeholder="1, 1.5, 2" className="rounded-lg border border-control bg-field p-3" /></label>
-      <p className="m-0 text-sm text-muted">Use the chapter list from this edition. Select local files if you also want to link them to the edition.</p>
+        onChange={event => setChapters(event.target.value)} placeholder="1-5, 5.5, Extra: Afterword" className="rounded-lg border border-control bg-field p-3" /></label>
+      <p className="m-0 text-sm text-muted">Enter chapter labels or whole-number ranges such as 1-5. Enter decimal chapters separately. Select local files to link them to the edition.</p>
       {files.error && <p role="alert" className="m-0 text-danger">Could not load indexed releases for this volume.</p>}
       {valid && !files.items && !files.error && <p role="status">Loading indexed files…</p>}
       {files.items && files.items.length > 0 && <fieldset className="grid gap-2">

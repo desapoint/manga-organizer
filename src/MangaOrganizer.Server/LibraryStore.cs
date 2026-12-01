@@ -17,7 +17,8 @@ internal sealed record CatalogEntry(string Id, string RelativePath, string Exten
     DoujinFilename? FilenameEvidence, string? IntakePath,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LookupTitle = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FileCoverageState? Coverage = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? IntakeDestinationId = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? IntakeDestinationId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PageCount = null);
 internal sealed record CatalogPage<T>(long Total, IReadOnlyList<T> Items,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool LookupQueued = false);
 
@@ -112,7 +113,7 @@ internal sealed partial class LibraryStore
     }
 
     public CatalogPage<CatalogEntry> ReadFiles(Guid id, int offset, int limit, string? seriesKey, string search, string? volume, string? view,
-        bool includeCoverage = false, bool suggestCoverage = false, string[]? fileIds = null, string? sort = null)
+        bool includeCoverage = false, bool suggestCoverage = false, string[]? fileIds = null, string? sort = null, SeriesFilters? relatedSeries = null, LibraryFilters? advanced = null)
     {
         includeCoverage |= suggestCoverage;
         using var database = OpenCoverDatabase();
@@ -140,6 +141,23 @@ internal sealed partial class LibraryStore
             volumeCoverage = "WITH covered AS (" + ScopedGroupCoverage(view == "library") + ") ";
             scope += " AND " + GroupVolumeMatch;
         }
+        if (relatedSeries is not null)
+        {
+            RegisterTagMatch(database);
+            BindTagFilter(command, relatedSeries);
+            command.Parameters.AddWithValue("$id", id);
+            if (!command.Parameters.Contains("$seriesKey")) command.Parameters.AddWithValue("$seriesKey", DBNull.Value);
+            var candidate = SeriesFilterCandidates(advanced);
+            var filters = SeriesQuery("library") + SeriesCoverageFilter(advanced) +
+                ", filtered_series AS (SELECT candidate.root_id, candidate.series_key FROM " + candidate + " candidate WHERE "
+                + SeriesTagFilter + BindAdvancedFilter(command, advanced) + ") ";
+            volumeCoverage = filters + (volumeCoverage.Length == 0 ? "" : ", " + volumeCoverage["WITH ".Length..]);
+            scope += """
+                 AND EXISTS (SELECT 1 FROM published_members member JOIN filtered_series matched
+                    ON matched.root_id = member.root_id AND matched.series_key = member.library_key
+                    WHERE member.root_id = f.root_id AND member.series_key = f.series_key)
+                """;
+        }
         var sources = """
             FROM library_file_numbered f LEFT JOIN library_content c ON c.id = f.content_id
             LEFT JOIN series_metadata_binding binding ON binding.root_id = f.root_id AND binding.series_key = f.series_key
@@ -157,6 +175,16 @@ internal sealed partial class LibraryStore
         if (search.Length > 0) scope += " " + searchFilter;
         command.CommandText = volumeCoverage + "SELECT COUNT(*) " + sources + scope;
         var total = (long)command.ExecuteScalar()!;
+        var ordering = sort switch
+        {
+            "path" => "f.relative_path COLLATE NOCASE, f.relative_path",
+            "path-desc" => "f.relative_path COLLATE NOCASE DESC, f.relative_path DESC",
+            "recent" => "f.modified_at DESC, f.relative_path",
+            "oldest-modified" => "f.modified_at, f.relative_path",
+            "added" => LibraryAddedAt + " DESC, f.relative_path",
+            "oldest-added" => "(" + LibraryAddedAt + ") IS NULL, " + LibraryAddedAt + ", f.relative_path",
+            _ => "f.relative_path",
+        };
         command.CommandText = volumeCoverage + """
             SELECT f.id, f.relative_path, f.extension, f.size, f.modified_at, c.id, lower(hex(c.sha256)),
                 CASE WHEN c.id IS NOT NULL THEN (
@@ -176,14 +204,14 @@ internal sealed partial class LibraryStore
                 (SELECT json_array(tag.language, tag.color, tag.censorship, tag.edition_name, tag.group_name)
                     FROM release_tag tag WHERE tag.content_id = f.content_id) AS intake_release_tags,
                 """ + IntakeDestination + " AS intake_destination")
-            + " " + sources + scope + " ORDER BY " + (sort == "added" ? LibraryAddedAt + " DESC, " : "")
-            + "f.relative_path LIMIT $limit OFFSET $offset;";
+            + ", c.archive_page_count AS archive_page_count " + sources + scope + " ORDER BY " + ordering + ", f.id LIMIT $limit OFFSET $offset;";
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
         var items = new List<CatalogEntry>(limit);
         using var rows = command.ExecuteReader();
         var releaseTagsColumn = namingPattern is null ? -1 : rows.GetOrdinal("intake_release_tags");
         var destinationColumn = namingPattern is null ? -1 : rows.GetOrdinal("intake_destination");
+        var pageCountColumn = rows.GetOrdinal("archive_page_count");
         while (rows.Read())
         {
             var verified = !rows.IsDBNull(5);
@@ -223,7 +251,7 @@ internal sealed partial class LibraryStore
                 volumeHint, chapterHint, rows.GetBoolean(10), ReadText(rows, 11), title,
                 hasMetadata, rows.GetString(14), confirmed, rows.GetBoolean(16),
                 view == "library" ? null : DoujinFilename.Parse(Path.GetFileNameWithoutExtension(path)), intakePath, lookupTitle, coverage,
-                destinationColumn < 0 || rows.IsDBNull(destinationColumn) ? null : rows.GetGuid(destinationColumn)));
+                destinationColumn < 0 || rows.IsDBNull(destinationColumn) ? null : rows.GetGuid(destinationColumn), ReadInt(rows, pageCountColumn)));
         }
         return new(total, items);
     }
@@ -280,6 +308,10 @@ internal sealed partial class LibraryStore
                 detected_chapters TEXT,
                 chapter_source TEXT,
                 stamp TEXT
+            );
+            CREATE TEMP TABLE scan_archive_pages (
+                archive_sha BLOB PRIMARY KEY,
+                page_count INTEGER NOT NULL
             );
             CREATE TEMP TABLE scan_cover (
                 series_key TEXT PRIMARY KEY,
@@ -359,6 +391,8 @@ internal sealed partial class LibraryStore
                 INSERT INTO library_content(sha256)
                     SELECT DISTINCT sha256 FROM scan_hash WHERE sha256 IS NOT NULL
                     ON CONFLICT(sha256) DO NOTHING;
+                UPDATE library_content AS content SET archive_page_count = counts.page_count
+                    FROM scan_archive_pages counts WHERE content.sha256 = counts.archive_sha;
                 INSERT INTO inferred_volume_chapters(content_id, volume, chapters, source)
                     SELECT c.id, MIN(s.volume_hint), MIN(h.detected_chapters), MIN(h.chapter_source)
                     FROM scan_hash h JOIN scan_file s ON s.relative_path = h.relative_path

@@ -9,7 +9,7 @@ import { FileInventory, PageControls, useInventoryPage } from './CatalogInventor
 import type { LibraryRoot } from './library';
 import { Select } from './Select';
 import { ProviderCoverPreview, SeriesCoverPreview } from './SeriesCover';
-import { AniListSearchAction, MetadataDialogAction } from './SeriesInfo';
+import { AniListSearchAction, MetadataDialogAction, MetadataStatus } from './SeriesInfo';
 import type { Metadata, ReviewedFile } from './SeriesInfo';
 import { ActionLink, Button, Modal, SearchField, SegmentedControl } from './ui';
 
@@ -211,6 +211,7 @@ function ProposalSummary({ proposal: { match, matchingTitle } }: { proposal: Pro
       largeSrc={match.providerDetails?.coverLargeUrl ?? undefined} className="h-16 w-11 shrink-0 rounded-md" />
     <div className="min-w-0">
       <strong className="block">{match.title}</strong>
+      <MetadataStatus metadata={match} />
       {matchingTitle && matchingTitle !== match.title && <p className="m-0 text-sm text-muted">Matched title {matchingTitle}</p>}
       {match.providerUrl && <ActionLink variant="ghost" icon={ExternalLink} href={match.providerUrl} target="_blank" rel="noreferrer">Open AniList</ActionLink>}
     </div>

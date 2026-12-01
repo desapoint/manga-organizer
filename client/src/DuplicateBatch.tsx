@@ -1,5 +1,5 @@
 import { Archive, ShieldCheck } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { DuplicateFileEvidence } from './DuplicateFileEvidence';
 import { byteGroups, chapterKey, fileName, isBundle, matchingCoverage, sameVolume } from './duplicateCoverage';
 import type { Chapter, CoverageChapter, CoverageFile, CoverageVolume } from './duplicateCoverage';
@@ -7,14 +7,14 @@ import { postFileOperation } from './FileOperations';
 import type { Operation } from './FileOperations';
 import { Button, Modal } from './ui';
 
-const MAX_MARKED_FILES = 50;
+export const MAX_MARKED_FILES = 50;
 type Pair = { source: CoverageFile; keep: CoverageFile };
 type Impact = { retainedPath: string; volume: string | null; chapters: Chapter[]; language: string | null; edition: string | null };
 type Preview = Pair & { plan?: Operation | null; impact?: Impact | null; error?: string | null };
 type BatchPreview = Pick<Preview, 'plan' | 'impact' | 'error'> & { index: number };
 type BatchResult = { id: string; result: Operation | null; error: string | null };
 export type DuplicateScope = { kind: 'file'; file: CoverageFile } | { kind: 'chapter'; chapter: CoverageChapter } | { kind: 'volume'; volume: CoverageVolume } |
-  { kind: 'copies'; pairs: Pair[] };
+  { kind: 'copies'; pairs: Pair[]; explicit?: boolean };
 
 const comparisonPath = (file: CoverageFile, other: CoverageFile) => file.rootId === other.rootId ? file.relativePath : file.fullPath;
 
@@ -56,6 +56,7 @@ export function DuplicateBatch({ scope, files, chapters, colors, version, rootId
   scope: DuplicateScope; files: CoverageFile[]; chapters: CoverageChapter[]; rootId: string;
   colors: Map<string, string>; version: string; canReview: boolean; onClose: () => void; onChanged: () => void; onSignedOut: () => void;
 }) {
+  const explicit = scope.kind === 'copies' && scope.explicit;
   const file = scope.kind === 'file' ? scope.file : undefined;
   const chapter = scope.kind === 'chapter' ? scope.chapter : undefined;
   const volumeCell = scope.kind === 'volume' ? scope.volume : undefined;
@@ -69,6 +70,7 @@ export function DuplicateBatch({ scope, files, chapters, colors, version, rootId
   const [results, setResults] = useState<BatchResult[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const startedPreview = useRef(false);
   const keys = new Set(file?.chapters.map(chapterKey));
   const covered = chapters.filter(chapter => keys.has(chapter.key));
   const reviewFiles = chapter ? chapter.files.filter(item => !isBundle(item)) : volumeCell?.files ?? files;
@@ -102,6 +104,12 @@ export function DuplicateBatch({ scope, files, chapters, colors, version, rootId
     }
   }
 
+  useEffect(() => {
+    if (!explicit || startedPreview.current) return;
+    startedPreview.current = true;
+    void preview();
+  }, [explicit]);
+
   async function apply() {
     setBusy(true);
     setError('');
@@ -120,7 +128,16 @@ export function DuplicateBatch({ scope, files, chapters, colors, version, rootId
     if (results?.some(item => item.result?.state === 'completed')) onChanged();
   }
 
-  const title = volumeCell ? `Compare volume ${volumeCell.volume}` : chapter ? 'Review chapter duplicates'
+  const trashOptions = <>
+    <label className="flex items-center gap-2"><input type="checkbox" checked={useTrash} disabled={busy}
+      onChange={event => { setUseTrash(event.target.checked); setPreviews(null); }} /> Track these copies in Managed trash</label>
+    {useTrash && <label className="grid max-w-xs gap-1">Retention days (0 keeps indefinitely)
+      <input type="number" value={retention} min={0} max={3650} disabled={busy}
+        onChange={event => { setRetention(event.target.value); setPreviews(null); }} />
+    </label>}
+  </>;
+
+  const title = explicit ? 'Review quarantine' : volumeCell ? `Compare volume ${volumeCell.volume}` : chapter ? 'Review chapter duplicates'
     : volume ? covered.length ? 'Review volume chapters' : 'Review volume duplicates' : 'Review exact copies';
   return <Modal title={title} wide onClose={close}>
     <div className="grid gap-4">
@@ -154,27 +171,26 @@ export function DuplicateBatch({ scope, files, chapters, colors, version, rootId
       {error && <p role="alert" className="m-0 text-danger">{error}</p>}
       {!previews && <>
         {candidates.length ? <>
-          <p className="m-0 text-sm text-muted">Select the copies to remove from the library. Each one moves to recoverable quarantine and keeps the listed matching file in place.</p>
-          <div className="flex flex-wrap items-center gap-2">
+          <p className="m-0 text-sm text-muted">{explicit
+            ? 'The marked copies move to recoverable quarantine after confirmation.'
+            : 'Select the copies to remove from the library. Each one moves to recoverable quarantine and keeps the listed matching file in place.'}</p>
+          {!explicit && <div className="flex flex-wrap items-center gap-2">
             <Button variant="secondary" onClick={() => setMarked(candidates.slice(0, MAX_MARKED_FILES).map(item => item.source.fileId))}>Mark exact copies</Button>
             {marked.length > 0 && <Button variant="ghost" onClick={() => setMarked([])}>Clear marks</Button>}
-          </div>
+          </div>}
           <ul role="list" className="m-0 grid list-none gap-2 p-0">
             {candidates.map(({ source, keep }) => <li key={source.fileId} className="rounded-lg border border-line p-2.5">
-              <label className="flex min-h-11 items-start gap-2 text-sm">
-                <input type="checkbox" className="min-h-0 p-0" checked={marked.includes(source.fileId)}
+              <div className="flex min-h-11 items-start gap-2 text-sm">
+                {!explicit && <input aria-label={`Quarantine ${source.fullPath}`} type="checkbox" className="min-h-0 p-0" checked={marked.includes(source.fileId)}
                   disabled={busy || (marked.length >= MAX_MARKED_FILES && !marked.includes(source.fileId))}
-                  onChange={event => setMarked(previous => event.target.checked ? [...previous, source.fileId] : previous.filter(id => id !== source.fileId))} />
-                <span className="min-w-0 wrap-anywhere"><strong className="block">Move to quarantine · {comparisonPath(source, keep)}</strong>
-                  <span className="text-muted">Keep · {comparisonPath(keep, source)}</span></span>
-              </label>
+                  onChange={event => setMarked(previous => event.target.checked ? [...previous, source.fileId] : previous.filter(id => id !== source.fileId))} />}
+                <span className="min-w-0 wrap-anywhere"><strong className="block">Move to quarantine · {explicit ? source.fullPath : comparisonPath(source, keep)}</strong>
+                  <span className="text-muted">Keep · {explicit ? keep.fullPath : comparisonPath(keep, source)}</span></span>
+              </div>
             </li>)}
           </ul>
-          <label className="flex items-center gap-2"><input type="checkbox" checked={useTrash} disabled={busy}
-            onChange={event => setUseTrash(event.target.checked)} /> Track these copies in Managed trash</label>
-          {useTrash && <label className="grid max-w-xs gap-1">Retention days (0 keeps indefinitely)
-            <input type="number" value={retention} min={0} max={3650} disabled={busy} onChange={event => setRetention(event.target.value)} />
-          </label>}
+          {trashOptions}
+          {busy && <p className="m-0 text-sm text-muted" role="status">Verifying the selected paths…</p>}
           <Button icon={ShieldCheck} className="justify-self-start" disabled={busy || !marked.length || !validRetention} onClick={() => void preview()}>Preview removal of {marked.length} {marked.length === 1 ? 'copy' : 'copies'}</Button>
         </> : <p className="m-0 text-sm text-muted">{canReview ? 'No exact copies with matching whole-file coverage in this review.' : 'Quarantine is available in scanned folders with managed file operations enabled.'}</p>}
       </>}
@@ -187,8 +203,8 @@ export function DuplicateBatch({ scope, files, chapters, colors, version, rootId
           {previews.map(({ source, keep, plan, impact, error: problem }) => {
             const result = results?.find(item => item.id === plan?.id);
             return <li key={source.fileId} className="grid gap-1 rounded-lg border border-line p-3 text-sm wrap-anywhere">
-              <strong>Move to quarantine · {comparisonPath(source, keep)}</strong>
-              <span className="text-muted">Keep · {comparisonPath(keep, source)}</span>
+              <strong>Move to quarantine · {explicit ? source.fullPath : comparisonPath(source, keep)}</strong>
+              <span className="text-muted">Keep · {explicit ? keep.fullPath : comparisonPath(keep, source)}</span>
               {impact && <span className="text-muted">{[
                 impact.volume && `Volume ${impact.volume}`,
                 impact.chapters.length ? `Chapters ${impact.chapters.map(chapter => chapter.chapter).join(', ')}` : 'Chapter coverage unknown',
@@ -203,13 +219,14 @@ export function DuplicateBatch({ scope, files, chapters, colors, version, rootId
           })}
         </ul>
         {!results && <>
+          {explicit && trashOptions}
           {ids.length > 0 && <label className="flex min-h-11 items-center gap-2">
             <input type="checkbox" className="min-h-0 p-0" checked={acknowledged} disabled={busy} onChange={event => setAcknowledged(event.target.checked)} />
             I reviewed the files to quarantine and the copies to retain.
           </label>}
           <div className="action-row">
             {ids.length > 0 && <Button icon={Archive} disabled={busy || !acknowledged} onClick={() => void apply()}>Confirm quarantine</Button>}
-            <Button variant="secondary" disabled={busy} onClick={() => setPreviews(null)}>Back to review</Button>
+            <Button variant="secondary" disabled={busy} onClick={explicit ? close : () => setPreviews(null)}>Back to review</Button>
           </div>
         </>}
       </section>}

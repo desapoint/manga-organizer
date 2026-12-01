@@ -1,7 +1,7 @@
 export type Chapter = { volume: string | null; chapter: string; source?: string };
 export type CoverageFile = {
-  rootId: string; fileId: string; relativePath: string; fullPath: string; format: string; size: number;
-  sha256: string | null; volume: string | null; volumeArchive: boolean; hasCover: boolean; seriesCoverKey: string | null; chapters: Chapter[];
+  rootId: string; fileId: string; seriesKey?: string; relativePath: string; fullPath: string; format: string; size: number;
+  sha256: string | null; volume: string | null; volumeArchive: boolean; hasCover: boolean; seriesCoverKey: string | null; quarantineBlock?: string | null; chapters: Chapter[];
 };
 export type CoverageState = 'matching' | 'multiple' | 'single' | 'missing';
 type Cell = { key: string; files: CoverageFile[]; state: CoverageState };

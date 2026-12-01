@@ -5,7 +5,7 @@ namespace MangaOrganizer.Server;
 
 internal sealed record CoverSource(string RelativePath, long Size, DateTimeOffset ModifiedAt, string? ArchiveEntry, byte[] Sha256, string? Stamp = null);
 
-internal sealed record ArchiveCoverInspection(CoverSource? Cover);
+internal sealed record ArchiveCoverInspection(CoverSource? Cover, int PageCount);
 
 internal static class CoverArt
 {
@@ -75,7 +75,7 @@ internal static class CoverArt
     }
 
     public static ArchiveCoverInspection? InspectArchiveCover(CoverCache cache, string root, string relativePath, long size,
-        DateTimeOffset modifiedAt, string? stamp, CancellationToken cancellationToken)
+        DateTimeOffset modifiedAt, string? stamp, bool findCover, CancellationToken cancellationToken)
     {
         var file = MediaFiles.Resolve(root, relativePath);
         if (file is null) return null;
@@ -91,7 +91,7 @@ internal static class CoverArt
                 if (archive is null) return null;
 
                 var pages = ArchivePages.Entries(archive).ToArray();
-                if (pages.Length == 0) return new ArchiveCoverInspection(null);
+                if (pages.Length == 0 || !findCover) return new ArchiveCoverInspection(null, pages.Length);
 
                 var designated = ComicInfoCover(archive);
                 var candidates = new List<ComicEntry>();
@@ -102,10 +102,10 @@ internal static class CoverArt
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (ArchivePages.Read(entry, RasterImage.MaxCoverBytes) is { } image && cache.Store(image) is { } digest)
-                        return new ArchiveCoverInspection(new(relativePath, size, modifiedAt, entry.FullName, digest));
+                        return new ArchiveCoverInspection(new(relativePath, size, modifiedAt, entry.FullName, digest), pages.Length);
                 }
 
-                return null;
+                return new ArchiveCoverInspection(null, pages.Length);
             });
         }
         catch (Exception error) when (ArchivePages.IsUnreadable(error))

@@ -112,7 +112,7 @@ internal sealed partial class LibraryStore
             ), folder_series AS (
                 SELECT root_id, series_key, tags, title, library_count AS file_count,
                     suggested, library_latest AS latest, library_latest_addition AS latest_addition,
-                    cover_key IS NOT NULL AS has_cover, has_metadata, cover_key
+                    cover_key IS NOT NULL AS has_cover, has_metadata, cover_key, total_chapters, total_volumes
                 FROM published_members WHERE series_key = library_key AND ($seriesKey IS NULL OR EXISTS(
                     SELECT 1 FROM published_members member WHERE member.root_id = published_members.root_id
                         AND member.library_key = published_members.library_key AND member.series_key = $seriesKey))
@@ -121,12 +121,11 @@ internal sealed partial class LibraryStore
     }
 
     public CatalogPage<CatalogSeries> ReadSeries(Guid? id, int offset, int limit, SeriesFilters filters, string? sort = null,
-        string? seriesKey = null, Guid? manualCollection = null, string? view = null)
+        string? seriesKey = null, Guid? manualCollection = null, string? view = null, LibraryFilters? advanced = null)
     {
         using var database = view is "cover" or "attention" ? OpenCoverDatabase() : OpenDatabase();
         RegisterTitleSearch(database);
-        database.CreateFunction<string?, string, bool>("tag_equals",
-            (left, right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase), isDeterministic: true);
+        RegisterTagMatch(database);
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = database.CreateCommand();
         command.Transaction = transaction;
@@ -139,14 +138,8 @@ internal sealed partial class LibraryStore
             ($collection IS NULL OR EXISTS (SELECT 1 FROM series_collection_item i
                 WHERE i.collection_id = $collection AND i.root_id = candidate.root_id AND i.series_key = candidate.series_key))
             """;
-        var filter = """
-             FROM folder_series candidate WHERE ($coverOnly = 0 OR has_cover)
-            AND NOT EXISTS (SELECT 1 FROM json_each($includeTags) wanted
-                WHERE NOT EXISTS (SELECT 1 FROM json_each(tags) tag
-                    WHERE tag_equals(json_extract(tag.value, '$.Name'), wanted.value)))
-            AND NOT EXISTS (SELECT 1 FROM json_each(tags) tag
-                JOIN json_each($excludeTags) excluded ON tag_equals(json_extract(tag.value, '$.Name'), excluded.value))
-            """ + (published ? """
+        var filter = " FROM " + SeriesFilterCandidates(advanced) + " candidate WHERE " + SeriesTagFilter +
+            BindAdvancedFilter(command, advanced) + (published ? """
                  AND ($search = '' OR EXISTS(SELECT 1 FROM published_members candidate_member
                     WHERE candidate_member.root_id = candidate.root_id AND candidate_member.library_key = candidate.series_key AND
                 """ + " " + TitleMatch("candidate_member") + """
@@ -156,14 +149,12 @@ internal sealed partial class LibraryStore
                     WHERE i.collection_id = $collection AND member.root_id = candidate.root_id AND member.library_key = candidate.series_key))
                 """ : " AND " + TitleMatch("candidate") + " AND " + collectionMatch);
         var includeMatches = view is "all" or "attention" or "association" or "series" or "metadata" or "cover" or "close" or "ready" or "transfer-blocked";
-        var query = SeriesQuery(view, review: includeMatches, sortByAdded: sort == "added");
+        var query = SeriesQuery(view, review: includeMatches, sortByAdded: sort is "added" or "oldest-added") + SeriesCoverageFilter(advanced);
         command.CommandText = query + " SELECT COUNT(*)" + filter;
         command.Parameters.AddWithValue("$id", (object?)id ?? DBNull.Value);
         command.Parameters.AddWithValue("$seriesKey", (object?)seriesKey ?? DBNull.Value);
         command.Parameters.AddWithValue("$search", filters.Search);
-        command.Parameters.AddWithValue("$coverOnly", filters.CoverOnly);
-        command.Parameters.AddWithValue("$includeTags", JsonSerializer.Serialize(filters.IncludeTags));
-        command.Parameters.AddWithValue("$excludeTags", JsonSerializer.Serialize(filters.ExcludeTags));
+        BindTagFilter(command, filters);
         command.Parameters.AddWithValue("$collection", (object?)manualCollection ?? DBNull.Value);
         var total = (long)command.ExecuteScalar()!;
         var lookupQueued = false;
@@ -178,8 +169,11 @@ internal sealed partial class LibraryStore
         var order = sort switch
         {
             "recent" => "latest DESC, ",
+            "oldest-modified" => "latest, ",
             "files" => "file_count DESC, ",
+            "fewest" => "file_count, ",
             "added" => "latest_addition DESC, ",
+            "oldest-added" => "latest_addition IS NULL, latest_addition, ",
             _ => ""
         };
         const string matchFields = """
@@ -191,7 +185,8 @@ internal sealed partial class LibraryStore
             """;
         command.CommandText = query + " SELECT root_id, series_key, title, file_count, suggested, has_cover, has_metadata"
             + (includeMatches ? matchFields : ", cover_key") + filter +
-            " ORDER BY " + order + "title COLLATE NOCASE, series_key, root_id LIMIT $limit OFFSET $offset;";
+            " ORDER BY " + order + "title COLLATE NOCASE" + (sort == "title-desc" ? " DESC" : "") +
+            ", series_key, root_id LIMIT $limit OFFSET $offset;";
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
         var items = new List<CatalogSeries>(limit);

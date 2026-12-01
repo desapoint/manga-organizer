@@ -33,7 +33,7 @@ export function ChapterCoverage({ url, contentId, volumeHint, chapterHint, onSav
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const volume = String(data.get('volume') ?? '').trim();
-    const chapters = String(data.get('chapters') ?? '').split(',').map(value => value.trim()).filter(Boolean);
+    const chapters = String(data.get('chapters') ?? '').split(/[,\n]/).map(value => value.trim()).filter(Boolean);
     setBusy(true);
     setError('');
     setSaved(false);

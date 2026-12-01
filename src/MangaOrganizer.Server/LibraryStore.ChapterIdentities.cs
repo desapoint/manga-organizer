@@ -175,9 +175,10 @@ internal sealed partial class LibraryStore
             ), readable AS (
             """ + ReadableGroupFiles + SeriesVisibility(published) + """
             )
-            SELECT file.content_id, MIN(file.relative_path), file.extension, progress.page_index, progress.page_count, 0,
+            SELECT file.content_id, MIN(file.relative_path), file.extension, progress.page_index, COALESCE(progress.page_count, content.archive_page_count), 0,
                 MAX(preference.content_id IS NOT NULL) AS preferred
             FROM linked JOIN readable file USING (content_id)
+            JOIN library_content content ON content.id = file.content_id
             LEFT JOIN reading_progress progress ON progress.content_id = file.content_id AND progress.owner_id = $owner
             LEFT JOIN preferred_chapter_release preference ON preference.owner_id = $owner AND preference.content_id = file.content_id
                 AND EXISTS(SELECT 1 FROM references_for_chapter ref WHERE ref.source = '' AND ref.work_key = preference.work_key

@@ -1478,11 +1478,13 @@ def verify_volume_chapters(owner, root_id, path):
     volume_five = owner.files(root_id, "?seriesKey=" + group["key"] + "&volume=5")
     assert volume_five["total"] == 1 and volume_five["items"][0]["contentId"] == candidates[0]["contentId"]
     assert json.loads(owner.request(f"/api/reader/{candidates[0]['contentId']}", 200))["pageCount"] == 2
-    manifest = {"edition": "Fixture digital edition", "volume": "5", "chapters": ["21", "22"],
+    manifest = {"edition": "Fixture digital edition", "volume": "5", "chapters": ["21-22"],
                 "contentIds": [files[unnamed_file.name]["contentId"]]}
+    for invalid in (["21.5-22"], ["22-21"], ["1-501"]):
+        owner.request(f"{group_url}/edition-volumes", 400, method="PUT", token=owner.csrf(), body={**manifest, "chapters": invalid})
     owner.request(f"{group_url}/edition-volumes", 204, method="PUT", token=owner.csrf(), body=manifest)
     (unknown,) = json.loads(owner.request(f"{group_url}/edition-volumes", 200))
-    assert unknown["state"] == "unknown"
+    assert unknown["state"] == "unknown" and unknown["chapters"] == ["21", "22"]
     verified = dict(manifest, fullVolumeContentId=files[unnamed_file.name]["contentId"])
     owner.request(f"{group_url}/edition-volumes", 204, method="PUT", token=owner.csrf(), body=verified)
     (complete,) = json.loads(owner.request(f"{group_url}/edition-volumes", 200))
@@ -1588,6 +1590,29 @@ def verify_catalog_visibility(owner, root, path):
     owner.request(f"{LIBRARY_ROOTS}/{root}/series?view=all&sort=added", 400)
     assert owner.series(root, added + "&limit=1")["items"][0]["title"] == "Unillustrated Periodical"
     assert owner.files(root, added + "&limit=1")["items"][0]["relativePath"] == no_cover
+    for sort, expected in (("added", False), ("oldest-added", True), ("title", True), ("title-desc", False)):
+        titles = [item["title"] for item in owner.series(root, f"?view=library&sort={sort}")["items"]]
+        # Alphabetical ordering places Published before Unillustrated, as does oldest admission.
+        assert (titles.index("Published Parchment") < titles.index("Unillustrated Periodical")) == expected
+    for sort, expected in (("added", False), ("oldest-added", True), ("path", True), ("path-desc", False)):
+        paths = []
+        for offset in range(0, owner.files(root, "?view=library")["total"], 100):
+            paths.extend(item["relativePath"] for item in owner.files(root, f"?view=library&sort={sort}&limit=100&offset={offset}")["items"])
+        assert (paths.index(first) < paths.index(no_cover)) == expected
+
+    filtered = f"?view=library&seriesKey={parchment}&minTotalChapters=9&maxAvailableChapters=1&availability=missing"
+    assert owner.series(root, filtered)["total"] == 1
+    assert owner.series(root, filtered + "&minPagesPerChapter=0.11&maxPagesPerChapter=0.12")["total"] == 1
+    assert owner.series(root, filtered + "&minPagesPerChapter=0.12")["total"] == 0
+    assert owner.series(root, f"?view=library&seriesKey={parchment}&availability=complete")["total"] == 0
+    assert owner.series(root, "?view=library&search=Unillustrated+Periodical&availability=unknown")["total"] == 1
+    assert owner.series(root, "?view=library&search=Unillustrated+Periodical&maxPagesPerChapter=500")["total"] == 0
+    assert [item["relativePath"] for item in owner.files(root, filtered + "&minPagesPerChapter=0.11")["items"]] == [first]
+    owner.request(f"{LIBRARY_ROOTS}/{root}/series?view=library&minTotalChapters=12&maxTotalChapters=2", 400)
+    owner.request(f"{LIBRARY_ROOTS}/{root}/files?view=all&availability=complete", 400)
+    assert owner.files(root, f"?view=library&seriesKey={parchment}")["items"][0]["pageCount"] == 1
+    chapter_list = json.loads(owner.request(url + "/chapters?published=true", 200))["items"]
+    assert chapter_list[0]["pageCount"] == 1 and not chapter_list[0].get("fromVolumeArchive", False)
     assert first not in files("attention", "search=Published+Parchment")[1]
     assert no_cover in files("library", "search=Unillustrated+Periodical")[1]
     assert no_cover in files("cover", "search=Unillustrated+Periodical")[1]
@@ -2496,6 +2521,11 @@ def review_duplicates(owner, root, directory, *, shared_permissions=False):
     second = json.loads(owner.request(f"{queue}?limit=2&offset=2", 200))
     assert first["total"] == second["total"] == 4
     assert {item["relativePath"] for item in first["items"] + second["items"]} == {volume.name, chapter.name, copy.name, alias.name}
+    group_url = queue.removesuffix("/queue") + "/group"
+    comparison_group = json.loads(owner.request(group_url, 200))
+    assert {item["relativePath"] for item in comparison_group} == {volume.name, chapter.name, copy.name, alias.name}
+    assert {item["relativePath"] for item in json.loads(owner.request(group_url + "?kind=bytes", 200))} == {chapter.name, copy.name, alias.name, volume.name}
+    owner.request(group_url + "?kind=unknown", 400)
     verify_duplicate_decisions(owner, root, series["key"], files[chapter.name])
     owner.request(f"{LIBRARY_ROOTS}/{root}/series/{series['key']}/edition-volumes", 204, method="PUT", token=owner.csrf(),
                   body={"edition": "Safety fixture", "volume": "1", "chapters": ["1", "24"], "contentIds": []})
@@ -2656,6 +2686,8 @@ def verify_folder_duplicate_removal(owner, media, source_root, retained_root):
     left = next(file for file in files if file["rootId"] == source_root and file["relativePath"].endswith(filename))
     right = next(file for file in files if file["rootId"] == retained_root)
     distinct = next(file for file in local if file["fileId"] != left["fileId"])
+    grouped = json.loads(owner.request(url + "/group?kind=bytes", 200))
+    assert {file["fileId"] for file in grouped} == {left["fileId"], right["fileId"]}
     body = {"rootId": source_root, "sourceFile": left["fileId"], "keepRootId": retained_root, "keepFile": right["fileId"]}
     endpoint = operations + "/quarantine-preview"
     folder_url = f"{LIBRARY_ROOTS}/{retained_root}"
@@ -2665,6 +2697,8 @@ def verify_folder_duplicate_removal(owner, media, source_root, retained_root):
     (direction,) = json.loads(owner.request(f"{operations}/duplicates/{retained_root}/{right['fileId']}", 200))["comparisons"]
     assert not direction["canQuarantine"] and direction["canQuarantineCandidate"]
     assert "Enable managed file operations" in direction["reason"]
+    grouped = json.loads(owner.request(url + "/group?kind=bytes", 200))
+    assert "Enable managed file operations" in next(file for file in grouped if file["fileId"] == right["fileId"])["quarantineBlock"]
     owner.request(endpoint, 409, method="POST", token=owner.csrf(), body={
         "rootId": retained_root, "sourceFile": right["fileId"], "keepRootId": source_root, "keepFile": left["fileId"],
     })

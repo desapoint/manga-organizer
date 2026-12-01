@@ -109,15 +109,17 @@ internal sealed partial class LibraryStore
         snapshot.CommandText = """
             DELETE FROM scan_cover;
             DELETE FROM scan_sidecar;
+            DELETE FROM scan_archive_pages;
             CREATE TEMP TABLE scan_cover_input AS
             WITH directories AS (
                 SELECT directory, COUNT(DISTINCT series_key) = 1 AS unambiguous FROM scan_file GROUP BY directory
             )
             SELECT f.series_key, f.directory, d.unambiguous, f.relative_path, f.extension, f.size, f.modified_at,
                 h.sha256 AS archive_sha, f.series_title, h.stamp, cover.entry, image.sha256 AS image_sha,
-                no_pages.archive_sha IS NOT NULL AS without_pages
+                no_pages.archive_sha IS NOT NULL AS without_pages, content.archive_page_count
             FROM scan_file f JOIN directories d USING(directory)
             LEFT JOIN scan_hash h ON h.relative_path = f.relative_path
+            LEFT JOIN library_content content ON content.sha256 = h.sha256
             LEFT JOIN artwork.archive_cover cover ON cover.archive_sha = h.sha256
             LEFT JOIN artwork.image image ON image.sha256 = cover.image_sha
             LEFT JOIN artwork.archive_without_pages no_pages ON no_pages.archive_sha = h.sha256;
@@ -132,7 +134,7 @@ internal sealed partial class LibraryStore
         scan.BeginCovers((long)query.ExecuteScalar()!);
         query.CommandText = """
             SELECT series_key, directory, unambiguous, relative_path, extension, size, modified_at, archive_sha, series_title,
-                stamp, entry, image_sha, without_pages
+                stamp, entry, image_sha, without_pages, archive_page_count
             FROM scan_cover_input ORDER BY series_key, relative_path;
             """;
         using var insert = database.CreateCommand();
@@ -164,6 +166,13 @@ internal sealed partial class LibraryStore
         var sidecarPath = findSidecar.Parameters.Add("$path", SqliteType.Text);
         var sidecarStamp = findSidecar.Parameters.Add("$stamp", SqliteType.Text);
 
+        using var rememberPages = database.CreateCommand();
+        rememberPages.Transaction = transaction;
+        rememberPages.CommandText = "INSERT OR IGNORE INTO scan_archive_pages VALUES ($sha, $count);";
+        var archiveSha = rememberPages.Parameters.Add("$sha", SqliteType.Blob);
+        var pageCount = rememberPages.Parameters.Add("$count", SqliteType.Integer);
+        var counted = new HashSet<string>(StringComparer.Ordinal);
+
         var cache = new CoverCache(artwork);
         string? currentKey = null;
         var directories = new HashSet<string>(StringComparer.Ordinal);
@@ -191,16 +200,34 @@ internal sealed partial class LibraryStore
                     scan.BeginFile(relativePath);
                     var fileSize = rows.GetInt64(5);
                     var modifiedAt = rows.GetDateTimeOffset(6);
-                    if (rows.GetBoolean(12) && rows.IsDBNull(11)) continue;
+                    var withoutPages = rows.GetBoolean(12);
+                    var needsCount = rows.IsDBNull(13);
+                    if (withoutPages && !needsCount && rows.IsDBNull(11)) continue;
+
                     var cover = rows.IsDBNull(11)
                         ? cache.FindArchive(archiveDigest, relativePath, fileSize, modifiedAt)
                         : new CoverSource(relativePath, fileSize, modifiedAt, rows.GetString(10), rows.GetFieldValue<byte[]>(11));
-                    if (cover is null && CoverArt.InspectArchiveCover(cache, root.Path, relativePath, fileSize, modifiedAt,
-                        ReadText(rows, 9), cancellationToken) is { } inspected)
+                    var digest = needsCount ? Convert.ToHexString(archiveDigest) : null;
+                    var findCover = cover is null && !withoutPages;
+                    if ((findCover || digest is not null && !counted.Contains(digest)) &&
+                        CoverArt.InspectArchiveCover(cache, root.Path, relativePath, fileSize, modifiedAt,
+                            ReadText(rows, 9), findCover, cancellationToken) is { } inspected)
                     {
-                        cover = inspected.Cover;
-                        if (cover is not null) cache.RememberArchive(archiveDigest, cover);
-                        else cache.RememberArchiveWithoutPages(archiveDigest);
+                        if (inspected.Cover is { } found)
+                        {
+                            cover = found;
+                            cache.RememberArchive(archiveDigest, found);
+                        }
+                        else if (inspected.PageCount == 0)
+                        {
+                            cache.RememberArchiveWithoutPages(archiveDigest);
+                        }
+                        if (digest is not null && counted.Add(digest))
+                        {
+                            archiveSha.Value = archiveDigest;
+                            pageCount.Value = inspected.PageCount;
+                            rememberPages.ExecuteNonQuery();
+                        }
                     }
                     if (cover is not null)
                     {

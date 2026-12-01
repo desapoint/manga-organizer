@@ -115,14 +115,13 @@ internal static class ChapterEditionEndpoints
             var edition = change.Edition?.Trim();
             if (!LibraryEndpoints.IsSeriesKey(seriesKey) || string.IsNullOrWhiteSpace(edition) || edition.Length > 120
                 || change.Volume is null || !BookNumbers.IsNumber(change.Volume)
-                || change.Chapters is not { Length: > 0 and <= 500 } chapters
-                || chapters.Any(label => label is null || !BookNumbers.IsChapter(label.Trim()))
+                || BookNumbers.ExpandChapters(change.Chapters) is not { Length: > 0 } chapters
                 || change.ContentIds is not { Length: <= 500 } ids || ids.Any(id => !IsId(id))
                 || change.FullVolumeContentId is { } full && (!IsId(full) || !ids.Contains(full, StringComparer.OrdinalIgnoreCase)))
-                return Results.BadRequest(new { message = "Enter a verified volume and individual chapter labels." });
+                return Results.BadRequest(new { message = "Enter a verified volume and up to 500 chapter labels, such as 1-5, 5.5 or Extra: Afterword." });
 
             return store.SaveEditionManifest(root, seriesKey.ToLowerInvariant(), edition, BookNumbers.Canonical(change.Volume),
-                chapters.Select(label => BookNumbers.ChapterLabel(label.Trim())).Distinct().ToArray(),
+                chapters,
                 ids.Select(id => id.ToLowerInvariant()).Distinct().ToArray(), change.FullVolumeContentId?.ToLowerInvariant(), published == true)
                 ? Results.NoContent() : Results.Conflict(new { message = "Check the indexed releases. A full-volume assignment requires an unresolved volume file." });
         }).WithMetadata(new RequestSizeLimitAttribute(40 * 1024));

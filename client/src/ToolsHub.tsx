@@ -1,8 +1,9 @@
-import { ArrowLeft, ChevronRight, Files, ScanSearch } from 'lucide-react';
+import { ArrowLeft, ChevronRight, Files } from 'lucide-react';
 import { useState } from 'react';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { DuplicateDecisions, duplicateReviewStates, findingNames } from './DuplicateDecisions';
 import { DuplicateFolderComparison } from './DuplicateFolderComparison';
+import { DuplicateGroup } from './DuplicateGroup';
 import { DuplicateReview } from './DuplicateReview';
 import { duplicateCoverageHref, duplicateFoldersHref, duplicateToolsHref, organizeToolsHref, ROOTS_URL, seriesHref, versionsToolsHref } from './library';
 import type { LibraryRoot, SeriesLocation, toolsLocation } from './library';
@@ -31,7 +32,6 @@ const duplicateStatuses = [
 const reviewViews = [{ value: 'files', label: 'File duplicates' }, { value: 'overlaps', label: 'Series coverage' },
   { value: 'folders', label: 'Compare folders' }] as const;
 type DuplicateSeries = { rootId: string; seriesKey: string; title: string; candidateFiles: number };
-type QueueFile = { fileId: string; relativePath: string; reasons: string[] };
 type Route = NonNullable<ReturnType<typeof toolsLocation>>;
 type Inventory = { version: string; onSignedOut: () => void };
 
@@ -135,35 +135,7 @@ function DuplicateWorkbench({ series, fileId, view, roots, kind, status, version
     {view === 'folders' ? <DuplicateFolderComparison {...series} roots={roots} version={version}
       onSignedOut={onSignedOut} onChanged={onChanged} /> : view === 'overlaps' ? <div className="surface overflow-hidden">
       <DuplicateReview {...series} version={version} onSignedOut={onSignedOut} onChanged={onChanged} />
-    </div> : fileId ? <div className="grid min-w-0 gap-2">
-      <ActionLink className="justify-self-start" variant="ghost" icon={ArrowLeft} href={duplicateToolsHref(series)}>Back to candidate files</ActionLink>
-      <div className="surface overflow-hidden">
-        <DuplicateReview key={fileId} {...series} fileId={fileId} version={version} onSignedOut={onSignedOut} onChanged={onChanged} />
-      </div>
-    </div> : <FileQueue series={series} kind={kind} status={status} version={version} onSignedOut={onSignedOut} />}
+    </div> : <DuplicateGroup key={fileId ?? `${kind}:${status}`} {...series} fileId={fileId} kind={kind} status={status}
+      version={version} onSignedOut={onSignedOut} onChanged={onChanged} />}
   </div>;
-}
-
-function FileQueue({ series, kind, status, version, onSignedOut }: Inventory & { series: SeriesLocation; kind?: string; status?: string }) {
-  const url = `${duplicateUrl}/${series.rootId}/series/${series.seriesKey}/queue`;
-  const filters = { ...(kind && { kind }), ...(status && { status }) };
-  const { page, error, retry, offset, setOffset } = useInventoryPage<QueueFile>(url, version, onSignedOut, filters);
-  return <section aria-label="Candidate files" className="surface grid gap-3 p-4">
-    <SectionHeader title="Candidate files" />
-    {error && <QueueError onRetry={retry}>Could not load matching files.</QueueError>}
-    {!page && !error && <p role="status">Loading matching files…</p>}
-    {page?.total === 0 && <p>No duplicate candidates in this series match the current filters.</p>}
-    {page && page.total > 0 && <>
-      <ul className="m-0 list-none divide-y divide-line p-0" role="list">
-        {page.items.map(file => <li key={file.fileId} className="flex flex-wrap items-center justify-between gap-2 py-2">
-          <div className="min-w-0 wrap-anywhere">
-            <code>{file.relativePath}</code>
-            <p className="m-0 text-sm text-muted">{kindOptions.filter(item => file.reasons.includes(item.value)).map(item => item.label).join(' · ')}</p>
-          </div>
-          <ActionLink variant="secondary" icon={ScanSearch} href={duplicateToolsHref(series, file.fileId)}>Compare file</ActionLink>
-        </li>)}
-      </ul>
-      <PageControls label="Candidate file pages" offset={offset} count={page.items.length} total={page.total} onChange={setOffset} />
-    </>}
-  </section>;
 }

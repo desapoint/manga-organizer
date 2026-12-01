@@ -13,7 +13,12 @@ internal sealed partial class LibraryStore
     private static string ChapterCatalog(bool published) => "WITH RECURSIVE coverage AS MATERIALIZED (" + ScopedGroupCoverage(published)
         + "), readable_files AS (" + ReadableGroupFiles + SeriesVisibility(published) + $$"""
         ), readable AS (SELECT DISTINCT content_id FROM readable_files),
-        verified AS (
+        volume_archives AS (
+            SELECT coverage.content_id FROM coverage GROUP BY coverage.content_id HAVING COUNT(*) > 1
+            UNION
+            SELECT f.content_id FROM library_file_numbered f JOIN readable USING (content_id)
+            WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND f.volume_hint IS NOT NULL AND f.chapter_hint IS NULL
+        ), verified AS (
             {{VerifiedChapterLabels}}
         ), identified AS MATERIALIZED (
             SELECT volume, chapter FROM coverage
@@ -47,10 +52,14 @@ internal sealed partial class LibraryStore
                 EXISTS(SELECT 1 FROM canonical_chapter ref JOIN canonical_chapter_mapping mapping
                     ON ref.id IN (mapping.source_id, mapping.target_id)
                     WHERE ref.source = '' AND ref.volume = label.volume AND ref.label = label.chapter
-                        AND ref.work_key IN ({{GroupWorkKeys}})) AS mapped
+                        AND ref.work_key IN ({{GroupWorkKeys}})) AS mapped,
+                CASE WHEN COUNT(readable.content_id) = 1 THEN MAX(COALESCE(p.page_count, content.archive_page_count)) END AS page_count,
+                COUNT(readable.content_id) = 1 AND MAX(volume_archives.content_id IS NOT NULL) AS from_volume_archive
             FROM labels label JOIN numbering n ON n.chapter = label.chapter
             LEFT JOIN coverage c ON c.volume = label.volume AND c.chapter = label.chapter
             LEFT JOIN readable ON readable.content_id = c.content_id
+            LEFT JOIN library_content content ON content.id = readable.content_id
+            LEFT JOIN volume_archives ON volume_archives.content_id = readable.content_id
             LEFT JOIN reading_progress p ON p.owner_id = $owner AND p.content_id = c.content_id
             LEFT JOIN chapter_completion status ON status.owner_id = $owner AND status.work_key = $work
                 AND status.volume = label.volume AND status.chapter = label.chapter
@@ -94,7 +103,7 @@ internal sealed partial class LibraryStore
         var catalog = ChapterCatalog(published);
         command.CommandText = catalog + " SELECT COUNT(*) FROM catalog" + filter;
         var total = (long)command.ExecuteScalar()!;
-        command.CommandText = catalog + " SELECT volume, chapter, readable_count, content_id, missing, completed, preferred, title, mapped FROM catalog"
+        command.CommandText = catalog + " SELECT volume, chapter, readable_count, content_id, missing, completed, preferred, title, mapped, page_count, from_volume_archive FROM catalog"
             + filter + " ORDER BY chapter NOT GLOB '[0-9]*', CAST(chapter AS REAL), CAST(volume AS REAL), volume, chapter LIMIT $limit OFFSET $offset;";
         var items = new List<LibraryChapter>(limit);
         using var rows = command.ExecuteReader();
@@ -103,7 +112,7 @@ internal sealed partial class LibraryStore
             var label = rows.GetString(0);
             var readableCount = rows.GetInt32(2);
             items.Add(new(label.Length == 0 ? null : label, rows.GetString(1), readableCount == 1 ? rows.GetString(3) : null,
-                readableCount, rows.GetBoolean(5), ReadText(rows, 6), rows.GetBoolean(4), ReadText(rows, 7), rows.GetBoolean(8)));
+                readableCount, rows.GetBoolean(5), ReadText(rows, 6), rows.GetBoolean(4), ReadText(rows, 7), rows.GetBoolean(8), ReadInt(rows, 9), rows.GetBoolean(10)));
         }
         return new(total, items);
     }

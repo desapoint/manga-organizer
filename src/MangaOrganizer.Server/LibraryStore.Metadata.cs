@@ -23,9 +23,12 @@ internal sealed record LibraryChapter(string? Volume, string Chapter, string? Co
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PreferredContentId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Missing = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Title = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Mapped = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Mapped = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PageCount = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool FromVolumeArchive = false);
 internal sealed record SeriesReading(string ContentId, string RelativePath, int? PageIndex, int? PageCount, bool HasFinishedFile);
-internal sealed record VolumeReading(string Volume, string ContentId, int ReleaseCount);
+internal sealed record VolumeReading(string Volume, string ContentId, int ReleaseCount,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PageCount = null);
 internal sealed record SeriesDetails(SeriesMetadata? Metadata, int AvailableChapters, int ReadChapters, IReadOnlyList<string> Volumes,
     IReadOnlyList<LibraryChapter> Chapters, SeriesReading? Reading, int IndexedVolumes, IReadOnlyList<string> ReadableVolumes,
     IReadOnlyList<VolumeReading> VolumeReading, int ReadCatalogChapters, IReadOnlyDictionary<string, string> VolumeTitles);
@@ -49,22 +52,24 @@ internal sealed partial class LibraryStore
                 AND metadata.status = 'FINISHED' COLLATE NOCASE AND metadata.total_chapters = 1 AND
         """ + " " + LinkedSeriesScope("f", "metadata") + " AND " + ReviewedLocation("f", "association") + ")";
 
-    private static string GroupCoverage => $$"""
-        SELECT f.content_id, c.volume, c.chapter FROM library_file f JOIN content_chapter c ON c.content_id = f.content_id
-        WHERE f.root_id = $root AND {{GroupSeriesKeys}}
+    private static string GroupCoverage => IndexedChapterRows("library_file_numbered", "f.content_id", "f.root_id = $root AND " + GroupSeriesKeys);
+
+    private static string IndexedChapterRows(string source, string columns, string scope) => $$"""
+        SELECT {{columns}}, c.volume, c.chapter FROM {{source}} f JOIN content_chapter c ON c.content_id = f.content_id
+        WHERE {{scope}}
         UNION
-        SELECT f.content_id, inferred.volume, chapter.value
-        FROM library_file f JOIN active_inferred_volume_chapters inferred ON inferred.content_id = f.content_id, json_each(inferred.chapters) chapter
-        WHERE f.root_id = $root AND {{GroupSeriesKeys}}
+        SELECT {{columns}}, inferred.volume, chapter.value
+        FROM {{source}} f JOIN active_inferred_volume_chapters inferred ON inferred.content_id = f.content_id, json_each(inferred.chapters) chapter
+        WHERE {{scope}}
             AND NOT EXISTS (SELECT 1 FROM content_chapter c WHERE c.content_id = f.content_id)
         UNION
-        SELECT f.content_id, COALESCE(f.volume_hint, ''), f.chapter_hint FROM library_file_numbered f
-        WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND f.content_id IS NOT NULL AND f.chapter_hint IS NOT NULL
+        SELECT {{columns}}, COALESCE(f.volume_hint, ''), f.chapter_hint FROM {{source}} f
+        WHERE {{scope}} AND f.content_id IS NOT NULL AND f.chapter_hint IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM content_chapter c WHERE c.content_id = f.content_id)
             AND NOT EXISTS (SELECT 1 FROM active_inferred_volume_chapters inferred WHERE inferred.content_id = f.content_id)
         UNION
-        SELECT f.content_id, COALESCE(f.volume_hint, ''), '1' FROM library_file_numbered f
-        WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND f.content_id IS NOT NULL
+        SELECT {{columns}}, COALESCE(f.volume_hint, ''), '1' FROM {{source}} f
+        WHERE {{scope}} AND f.content_id IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM content_chapter c WHERE c.content_id = f.content_id)
             AND NOT EXISTS (SELECT 1 FROM active_inferred_volume_chapters inferred WHERE inferred.content_id = f.content_id)
             AND {{FinishedOneShot}}
@@ -148,12 +153,15 @@ internal sealed partial class LibraryStore
                     ROW_NUMBER() OVER (PARTITION BY v.volume ORDER BY p.updated_at DESC, v.relative_path, v.content_id) AS priority
                 FROM volume_paths v LEFT JOIN reading_progress p ON p.owner_id = $owner AND p.content_id = v.content_id
             )
-            SELECT volume, content_id, release_count FROM ranked WHERE priority = 1;
+            SELECT ranked.volume, ranked.content_id, ranked.release_count, COALESCE(progress.page_count, content.archive_page_count)
+            FROM ranked JOIN library_content content ON content.id = ranked.content_id
+            LEFT JOIN reading_progress progress ON progress.content_id = ranked.content_id AND progress.owner_id = $owner
+            WHERE priority = 1;
             """;
         var volumeReading = new List<VolumeReading>();
         using (var rows = command.ExecuteReader())
         {
-            while (rows.Read()) volumeReading.Add(new(rows.GetString(0), rows.GetString(1), rows.GetInt32(2)));
+            while (rows.Read()) volumeReading.Add(new(rows.GetString(0), rows.GetString(1), rows.GetInt32(2), ReadInt(rows, 3)));
         }
         var indexedVolumes = volumes.Count;
         command.CommandText = "SELECT DISTINCT volume FROM edition_volume_manifest WHERE work_key IN (" + GroupWorkKeys + ");";

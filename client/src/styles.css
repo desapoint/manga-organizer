@@ -185,10 +185,10 @@
   }
   .catalog-columns.with-file-numbering, .catalog-files.with-file-numbering > li:not(.catalog-folder-heading) {
     @apply items-center;
-    grid-template-columns: minmax(0, 1fr) 9rem 4rem 6rem 7rem;
+    grid-template-columns: minmax(0, 1fr) 4.5rem 9rem 4rem 6rem 7rem;
   }
   .catalog-columns.with-file-actions, .catalog-files.with-file-actions > li:not(.catalog-folder-heading) {
-    grid-template-columns: minmax(0, 1fr) 9rem 4rem 6rem 7rem 9rem;
+    grid-template-columns: minmax(0, 1fr) 4.5rem 9rem 4rem 6rem 7rem 9rem;
   }
   .catalog-folder-heading {
     @apply flex min-w-0 items-center gap-3 border-b border-line bg-panel px-4 text-sm font-semibold text-label;
@@ -218,15 +218,16 @@
     .catalog-columns.with-file-numbering.with-series-selection { @apply block; }
     .catalog-files.with-file-numbering > li:not(.catalog-folder-heading) {
       grid-template-columns: repeat(3, minmax(0, 1fr));
-      grid-template-areas: "name name name" "format size modified" "numbering numbering numbering";
+      grid-template-areas: "name name name" "format size modified" "pages numbering numbering";
     }
     .catalog-files.with-file-actions > li:not(.catalog-folder-heading) {
-      grid-template-areas: "name name name" "format size modified" "numbering actions actions";
+      grid-template-areas: "name name name" "format size modified" "pages numbering numbering" "actions actions actions";
     }
     .catalog-files.with-file-numbering .file-name { grid-area: name; }
     .catalog-files.with-file-numbering .file-format { grid-area: format; }
     .catalog-files.with-file-numbering .file-size { grid-area: size; }
     .catalog-files.with-file-numbering time { grid-area: modified; @apply text-end; }
+    .catalog-files.with-file-numbering .file-pages { grid-area: pages; }
     .catalog-files.with-file-numbering .file-numbering { grid-area: numbering; }
     .catalog-files.with-file-actions .file-icon-actions { grid-area: actions; @apply w-36 justify-self-end; }
   }

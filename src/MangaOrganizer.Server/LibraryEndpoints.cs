@@ -59,7 +59,7 @@ internal static class LibraryEndpoints
         });
 
         library.MapGet("/{id:guid}/files", (Guid id, int? offset, int? limit, string? seriesKey, string? search, string? volume,
-            string? view, bool? includeCoverage, bool? suggestCoverage, string[]? fileIds, string? sort, LibraryStore store) =>
+            string? view, bool? includeCoverage, bool? suggestCoverage, string[]? fileIds, string? sort, LibraryStore store, HttpContext context) =>
         {
             if (!store.TryGetRoot(id, out _))
             {
@@ -69,12 +69,18 @@ internal static class LibraryEndpoints
                 (volume is not null && (seriesKey is null || !BookNumbers.IsNumber(volume))) ||
                 fileIds is { Length: > ManagedFileOperations.MaxBatchItems } ||
                 fileIds?.Any(file => file.Length != 32 || !file.All(char.IsAsciiHexDigit)) == true ||
-                (sort is not null && (sort != "added" || view != "library")))
+                (sort is not null && (view != "library" || sort is not ("path" or "path-desc" or "recent" or "oldest-modified" or "added" or "oldest-added"))))
             {
                 return Results.BadRequest();
             }
+            var query = context.Request.Query;
+            var relatedSeries = SeriesFilters.FromInput(null, query["coverOnly"] == "true", query["includeTag"], query["excludeTag"]);
+            if (relatedSeries is null || !LibraryFilters.TryParse(query, out var advanced)) return Results.BadRequest();
+            var hasSeriesFilter = relatedSeries.CoverOnly || relatedSeries.IncludeTags.Length > 0 || relatedSeries.ExcludeTags.Length > 0 || advanced.Active;
+            if (hasSeriesFilter && view != "library") return Results.BadRequest();
             return Results.Ok(store.ReadFiles(id, offset ?? 0, limit ?? 50, seriesKey?.ToLowerInvariant(), search?.Trim() ?? "",
-                volume is null ? null : BookNumbers.Canonical(volume), view, includeCoverage == true, suggestCoverage == true, fileIds, sort));
+                volume is null ? null : BookNumbers.Canonical(volume), view, includeCoverage == true, suggestCoverage == true, fileIds, sort,
+                hasSeriesFilter ? relatedSeries : null, advanced));
         });
 
         library.MapGet("/{id:guid}/series/{key}/release-folders", (Guid id, string key, string? view, LibraryStore store) =>
@@ -92,9 +98,11 @@ internal static class LibraryEndpoints
             var query = context.Request.Query;
             var filters = SeriesFilters.FromInput(search, coverOnly == true, query["includeTag"], query["excludeTag"]);
             return IsValidPage(offset, limit) && IsCatalogView(view) && filters is not null &&
-                ((sort is null or "title" or "recent" or "files") || (sort == "added" && view == "library")) &&
+                LibraryFilters.TryParse(query, out var advanced) && (!advanced.Active || view == "library") &&
+                ((sort is null or "title" or "recent" or "files") || (view == "library" &&
+                    sort is "title-desc" or "oldest-modified" or "fewest" or "added" or "oldest-added")) &&
                 (seriesKey is null || IsSeriesKey(seriesKey))
-                ? Results.Ok(store.ReadSeries(id, offset ?? 0, limit ?? 50, filters, sort, seriesKey?.ToLowerInvariant(), view: view))
+                ? Results.Ok(store.ReadSeries(id, offset ?? 0, limit ?? 50, filters, sort, seriesKey?.ToLowerInvariant(), view: view, advanced: advanced))
                 : Results.BadRequest();
         });
 
