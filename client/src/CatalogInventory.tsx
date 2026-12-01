@@ -1,4 +1,7 @@
-import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ImagePlus, Info, Library, ListOrdered, Split, X } from 'lucide-react';
+import {
+  ArrowDown, ArrowDownAZ, ArrowDownWideNarrow, ArrowDownZA, ArrowLeft, ArrowUp, ArrowUpNarrowWide, BookOpen, ChevronLeft,
+  ChevronRight, ChevronsLeft, ChevronsRight, ImagePlus, Info, Library, ListOrdered, Split, X,
+} from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import { getCsrfToken } from './api';
@@ -89,21 +92,21 @@ const sortOptions = [
   { value: 'files', label: 'Most files' },
 ] as const;
 const timeSortOptions = [
-  { value: 'added', label: 'Recently added' },
-  { value: 'oldest-added', label: 'Oldest additions first' },
-  { value: 'recent', label: 'Recently modified' },
-  { value: 'oldest-modified', label: 'Oldest modifications first' },
+  { value: 'added', label: 'Date added', icon: ArrowDown, labelDetail: 'newest first' },
+  { value: 'oldest-added', label: 'Date added', icon: ArrowUp, labelDetail: 'oldest first' },
+  { value: 'recent', label: 'Date modified', icon: ArrowDown, labelDetail: 'newest first' },
+  { value: 'oldest-modified', label: 'Date modified', icon: ArrowUp, labelDetail: 'oldest first' },
 ] as const;
 const librarySortOptions = [
-  { value: 'title', label: 'Title (A–Z)' },
-  { value: 'title-desc', label: 'Title (Z–A)' },
+  { value: 'title', label: 'Title (A–Z)', icon: ArrowDownAZ },
+  { value: 'title-desc', label: 'Title (Z–A)', icon: ArrowDownZA },
   ...timeSortOptions,
-  { value: 'files', label: 'Most files' },
-  { value: 'fewest', label: 'Fewest files' },
+  { value: 'files', label: 'Most files', icon: ArrowDownWideNarrow },
+  { value: 'fewest', label: 'Fewest files', icon: ArrowUpNarrowWide },
 ] as const;
 const fileSortOptions = [
-  { value: 'path', label: 'File path (A–Z)' },
-  { value: 'path-desc', label: 'File path (Z–A)' },
+  { value: 'path', label: 'File path (A–Z)', icon: ArrowDownAZ },
+  { value: 'path-desc', label: 'File path (Z–A)', icon: ArrowDownZA },
   ...timeSortOptions,
 ] as const;
 type IntakeSort = typeof sortOptions[number]['value'];
