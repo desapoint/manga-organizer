@@ -50,6 +50,7 @@ type AniListDetails = {
 };
 
 export type Details = {
+  defaultInventoryView?: 'chapters' | 'volumes' | 'files';
   metadata: Metadata | null;
   availableChapters: number;
   readChapters: number;
@@ -353,8 +354,10 @@ export function useSeriesDetails({ rootId, seriesKey, version, onSignedOut, publ
   const url = ROOTS_URL + '/' + rootId + '/series/' + seriesKey + '/details' + (published ? '?published=true' : '');
   const [details, setDetails] = useState<Details | null>(null);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
     const request = new AbortController();
+    setLoading(true);
     async function readDetails() {
       const response = await fetch(url, { signal: request.signal });
       if (response.status === 401) return onSignedOut();
@@ -366,11 +369,13 @@ export function useSeriesDetails({ rootId, seriesKey, version, onSignedOut, publ
       const details = await response.json() as Details;
       if (!request.signal.aborted) { setDetails(details); setError(''); }
     }
-    void readDetails().catch(() => { if (!request.signal.aborted) setError('Could not load series details.'); });
+    void readDetails()
+      .catch(() => { if (!request.signal.aborted) setError('Could not load series details.'); })
+      .finally(() => { if (!request.signal.aborted) setLoading(false); });
     return () => request.abort();
   }, [url, version, onSignedOut, published]);
 
-  return { details, error };
+  return { details, error, loading };
 }
 
 type EditorProps = Omit<SeriesContext, 'version'> & CoverDraftProps & {

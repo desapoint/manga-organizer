@@ -1538,6 +1538,43 @@ def verify_bulk_file_coverage(owner, root, series_key, first, later):
     assert rows() == original
 
 
+def verify_series_inventory_defaults(owner, root, path):
+    folder = path / "Default tab fixtures"
+    folder.mkdir()
+    samples = {
+        "Birch Shelf": ("Vol.01 Ch.1-3", "Vol.02"),
+        "Cedar Shelf": ("Vol.01 Ch.01", "Vol.01 Ch.02"),
+        "Elm Shelf": ("Ch.01", "Vol.02 Ch.2-5"),
+        "Fir Shelf": ("Vol.01", "Ch.01", "Ch.02"),
+        "Maple Shelf": ("",),
+    }
+    for index, (title, entries) in enumerate(samples.items()):
+        for number, entry in enumerate(entries):
+            with ZipFile(folder / (f"{title} {entry}".strip() + ".cbz"), "w") as archive:
+                archive.writestr("01.png", synthetic_png(80 + index, 90 + number, 100))
+    owner.scan(root)
+
+    def details(title, chapters=None, volumes=None):
+        (series,) = owner.series(root, "?search=" + title.replace(" ", "+"))["items"]
+        endpoint = f"{LIBRARY_ROOTS}/{root}/series/{series['key']}"
+        owner.request(endpoint + "/metadata", 200, method="PUT", token=owner.csrf(),
+                      body={"kind": "manga", "title": title, "totalChapters": chapters, "totalVolumes": volumes})
+        return json.loads(owner.request(endpoint + "/details?published=true", 200))
+
+    birch = details("Birch Shelf", 6, 2)
+    assert birch["availableChapters"] == 3 and birch["defaultInventoryView"] == "volumes"
+    assert details("Cedar Shelf", 2, 1)["defaultInventoryView"] == "chapters"
+    assert details("Elm Shelf", 5, 2)["defaultInventoryView"] == "volumes"
+    assert details("Elm Shelf", 5, 12)["defaultInventoryView"] == "chapters"
+    assert details("Elm Shelf", 5, 5)["defaultInventoryView"] == "chapters"
+    assert details("Fir Shelf", 10)["defaultInventoryView"] == "chapters"
+    assert details("Maple Shelf", 10, 2)["defaultInventoryView"] == "files"
+    for file in folder.iterdir():
+        file.unlink()
+    folder.rmdir()
+    owner.scan(root)
+
+
 def verify_catalog_visibility(owner, root, path):
     def comic(name, color):
         with ZipFile(path / name, "w") as archive:
@@ -2037,6 +2074,7 @@ def smoke(start, media):
         verify_reader(first, second, roots[-1]["id"], media / "intake")
         verify_volume_chapters(first, roots[-1]["id"], media / "intake")
         verify_catalog_visibility(first, roots[-1]["id"], media / "intake")
+        verify_series_inventory_defaults(first, roots[-1]["id"], media / "intake")
         verify_intake_file_split(first, roots[-1]["id"], media / "intake")
         verify_numbered_and_manual_intake_groups(first, roots[-1]["id"], media / "intake")
         verify_intake_folder_bulk_tags(first, roots[-1]["id"], media / "intake")

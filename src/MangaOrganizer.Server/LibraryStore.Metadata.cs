@@ -31,7 +31,8 @@ internal sealed record VolumeReading(string Volume, string ContentId, int Releas
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PageCount = null);
 internal sealed record SeriesDetails(SeriesMetadata? Metadata, int AvailableChapters, int ReadChapters, IReadOnlyList<string> Volumes,
     IReadOnlyList<LibraryChapter> Chapters, SeriesReading? Reading, int IndexedVolumes, IReadOnlyList<string> ReadableVolumes,
-    IReadOnlyList<VolumeReading> VolumeReading, int ReadCatalogChapters, IReadOnlyDictionary<string, string> VolumeTitles);
+    IReadOnlyList<VolumeReading> VolumeReading, int ReadCatalogChapters, IReadOnlyDictionary<string, string> VolumeTitles,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DefaultInventoryView);
 
 internal sealed partial class LibraryStore
 {
@@ -182,7 +183,51 @@ internal sealed partial class LibraryStore
         }
         return new(metadata, chapters.Count, readChapters, listedVolumes,
             chapters.OrderBy(chapter => Numeric(chapter.Volume)).ThenBy(chapter => Numeric(chapter.Chapter)).Take(500).ToArray(),
-            ReadSeriesReading(command, visible), indexedVolumes, volumeReading.Select(volume => volume.Volume).ToArray(), volumeReading, catalogRead, volumeTitles);
+            ReadSeriesReading(command, visible), indexedVolumes, volumeReading.Select(volume => volume.Volume).ToArray(), volumeReading, catalogRead, volumeTitles,
+            published ? ReadDefaultInventoryView(command, metadata) : null);
+    }
+
+    private static string ReadDefaultInventoryView(SqliteCommand command, SeriesMetadata? metadata)
+    {
+        var totalChapters = metadata?.TotalChapters ?? 0;
+        var totalVolumes = metadata?.TotalVolumes ?? 0;
+        command.Parameters.AddWithValue("$totalChapters", totalChapters);
+        command.Parameters.AddWithValue("$totalVolumes", totalVolumes);
+        command.CommandText = $$"""
+            WITH scoped AS MATERIALIZED (
+                SELECT f.* FROM library_file_numbered f
+                WHERE f.root_id = $root AND {{GroupSeriesKeys}}{{SeriesVisibility(true)}}
+            ), covered AS MATERIALIZED (
+                {{IndexedChapterRows("scoped", "f.content_id", "1")}}
+            ), volume_archives AS MATERIALIZED (
+                {{IndexedVolumeArchives("scoped", "1")}}
+            ), chapter_releases AS MATERIALIZED (
+                SELECT c.* FROM covered c WHERE NOT EXISTS (
+                    SELECT 1 FROM volume_archives a WHERE a.content_id = c.content_id)
+            )
+            SELECT (SELECT COUNT(DISTINCT content_id) FROM volume_archives),
+                (SELECT COUNT(DISTINCT content_id) FROM chapter_releases),
+                (SELECT COUNT(DISTINCT volume) FROM volume_archives
+                    WHERE CAST(CAST(volume AS INTEGER) AS TEXT) = volume AND CAST(volume AS INTEGER) BETWEEN 1 AND $totalVolumes),
+                (SELECT COUNT(DISTINCT chapter) FROM chapter_releases
+                    WHERE CAST(CAST(chapter AS INTEGER) AS TEXT) = chapter AND CAST(chapter AS INTEGER) BETWEEN 1 AND $totalChapters);
+            """;
+        using var rows = command.ExecuteReader();
+        rows.Read();
+        var volumeFiles = rows.GetInt64(0);
+        var chapterFiles = rows.GetInt64(1);
+        if (volumeFiles == 0) return chapterFiles > 0 ? "chapters" : "files";
+        if (chapterFiles == 0) return "volumes";
+
+        if (totalVolumes > 0 && totalChapters > 0)
+        {
+            // Compare the fractions exactly by cross multiplication.
+            var volumeCoverage = rows.GetInt64(2) * totalChapters;
+            var chapterCoverage = rows.GetInt64(3) * totalVolumes;
+            if (volumeCoverage != chapterCoverage) return volumeCoverage > chapterCoverage ? "volumes" : "chapters";
+        }
+
+        return volumeFiles > chapterFiles ? "volumes" : "chapters";
     }
 
     private static SeriesReading? ReadSeriesReading(SqliteCommand command, string visible)

@@ -20,9 +20,12 @@ internal sealed partial class LibraryStore
                 ) AND m.volume = $volume AND e.content_id = f.content_id))
         """;
 
-    private const string GroupVolumeArchives = $$"""
-        SELECT f.volume_hint AS volume, f.content_id FROM library_file_numbered f
-        WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND f.content_id IS NOT NULL
+    private static string GroupVolumeArchives =>
+        IndexedVolumeArchives("library_file_numbered", "f.root_id = $root AND " + GroupSeriesKeys);
+
+    private static string IndexedVolumeArchives(string source, string scope) => $$"""
+        SELECT f.volume_hint AS volume, f.content_id FROM {{source}} f
+        WHERE {{scope}} AND f.content_id IS NOT NULL
             AND f.volume_hint IS NOT NULL AND f.chapter_hint IS NULL
             AND NOT EXISTS(SELECT 1 FROM covered c WHERE c.content_id = f.content_id AND c.volume <> f.volume_hint)
         UNION

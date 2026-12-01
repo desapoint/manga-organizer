@@ -662,15 +662,14 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const catalogView = published ? 'library' : 'all';
   const { page, error, retry } = useInventoryPage<Series>(`${ROOTS_URL}/${rootId}/series`, version, onSignedOut, { seriesKey, view: catalogView });
   const series = page?.items[0];
-  const { details, error: detailsError } = useSeriesDetails({ rootId, seriesKey, version, onSignedOut, published });
+  const { details, error: detailsError, loading: detailsLoading } = useSeriesDetails({ rootId, seriesKey, version, onSignedOut, published });
   const metadata = details?.metadata ?? null;
   const reading = details?.reading;
   const title = metadata?.title ?? series?.title ?? 'Series';
   const seriesUrl = `${ROOTS_URL}/${rootId}/series/${seriesKey}`;
   const selectedVolumePages = details?.volumeReading.find(item => item.volume === volume)?.pageCount;
   const seriesTools = { url: seriesUrl, version, onSignedOut, onChange: onDataChanged, published };
-  const view = selectedView ?? (details?.chapters.length ? 'chapters' : details?.volumes.length ? 'volumes' :
-    metadata?.totalChapters != null ? 'chapters' : metadata?.totalVolumes != null ? 'volumes' : 'files');
+  const view = selectedView ?? details?.defaultInventoryView ?? (detailsLoading && !details ? null : 'files');
   return (
     <section className="workspace-page" aria-labelledby="series-heading">
       <ActionLink href="#library" variant="ghost" icon={ArrowLeft} className="justify-self-start">Back to library</ActionLink>
@@ -716,7 +715,8 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
       </section>}
       {series && <EditionCoverage {...seriesTools} editable={false}
         onBrowse={number => { setVolume(number); setView('chapters'); }} />}
-      {series && <section className="grid min-w-0 gap-3" aria-label="Series inventory">
+      {series && view === null && <p role="status">Loading series inventory…</p>}
+      {series && view !== null && <section className="grid min-w-0 gap-3" aria-label="Series inventory">
         <SegmentedControl label="Series views" options={seriesViews} value={view} onChange={value => { setVolume(null); setView(value); }} />
         <div className="surface min-w-0">
           {view === 'files' && <>
