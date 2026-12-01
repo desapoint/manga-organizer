@@ -856,15 +856,26 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   );
 }
 
+type IntakeMatchChoices = Record<string, { revision: string; providerId: number }>;
+
+function readIntakeMatchChoices(storageKey: string): IntakeMatchChoices {
+  try {
+    return (JSON.parse(sessionStorage.getItem(storageKey) ?? 'null') as IntakeMatchChoices | null) ?? {};
+  } catch {
+    return {};
+  }
+}
+
 function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, coverColumns, search, sort, filters, catalogView, focusSeriesKey, reading = 'all',
   ...inventory }: InventoryActions & {
   scanComplete: boolean; onInspect?: Inspect; coverVersion: string; coverGrid: boolean; coverColumns?: number; search: string; sort: SeriesSort | IntakeSort;
   filters: CatalogFilterValues; catalogView: CatalogView; focusSeriesKey?: string; reading?: ReadingStatus;
 }) {
   const { rootId, version, onSignedOut } = inventory;
+  const matchStorageKey = 'manga-organizer-intake-matches:' + rootId;
   const [lookupRevision, setLookupRevision] = useState(0);
   const [coverDrafts, setCoverDrafts] = useState<Record<string, CoverChoice>>({});
-  const [matchChoices, setMatchChoices] = useState<Record<string, { revision: string; providerId: number }>>({});
+  const [matchChoices, setMatchChoices] = useState(() => readIntakeMatchChoices(matchStorageKey));
   const [batchAction, setBatchAction] = useState<'link' | IntakeCoverSource | null>(null);
   const [grouping, setGrouping] = useState<Series[] | null>(null);
   const params = catalogFilterQuery(filters, catalogView === 'library', reading);
@@ -881,6 +892,14 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
     const timer = window.setInterval(() => setLookupRevision(value => value + 1), 3000);
     return () => window.clearInterval(timer);
   }, [queued]);
+  useEffect(() => {
+    if (!onInspect) return;
+    try {
+      sessionStorage.setItem(matchStorageKey, JSON.stringify(matchChoices));
+    } catch {
+      // Keep the choices available in the current view if browser storage is unavailable.
+    }
+  }, [matchStorageKey, matchChoices, onInspect]);
   const canSelect = !!onInspect && !focusSeriesKey;
   const pageKeys = canSelect ? page?.items.map(item => item.key) ?? [] : [];
   const selection = useReleaseSelection(String(offset), pageKeys, canSelect);
@@ -897,6 +916,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
     const choice = matchChoices[item.key];
     const match = item.aniList;
     if (!choice || choice.revision !== match?.revision) return;
+    if (match.metadata.providerId === choice.providerId) return match.metadata;
     return match.alternatives?.find(candidate => candidate.providerId === choice.providerId);
   }
 
@@ -935,7 +955,8 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
           disabled={batchBusy} onChangeActive={setBatchAction} onCoverDraftChange={setCoverDraft}
           onSignedOut={onSignedOut} onSaved={inventory.onDataChanged} />
       </StickyActionBar>}
-      {grouping && <IntakeGroupingDialog rootId={rootId} series={grouping} onSignedOut={onSignedOut}
+      {grouping && <IntakeGroupingDialog rootId={rootId} series={grouping}
+        pendingTargets={grouping.filter(item => selectedMatch(item))} onSignedOut={onSignedOut}
         onClose={() => setGrouping(null)} onSaved={() => { setGrouping(null); selection.stop(); inventory.onDataChanged(); }} />}
       {page?.total === 0 && (focusSeriesKey ? <p>This series is no longer in this Import folder.</p> :
         search || reading !== 'all' || filterCounts(filters).total ?
@@ -1082,7 +1103,7 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
         <SectionHeader id="inventory-heading" title="Import series" />
         <ActionLink variant="secondary" icon={ArrowLeft} href="#intake">All Import series</ActionLink>
       </div>
-      <GroupedInventory {...catalog} scanComplete={scanComplete} onInspect={onInspect} catalogView="all" focusSeriesKey={focusSeriesKey}
+      <GroupedInventory key={inventory.rootId} {...catalog} scanComplete={scanComplete} onInspect={onInspect} catalogView="all" focusSeriesKey={focusSeriesKey}
         coverVersion={coverVersion} coverGrid={false} search="" sort="title" filters={defaultCatalogFilters} />
       {intakeDetails}
     </section>
@@ -1129,7 +1150,7 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
       {view === 'files' ? <FileInventory key={JSON.stringify([catalogView, query, fileOrder, reading, intake ? null : filters])} {...catalog} onInspect={onInspect}
         management={intake ? catalog : undefined} search={query} catalogView={catalogView} sort={fileOrder} filters={intake ? undefined : filters}
         reading={reading} onCoverageChanged={intake ? undefined : catalog.onDataChanged} /> :
-        <GroupedInventory key={JSON.stringify([view, catalogView, query, groupSort, reading, filters])}
+        <GroupedInventory key={JSON.stringify([inventory.rootId, view, catalogView, query, groupSort, reading, filters])}
           {...catalog} scanComplete={scanComplete} onInspect={onInspect} catalogView={catalogView}
           coverVersion={coverVersion} coverGrid={view === 'covers'} coverColumns={coverColumns} search={query} sort={groupSort} filters={filters} reading={intake ? undefined : reading} />}
       {intakeDetails}

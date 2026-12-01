@@ -3380,6 +3380,28 @@ def verify_metadata_queue(executable, fixture):
                 assert rescanned["seriesKey"] == same_key and rescanned["candidates"][0]["matchingTitle"] == same_key_title
                 assert browser.files(root, f"?view=library&seriesKey={old_key}")["items"][0]["associationConfirmed"]
                 assert [name for name, _ in calls[before:]] == ["Lantern Evening", same_key_title]
+
+                root_url = f"{LIBRARY_ROOTS}/{root}"
+                folder = next(item for item in browser.roots() if item["id"] == root)
+                token = browser.csrf()
+                browser.request(root_url, 200, method="PUT", token=token,
+                                body={"path": folder["path"], "name": folder["name"], "kind": "both"})
+                beta_key = rows["Beta Shelf"]["seriesKey"]
+                gamma_key = rows["Gamma Shelf"]["seriesKey"]
+                match = {"revision": rows["Beta Shelf"]["revision"], "providerId": 23}
+                group = {"seriesKeys": [beta_key, gamma_key], "targetSeriesKey": beta_key, "pendingMatch": match}
+                browser.request(root_url + "/group-series", 400, method="POST", token=token, body={**group, "confirm": True})
+                browser.request(root_url + "/group-series", 409, method="POST", token=token,
+                                body={**group, "pendingMatch": {**match, "revision": uuid4().hex}})
+                browser.request(root_url + "/group-series", 204, method="POST", token=token, body=group)
+                browser.scan(root)
+                (pending,) = browser.series(root, f"?view=pending&seriesKey={beta_key}")["items"]
+                assert pending["fileCount"] == 2 and not pending["hasMetadata"] and pending["aniList"]["revision"] == match["revision"]
+                assert browser.series(root, f"?view=all&seriesKey={gamma_key}")["total"] == 0
+                browser.request(f"{queue}/{root}/{beta_key}", 200, method="POST", token=token,
+                                body={**match, "reviewFiles": pending["reviewFiles"]})
+                linked = browser.files(root, f"?view=library&seriesKey={beta_key}")["items"]
+                assert {file["relativePath"] for file in linked} == {"Beta Shelf Vol.01.pdf", "Gamma Shelf Vol.01.pdf"}
         finally:
             release_page.set()
             service.shutdown()

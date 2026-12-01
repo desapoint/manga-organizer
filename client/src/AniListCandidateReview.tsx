@@ -1,4 +1,4 @@
-import { Check, ExternalLink } from 'lucide-react';
+import { Bookmark, Check, ExternalLink } from 'lucide-react';
 import { useState } from 'react';
 import { AniListCandidatePager, AniListComparison } from './AniListComparison';
 import type { ComponentProps } from 'react';
@@ -10,10 +10,11 @@ import { ActionLink, Button, Modal, ModalFooter } from './ui';
 
 export type CandidateReview = { index: number; view: 'details' | 'compare' };
 
-export function AniListCandidateReview({ matches, review, onClose, onConfirm, confirmLabel = 'Confirm match',
-  reviewedFileCount, ...comparison }: Omit<ComponentProps<typeof AniListComparison>, 'candidate' | 'navigation' | 'onConfirm'> & {
+export function AniListCandidateReview({ matches, review, onClose, onConfirm, onSelectForLater, confirmLabel = 'Confirm match',
+  reviewedFileCount, ...comparison }: Omit<ComponentProps<typeof AniListComparison>, 'candidate' | 'navigation' | 'onConfirm' | 'onSelectForLater'> & {
   matches: Metadata[]; review: CandidateReview; reviewedFileCount?: number;
   onConfirm?: (candidate: Metadata, cover?: CoverChoice) => void | Promise<void>;
+  onSelectForLater?: (candidate: Metadata, cover?: CoverChoice) => void;
 }) {
   const [index, setIndex] = useState(review.index);
   const [comparing, setComparing] = useState(review.view === 'compare');
@@ -21,6 +22,10 @@ export function AniListCandidateReview({ matches, review, onClose, onConfirm, co
   const candidate = matches[index];
   if (!candidate) return null;
   const navigation = { index, count: matches.length, onNavigate: setIndex };
+  const deferMatch = onSelectForLater ? (cover?: CoverChoice) => {
+    onSelectForLater(candidate, cover);
+    onClose();
+  } : undefined;
 
   const confirmDetails = async () => {
     if (!onConfirm || confirming) return;
@@ -49,9 +54,11 @@ export function AniListCandidateReview({ matches, review, onClose, onConfirm, co
       <ModalFooter>
         <AniListCandidatePager {...navigation} disabled={confirming} />
         {reviewedFileCount !== undefined && <p className="m-0 text-end text-sm text-muted">
-          This confirms {reviewedFileCount.toLocaleString()} reviewed {reviewedFileCount === 1 ? 'file' : 'files'}.
+          Confirmation applies to {reviewedFileCount.toLocaleString()} reviewed {reviewedFileCount === 1 ? 'file' : 'files'}.
         </p>}
         <Button variant="secondary" disabled={confirming} onClick={() => setComparing(true)}>Compare</Button>
+        {deferMatch && <Button variant="secondary" icon={Bookmark} disabled={confirming}
+          onClick={() => deferMatch()}>Select for later</Button>}
         {onConfirm && <Button icon={Check} disabled={confirming} aria-busy={confirming} onClick={() => void confirmDetails()}>
           {confirming ? 'Confirming…' : confirmLabel}
         </Button>}
@@ -59,6 +66,7 @@ export function AniListCandidateReview({ matches, review, onClose, onConfirm, co
     </Modal>}
     {comparing && <AniListComparison {...comparison} candidate={candidate} navigation={navigation} confirmLabel={confirmLabel}
       onClose={review.view === 'details' ? () => setComparing(false) : onClose}
+      onSelectForLater={deferMatch}
       onConfirm={onConfirm ? cover => onConfirm(candidate, cover) : undefined} />}
   </>;
 }

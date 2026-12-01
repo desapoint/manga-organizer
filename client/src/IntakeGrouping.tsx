@@ -11,9 +11,10 @@ import { Button, Modal, ModalFooter } from './ui';
 
 const kinds = [{ value: 'manga', label: 'Manga' }, { value: 'doujin', label: 'Doujin' }] as const;
 
-export function IntakeGroupingDialog({ rootId, series, onClose, onSaved, onSignedOut }: {
+export function IntakeGroupingDialog({ rootId, series, pendingTargets, onClose, onSaved, onSignedOut }: {
   rootId: string;
   series: Series[];
+  pendingTargets: Series[];
   onClose: () => void;
   onSaved: () => void;
   onSignedOut: () => void;
@@ -26,7 +27,10 @@ export function IntakeGroupingDialog({ rootId, series, onClose, onSaved, onSigne
   const [busy, setBusy] = useState(false);
   const notify = useToast();
   const saved = series.filter(item => item.hasMetadata);
-  const target = saved.length === 1 ? saved[0] : undefined;
+  const [pendingTargetKey, setPendingTargetKey] = useState(pendingTargets[0]?.key ?? 'new');
+  const pendingTarget = saved.length === 0 ? pendingTargets.find(item => item.key === pendingTargetKey) : undefined;
+  const target = saved.length === 1 ? saved[0] : pendingTarget;
+  const pendingMatch = pendingTarget?.aniList;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -37,7 +41,9 @@ export function IntakeGroupingDialog({ rootId, series, onClose, onSaved, onSigne
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
         body: JSON.stringify({ seriesKeys: series.map(item => item.key), title: title.trim(), kind,
-          targetSeriesKey: target?.key, confirm, tags: manualTags.length > 0 ? manualTags : undefined }),
+          targetSeriesKey: target?.key, confirm: confirm && !pendingTarget,
+          pendingMatch: pendingMatch ? { revision: pendingMatch.revision, providerId: pendingMatch.metadata.providerId } : undefined,
+          tags: manualTags.length > 0 ? manualTags : undefined }),
       });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {
@@ -62,12 +68,17 @@ export function IntakeGroupingDialog({ rootId, series, onClose, onSaved, onSigne
       {saved.length > 1 ? <p role="alert" className="m-0 text-sm text-danger">
         This selection has multiple saved associations. Select at most one saved series as the destination.
       </p> : <>
+        {saved.length === 0 && pendingTargets.length > 0 && <Select label="Group into"
+          value={pendingTargetKey} onChange={setPendingTargetKey}
+          options={[...pendingTargets.map(item => ({ value: item.key, label: item.title })), { value: 'new', label: 'Create a new group' }]} />}
         {target ? <p className="m-0 text-sm">Add the selected files to <strong>{target.title}</strong>.</p> :
           <label className="grid gap-1">Series title<input required maxLength={300} value={title} onChange={event => setTitle(event.target.value)} /></label>}
-        <label className="flex min-h-11 items-center gap-2 text-sm">
+        {pendingMatch ? <p className="m-0 text-sm text-muted">
+          <strong>{pendingMatch.metadata.title}</strong> will stay selected for confirmation on the Import list.
+        </p> : <label className="flex min-h-11 items-center gap-2 text-sm">
           <input type="checkbox" checked={confirm} onChange={event => setConfirm(event.target.checked)} />
           {target ? 'Confirm the selected files for this series' : 'Confirm with manual metadata'}
-        </label>
+        </label>}
         {confirm && !target && <>
           <Select label="Publication type" value={kind} onChange={setKind} options={kinds} />
           <SeriesTagFields draft={tags} onChange={setTags} disabled={busy} />
