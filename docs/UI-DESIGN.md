@@ -31,6 +31,8 @@ Use a persistent 232px desktop sidebar with an icon-only compact mode and access
 
 Use the shared form group for related controls. Give groups a rounded inset surface, a quiet theme border and a title inside the panel. Keep native fieldset and legend semantics, and preserve compact layouts when groups appear in a dialog.
 
+Use the shared sticky action bar for Import series and files. Place actions on the left and quick selection controls on the right. Give icon-only controls hover titles and accessible names.
+
 Use shared React controls and accessibility primitives. Prefer named variants, visible focus, composable content, and Lucide icons with accessible names. Keep pagination, long Unicode titles and paths, narrow widths and unavailable states in acceptance checks. [WebUI requirements](ARCHITECTURE.md#webui-design-requirements) · [Reader roadmap](ROADMAP.md#webui-mvp)
 
 Tools is the shared entry for duplicate and version decisions, associations, organization and maintenance. Library favors browsing and reading. Import favors scan, issue filters and readiness. Reuse the compact same-span comparison and full map through deep links to Tools. [Tools hierarchy](TOOLS-AND-INTAKE.md#navigation-and-ownership)

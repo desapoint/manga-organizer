@@ -78,6 +78,14 @@ export function SectionHeader({ id, title }: { id?: string; title: string }) {
   return <h2 id={id} className="m-0 text-lg font-semibold tracking-tight">{title}</h2>;
 }
 
+export function StickyActionBar({ label, children, trailing }: { label: string; children: ReactNode; trailing?: ReactNode }) {
+  return <div role="group" aria-label={label}
+    className="surface sticky top-[env(safe-area-inset-top)] z-10 flex flex-wrap items-center justify-between gap-2 p-2 shadow-sm">
+    <div className="action-row">{children}</div>
+    {trailing && <div className="action-row ms-auto justify-end">{trailing}</div>}
+  </div>;
+}
+
 export function FormGroup({ label, children, className = '', contentClassName = '', ...props }:
   ComponentProps<'fieldset'> & { label: string; contentClassName?: string }) {
   return <fieldset {...props} className={`m-0 min-w-0 rounded-xl border border-line bg-inset p-3.5 ${className}`}>

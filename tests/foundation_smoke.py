@@ -616,6 +616,11 @@ def verify_lowest_owned_cover(owner, root_id, path):
         if name == "Chapter order":
             (missing,) = [file for file in files if file["extension"] == "cbr"]
             assert not missing["hasCover"] and missing["seriesCoverKey"] == series["key"]
+            (intake,) = owner.series(root_id, "?" + urlencode({"seriesKey": series["key"], "view": "all"}))["items"]
+            cover_id = intake["localCoverCandidateId"]
+            options = f"{LIBRARY_ROOTS}/{root_id}/series/{series['key']}/cover-options"
+            assert json.loads(owner.request(options, 200))["guessedCover"]["id"] == cover_id
+            assert owner.request(options + "/" + cover_id, 200) == owner.request(series_url + "?localOnly=true", 200)
 
 
 def verify_cover_art(owner, root_id, path):

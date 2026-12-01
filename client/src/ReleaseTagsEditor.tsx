@@ -62,9 +62,9 @@ export function useReleaseSelection(scope: string, eligibleIds: string[], persis
   };
 }
 
-export function ReleaseSelectionActions({ selection, pageIds, rootId, onSignedOut, onSaved, persistent = false }: {
+export function ReleaseSelectionActions({ selection, pageIds, rootId, onSignedOut, onSaved, persistent = false, showSelectionControls = true }: {
   selection: ReturnType<typeof useReleaseSelection>; pageIds: string[]; rootId: string; onSignedOut: () => void;
-  onSaved: () => void; persistent?: boolean;
+  onSaved: () => void; persistent?: boolean; showSelectionControls?: boolean;
 }) {
   const [targets, setTargets] = useState<string[] | null>(null);
   const ids = selection.selected;
@@ -72,11 +72,13 @@ export function ReleaseSelectionActions({ selection, pageIds, rootId, onSignedOu
   return <>
     <Button variant="secondary" icon={Tags} onClick={() => setTargets([...ids])}
       disabled={ids.size === 0 || ids.size > maxBatchFiles}>Edit selected tags</Button>
-    <Button variant="ghost" onClick={() => selection.select(pageIds)} disabled={!pageIds.some(id => !ids.has(id))}>Select this page</Button>
-    <Button variant="ghost" onClick={selection.stop} disabled={persistent && ids.size === 0}>
-      {persistent ? 'Clear selection' : 'Cancel selection'}
-    </Button>
-    <span role="status" className="w-28 text-sm text-muted tabular-nums">{ids.size.toLocaleString()} selected</span>
+    {showSelectionControls && <>
+      <Button variant="ghost" onClick={() => selection.select(pageIds)} disabled={!pageIds.some(id => !ids.has(id))}>Select this page</Button>
+      <Button variant="ghost" onClick={selection.stop} disabled={persistent && ids.size === 0}>
+        {persistent ? 'Clear selection' : 'Cancel selection'}
+      </Button>
+      <span role="status" className="w-28 text-sm text-muted tabular-nums">{ids.size.toLocaleString()} selected</span>
+    </>}
     {ids.size > maxBatchFiles && <p role="alert" className="m-0 text-sm text-warning">Select up to 5,000 files per batch.</p>}
     {targets && <BulkReleaseTagsDialog rootId={rootId} fileIds={targets} onSignedOut={onSignedOut}
       onClose={() => setTargets(null)} onSaved={() => { setTargets(null); selection.stop(); onSaved(); }} />}

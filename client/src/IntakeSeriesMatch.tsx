@@ -195,7 +195,9 @@ export function IntakeCoverActions({ series, onSignedOut, onSaved, onCoverDraftC
       ? [{ item, choice: { kind: 'anilist', providerId: metadata.providerId } as const }]
       : [];
   });
-  const localCovers = series.filter(item => item.hasLocalCover).map(item => ({ item, choice: { kind: 'automatic' } as const }));
+  const localCovers = series.flatMap(item => item.localCoverCandidateId
+    ? [{ item, choice: { kind: 'local', candidateId: item.localCoverCandidateId } as const }]
+    : []);
 
   async function apply(source: IntakeCoverSource) {
     onChangeActive(source);
@@ -242,6 +244,7 @@ export function IntakeCoverActions({ series, onSignedOut, onSaved, onCoverDraftC
     <Button variant="secondary" icon={ImageIcon} disabled={disabled || !providerCovers.length} aria-busy={active === 'anilist'}
       onClick={() => void apply('anilist')}>{active === 'anilist' ? 'Applying…' : 'Use AniList cover'}</Button>
     <Button variant="secondary" icon={ImageIcon} disabled={disabled || !localCovers.length} aria-busy={active === 'local'}
+      title="Use the local thumbnail beside each selected series"
       onClick={() => void apply('local')}>{active === 'local' ? 'Applying…' : 'Use local cover'}</Button>
   </>;
 }
