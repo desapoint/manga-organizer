@@ -96,10 +96,10 @@ internal sealed partial class ManagedFileOperations
     private static byte[]? ReadCoverDigest(FileInfo file)
     {
         file.Refresh();
-        if (!file.Exists || file.Length > RasterImage.MaxCoverBytes) return null;
+        if (!file.Exists || file.Length > RasterImage.MaxSourceCoverBytes) return null;
         var size = file.Length;
         return MediaFiles.Read(file, size, file.LastWriteTimeUtc, stream =>
-            RasterImage.Read(stream, size, RasterImage.MaxCoverBytes) is { } image ? SHA256.HashData(image.Bytes) : null);
+            RasterImage.Read(stream, size, RasterImage.MaxSourceCoverBytes) is { } image ? SHA256.HashData(image.Bytes) : null);
     }
 
     private static (FileInfo Source, FileInfo Target) ResolveCover(FileOperation operation, FileOperationCover cover) =>

@@ -1,4 +1,5 @@
 using Microsoft.Data.Sqlite;
+using System.Text.Json;
 
 namespace MangaOrganizer.Server;
 
@@ -106,7 +107,7 @@ internal sealed partial class LibraryStore
         CancellationToken cancellationToken)
     {
         using var snapshot = database.CreateCommand();
-        snapshot.CommandText = """
+        snapshot.CommandText = $$"""
             DELETE FROM scan_cover;
             DELETE FROM scan_sidecar;
             DELETE FROM scan_archive_pages;
@@ -116,7 +117,8 @@ internal sealed partial class LibraryStore
             )
             SELECT f.series_key, f.directory, d.unambiguous, f.relative_path, f.extension, f.size, f.modified_at,
                 h.sha256 AS archive_sha, f.series_title, h.stamp, cover.entry, image.sha256 AS image_sha,
-                no_pages.archive_sha IS NOT NULL AS without_pages, content.archive_page_count
+                no_pages.archive_sha IS NOT NULL AS without_pages, content.archive_page_count,
+                f.volume_hint, f.chapter_hint, content.manual_volume, {{ArchiveCoverHints("content.id", "h.detected_chapters")}}
             FROM scan_file f JOIN directories d USING(directory)
             LEFT JOIN scan_hash h ON h.relative_path = f.relative_path
             LEFT JOIN library_content content ON content.sha256 = h.sha256
@@ -135,7 +137,8 @@ internal sealed partial class LibraryStore
         scan.BeginCovers((long)query.ExecuteScalar()!);
         query.CommandText = """
             SELECT series_key, directory, unambiguous, relative_path, extension, size, modified_at, archive_sha, series_title,
-                stamp, entry, image_sha, without_pages, archive_page_count
+                stamp, entry, image_sha, without_pages, archive_page_count, volume_hint, chapter_hint, manual_volume,
+                assigned, inferred_volume, inferred_chapters
             FROM scan_cover_input ORDER BY series_key, relative_path;
             """;
         using var insert = database.CreateCommand();
@@ -177,8 +180,7 @@ internal sealed partial class LibraryStore
         var cache = new CoverCache(artwork);
         string? currentKey = null;
         var directories = new HashSet<string>(StringComparer.Ordinal);
-        CoverSource? lowestArchiveCover = null;
-        CoverOrder lowestOrder = default;
+        var archiveCovers = new List<(CoverSource, ArchiveCoverOrder)>();
         using (var rows = query.ExecuteReader())
         {
             while (rows.Read())
@@ -190,7 +192,7 @@ internal sealed partial class LibraryStore
                     PublishCandidate();
                     currentKey = seriesKey;
                     directories.Clear();
-                    lowestArchiveCover = null;
+                    archiveCovers.Clear();
                 }
 
                 if (rows.GetBoolean(2)) directories.Add(rows.GetString(1));
@@ -202,7 +204,7 @@ internal sealed partial class LibraryStore
                     var fileSize = rows.GetInt64(5);
                     var modifiedAt = rows.GetDateTimeOffset(6);
                     var withoutPages = rows.GetBoolean(12);
-                    var needsCount = rows.IsDBNull(13);
+                    var needsCount = rows.IsDBNull(13) || rows.IsDBNull(11) && !withoutPages;
                     if (withoutPages && !needsCount && rows.IsDBNull(11)) continue;
 
                     var cover = rows.IsDBNull(11)
@@ -232,12 +234,7 @@ internal sealed partial class LibraryStore
                     }
                     if (cover is not null)
                     {
-                        var order = CoverOrder.ForFile(relativePath, rows.IsDBNull(8) ? null : rows.GetString(8));
-                        if (lowestArchiveCover is null || order.CompareTo(lowestOrder) < 0)
-                        {
-                            lowestArchiveCover = cover;
-                            lowestOrder = order;
-                        }
+                        archiveCovers.Add((cover, ReadArchiveCoverOrder(rows, 14, relativePath, ReadText(rows, 8))));
                     }
                 }
             }
@@ -272,7 +269,7 @@ internal sealed partial class LibraryStore
                 rememberSidecar.ExecuteNonQuery();
             }
 
-            var source = firstSidecar ?? lowestArchiveCover;
+            var source = firstSidecar ?? ArchiveCoverOrder.First(archiveCovers);
             scan.CheckedCover(source is not null);
             if (source is null) return;
 
@@ -284,5 +281,31 @@ internal sealed partial class LibraryStore
             sha256.Value = source.Sha256;
             insert.ExecuteNonQuery();
         }
+    }
+
+    private static string ArchiveCoverHints(string content, string detected = "NULL") => $$"""
+        (SELECT json_group_array(json_array(ch.volume, ch.chapter)) FROM content_chapter ch WHERE ch.content_id = {{content}}) AS assigned,
+        (SELECT i.volume FROM active_inferred_volume_chapters i WHERE i.content_id = {{content}}) AS inferred_volume,
+        COALESCE((SELECT i.chapters FROM active_inferred_volume_chapters i WHERE i.content_id = {{content}}), {{detected}}) AS inferred_chapters
+        """;
+
+    private static ArchiveCoverOrder ReadArchiveCoverOrder(SqliteDataReader row, int index, string path, string? title) =>
+        ArchiveCoverOrder.ForFile(path, title, ReadText(row, index), ReadText(row, index + 1), ReadText(row, index + 2),
+            JsonSerializer.Deserialize<string[][]>(row.GetString(index + 3)) ?? [], ReadText(row, index + 4),
+            ReadText(row, index + 5) is { } inferred ? JsonSerializer.Deserialize<string[]>(inferred) ?? [] : []);
+
+    private static void RefreshCoversForCoverage(SqliteConnection database, SqliteTransaction transaction, IEnumerable<string> contentIds)
+    {
+        using var command = database.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = """
+            SELECT DISTINCT root_id, series_key FROM library_file
+            WHERE content_id IN (SELECT value FROM json_each($contentIds));
+            """;
+        command.Parameters.AddWithValue("$contentIds", JsonSerializer.Serialize(contentIds.Distinct()));
+        var groups = new List<(Guid root, string series)>();
+        using (var rows = command.ExecuteReader())
+            while (rows.Read()) groups.Add((rows.GetGuid(0), rows.GetString(1)));
+        foreach (var (root, series) in groups) RefreshManagedArchiveCover(database, transaction, root, series);
     }
 }

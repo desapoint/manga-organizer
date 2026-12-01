@@ -6,7 +6,7 @@ import { Modal } from './ui';
 
 type CoverProps = { rootId: string; revision: string; className?: string };
 type SeriesCoverProps = CoverProps & {
-  seriesKey: string; available: boolean; localOnly?: boolean; highResolution?: boolean;
+  seriesKey: string; available: boolean; localOnly?: boolean; highResolution?: boolean; candidateId?: string;
 };
 type FileCoverProps = CoverProps & { fileId: string; available: boolean; seriesCoverKey: string | null };
 const enlargedCover = 'rounded-lg [&_img]:max-h-[70dvh] [&_img]:object-contain';
@@ -36,8 +36,9 @@ export function FileCoverPreview({ title, ...artwork }: FileCoverProps & { title
   </> : image;
 }
 
-export function SeriesCover({ seriesKey, ...props }: SeriesCoverProps) {
-  return <Cover {...props} path={`series/${seriesKey}`} />;
+export function SeriesCover({ seriesKey, candidateId, ...props }: SeriesCoverProps) {
+  const path = `series/${seriesKey}`;
+  return <Cover {...props} path={path} candidatePath={candidateId ? `${path}/cover-options/${candidateId}` : undefined} />;
 }
 
 export function SeriesCoverDialog({ title, onClose, wide, ...artwork }: Omit<SeriesCoverProps, 'className'> & {
@@ -81,10 +82,12 @@ export function CoverPreview({ src, largeSrc, title, className, source }: {
   </>;
 }
 
-function Cover({ rootId, path, available, revision, className, title, highResolution, localOnly }: CoverProps & {
-  path?: string; available: boolean; title?: string; highResolution?: boolean; localOnly?: boolean;
+function Cover({ rootId, path, available, revision, className, title, highResolution, localOnly, candidatePath }: CoverProps & {
+  path?: string; available: boolean; title?: string; highResolution?: boolean; localOnly?: boolean; candidatePath?: string;
 }) {
   const src = available ? `${ROOTS_URL}/${rootId}/${path}/cover?revision=${encodeURIComponent(revision)}${localOnly ? '&localOnly=true' : ''}` : undefined;
+  if (candidatePath) return <CoverImage src={`${ROOTS_URL}/${rootId}/${candidatePath}?revision=${encodeURIComponent(revision)}`}
+    fallbackSrc={src} className={className} title={title} />;
   return <CoverImage src={highResolution && src ? src + '&highResolution=true' : src}
     fallbackSrc={highResolution ? src : undefined} className={className} title={title} />;
 }

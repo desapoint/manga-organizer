@@ -300,7 +300,7 @@ internal sealed partial class LibraryStore
     public bool SaveEditionManifest(Guid root, string series, string edition, string volume, string[] chapters,
         string[] contentIds, string? fullVolume, bool published)
     {
-        using var database = OpenDatabase();
+        using var database = fullVolume is null ? OpenDatabase() : OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, series, published);
         if (!GroupExists(command, published)) return false;
@@ -352,6 +352,7 @@ internal sealed partial class LibraryStore
             """;
         command.ExecuteNonQuery();
         RecordChapterIdentities(database, command, GroupWorkKeys);
+        if (fullVolume is not null) RefreshCoversForCoverage(database, transaction, [fullVolume]);
         transaction.Commit();
         return true;
     }

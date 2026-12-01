@@ -5,7 +5,8 @@ import { SeriesCoverPicker } from './SeriesCoverPicker';
 import type { CoverPickerProps } from './SeriesCoverPicker';
 import { Button, ModalFooter } from './ui';
 
-const maxImageBytes = 8 * 1024 * 1024;
+const maxImageMiB = 64;
+const maxImageBytes = maxImageMiB * 1024 * 1024;
 
 export function SeriesCoverEditor({ allowUpload = true, pinActions = false, ...props }: CoverPickerProps & { allowUpload?: boolean; pinActions?: boolean }) {
   const { url, published, onSaved, onSignedOut } = props;
@@ -47,14 +48,14 @@ export function SeriesCoverEditor({ allowUpload = true, pinActions = false, ...p
   return <div className="grid gap-3 py-2">
     <SeriesCoverPicker key={revision} {...props} pinActions={pinActions} />
     {allowUpload && <div className="grid gap-2 border-t border-line pt-3">
-      <FileUpload key={revision} label="Upload a cover" accept="image/jpeg,image/png,image/webp" hint="JPEG, PNG or WebP up to 8 MiB"
+      <FileUpload key={revision} label="Upload a cover" accept="image/jpeg,image/png,image/webp" hint={`JPEG, PNG or WebP up to ${maxImageMiB} MiB`}
         disabled={busy} files={files} aria-invalid={oversized || undefined} onFilesChange={selected => {
           setFiles(selected);
           setNotice('');
           setError('');
         }} />
       {pinActions ? <ModalFooter>{uploadAction}</ModalFooter> : <div className="action-row">{uploadAction}</div>}
-      {oversized && <p role="alert" className="m-0 text-sm text-danger">Choose an image up to 8 MiB.</p>}
+      {oversized && <p role="alert" className="m-0 text-sm text-danger">Choose an image up to {maxImageMiB} MiB.</p>}
       {notice && <p role="status" className="m-0 text-sm text-muted">{notice}</p>}
       {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}
     </div>}

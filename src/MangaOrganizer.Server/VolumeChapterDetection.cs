@@ -62,9 +62,10 @@ internal static partial class VolumeChapterDetection
     }
 
     [GeneratedRegex(@"(?:^|[\s._–—-])(?:" + BookNumbers.ChapterMarker +
-        @")[\s._-]*([0-9]{1,6})\s*[-–—]\s*([0-9]{1,6})(?![0-9]|\.[0-9]|\s*[-–—]\s*[0-9])(?=$|[\s.\[()_–—-])", Parsing)]
+        @")[\s._-]*(" + BookNumbers.WholeNumber + @")\s*[-–—]\s*(" + BookNumbers.WholeNumber +
+        @")(?![0-9]|\.[0-9]|\s*[-–—]\s*[0-9])(?=$|[\s.\[()_–—-])", Parsing)]
     private static partial Regex ExplicitRange();
 
-    [GeneratedRegex(@"^(?:" + BookNumbers.ChapterMarker + @")[\s._-]*([0-9]{1,6}(?:\.[0-9]{1,6})?)(?:\s+[-–—]\s+\S.*)?$", Parsing)]
+    [GeneratedRegex(@"^(?:" + BookNumbers.ChapterMarker + @")[\s._-]*(" + BookNumbers.Number + @")(?:\s+[-–—]\s+\S.*)?$", Parsing)]
     private static partial Regex ChapterFolder();
 }

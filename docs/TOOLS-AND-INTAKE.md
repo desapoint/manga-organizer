@@ -66,7 +66,7 @@ Each confirmed series owns one metadata record. Files reference it by internal s
 
 Use the pencil action on a Library chapter or volume to save its title and summary, including entries without a local file. These details belong to the series and its chapter or volume number. Archive coverage is edited separately using **Assign volume or chapters** in the Files tab.
 
-Under **Edit metadata → Series cover**, choose a scanned archive or folder cover, use the linked AniList artwork, or upload a JPEG, PNG or WebP image up to 8 MiB. A chosen local image is saved in the catalog as a WebP cover. The preference survives scans, file moves and artwork-cache clears, and **Use automatic cover** restores the scanner’s selection. With an AniList link, the preference applies to that AniList entry across the catalog.
+Under **Edit metadata → Series cover**, choose a scanned archive or folder cover, use the linked AniList artwork, or upload a JPEG, PNG or WebP image up to 64 MiB. A chosen local image is saved in the catalog as a WebP cover. The preference survives scans, file moves and artwork-cache clears, and **Use automatic cover** restores the scanner’s selection. With an AniList link, the preference applies to that AniList entry across the catalog.
 
 ## Duplicate and version workbench
 

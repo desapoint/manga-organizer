@@ -22,6 +22,7 @@ internal static class ArchivePages
 {
     internal const int MaxEntryCount = 4096;
     internal const uint MaxCentralDirectory = 4 * 1024 * 1024;
+    internal const int MaxPageBytes = 64 * 1024 * 1024;
     private static readonly StringComparer PageOrder = CultureInfo.InvariantCulture.CompareInfo.GetStringComparer(
         CompareOptions.IgnoreCase | CompareOptions.NumericOrdering);
 
@@ -53,7 +54,7 @@ internal static class ArchivePages
                 if (zip is null) return null;
                 backend = zip;
                 entries = zip.Entries.Where(entry => ((entry.ExternalAttributes >> 16) & 0xF000) is 0 or 0x8000)
-                    .Select(entry => new ComicEntry(entry.FullName, entry.Length, entry.Open));
+                    .Select(entry => new ComicEntry(entry.FullName.Replace('\\', '/'), entry.Length, entry.Open));
             }
             var result = new ComicArchive(backend, entries.Where(entry => IsSafeName(entry.FullName)).ToArray());
             backend = null;
@@ -131,6 +132,6 @@ internal static class ArchivePages
     public static bool IsUnreadable(Exception error) => error is IOException or InvalidDataException or NotSupportedException or
         InvalidFormatException or IncompleteArchiveException or MultipartStreamRequiredException or System.Security.Cryptography.CryptographicException;
 
-    private static bool IsSafeName(string name) => !name.Contains('\\') && !name.Contains(':') && !name.Contains('\0') &&
-        name.Split('/').All(part => part.Length > 0 && !part.StartsWith('.') && part != "__MACOSX");
+    private static bool IsSafeName(string name) => !name.Contains(':') && !name.Contains('\0') &&
+        name.Split('/').All(part => part.Length > 0 && !part.StartsWith('.') && !part.Equals("__MACOSX", StringComparison.OrdinalIgnoreCase));
 }

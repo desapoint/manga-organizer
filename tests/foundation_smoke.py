@@ -568,13 +568,24 @@ def verify_numbered_archive_pages(owner, root, path):
     jpeg_xl = b64decode("/woFwgATiAIAzAC1nyAAABUqo4wbvJzr+fJDh8W0jesMbbVtYQljs70wSEg4YoyLH24ODwBnADIUcQCoJAE=")
     zero_png = synthetic_png(3, 24, 72, 23, 37)
     page_one = synthetic_png(129, 34, 82, 21, 39)
-    cases = [("Numbered PNG", "png", zero_png), ("Numbered JPEG XL", "jxl", jpeg_xl)]
-    for title, extension, zero in cases:
+    cases = [
+        ("Zero padded PNG", "000.png", zero_png, []),
+        ("Single zero PNG", "0.png", zero_png, []),
+        ("Double zero PNG", "00.png", zero_png, []),
+        ("Numbered JPEG XL", "000.jxl", jpeg_xl, []),
+        ("Named archive cover", "cover.png", zero_png, [("ComicInfo.xml", b"<ComicInfo><Title>Fixture</Title></ComicInfo>")]),
+        ("Numbered archive cover", "images/COVER-02.PNG", zero_png, []),
+        ("Archive front cover", "images/front_cover.png", zero_png, []),
+    ]
+    for title, cover_name, cover_image, metadata in cases:
         with ZipFile(path / (title + ".cbz"), "w") as archive:
-            archive.writestr("001.png", page_one)
-            archive.writestr("000." + extension, zero)
+            folder = cover_name.rpartition("/")[0]
+            archive.writestr(f"{folder}/001.png" if folder else "001.png", page_one)
+            archive.writestr(cover_name, cover_image)
+            for metadata_name, metadata_bytes in metadata:
+                archive.writestr(metadata_name, metadata_bytes)
     owner.scan(root)
-    for title, extension, zero in cases:
+    for title, cover_name, cover_image, _ in cases:
         (file,) = owner.files(root, "?" + urlencode({"search": title}))["items"]
         before = (path / (title + ".cbz")).read_bytes()
         reader = "/api/reader/" + file["contentId"]
@@ -583,11 +594,11 @@ def verify_numbered_archive_pages(owner, root, path):
         assert file["pageCount"] == json.loads(owner.request(reader, 200))["pageCount"] == 2
         first = owner.request(reader + "/pages/0", 200)
         first_type = owner.headers.get_content_type()
-        if extension == "jxl":
+        if cover_name.endswith(".jxl"):
             assert first_type == cover_type == "image/jpeg"
             assert first == cover and first.startswith(b"\xff\xd8") and first.endswith(b"\xff\xd9")
         else:
-            assert first == zero and cover_type == "image/webp" and webp_dimensions(cover) == (23, 37)
+            assert first == cover_image and cover_type == "image/webp" and webp_dimensions(cover) == (23, 37)
         assert owner.request(reader + "/pages/1", 200) == page_one
         assert (path / (title + ".cbz")).read_bytes() == before
         (path / (title + ".cbz")).unlink()
@@ -663,6 +674,7 @@ def verify_lowest_owned_cover(owner, root_id, path):
         file = path / relative
         file.parent.mkdir(parents=True, exist_ok=True)
         with ZipFile(file, "w") as archive:
+            archive.comment = relative.encode()
             archive.writestr("1.png", image)
 
     book("Chapter order/Chapter 10.cbz", late)
@@ -673,6 +685,25 @@ def verify_lowest_owned_cover(owner, root_id, path):
     book("Volume order/Tome 2/Chapter 3.cbz", early)
     book("Bare order/Bare order 10 (2022) (Digital).cbz", late)
     book("Bare order/Bare order 2 (2022) (Digital).cbz", early)
+    book("Mixed opening/Vol.00000001.cbz", early)
+    book("Mixed opening/Chapter 0.cbz", late)
+    book("Unknown volume opening/Vol.02.cbz", late)
+    book("Unknown volume opening/Chapter 10.cbz", early)
+    book("Mapped volume opening/Vol.00000002 Ch.00000005-00000008.cbz", early)
+    book("Mapped volume opening/Chapter 00000010.cbz", late)
+    book("Mapped chapter opening/Vol.02 Ch.8-12.cbz", late)
+    book("Mapped chapter opening/Chapter 3.cbz", early)
+    book("Reviewed cover opening/Vol.02.cbz", late)
+    book("Reviewed cover opening/Chapter 10.cbz", early)
+    large_path = path / "Large page fixture Ch.01.zip"
+    large_cover = fixed_size_png(early, 17 * 1024 * 1024) + b"\0" * 32
+    large_page = synthetic_png(12, 24, 36, 6000, 5000)
+    with ZipFile(large_path, "w", compression=ZIP_DEFLATED) as archive:
+        archive.writestr(r"pages\00000010.png", page)
+        archive.writestr(r"pages\00000001.PNG", late)
+        archive.writestr(r"pages\00000000.png", large_cover)
+        archive.writestr(r"pages\002.png", large_page)
+        archive.writestr(r"pages\..\unsafe.png", page)
     for rar5 in (False, True):
         folder = path / ("Archive coverage Five" if rar5 else "Archive coverage Four")
         folder.mkdir()
@@ -681,8 +712,10 @@ def verify_lowest_owned_cover(owner, root_id, path):
             ("pages/1.png", page), ("pages/2.png", early), ("pages/front-cover.png", late), ("ComicInfo.xml", cover_meta),
         ], rar5=rar5))
 
+    opening_fixtures = ("Mixed opening", "Unknown volume opening", "Mapped volume opening", "Mapped chapter opening",
+                        "Reviewed cover opening")
     owner.scan(root_id)
-    for name in ("Chapter order", "Volume order", "Bare order", "Archive coverage Five", "Archive coverage Four"):
+    for name in ("Chapter order", "Volume order", "Bare order", "Archive coverage Five", "Archive coverage Four", *opening_fixtures):
         (series,) = owner.series(root_id, "?" + urlencode({"search": name}))["items"]
         assert series["title"] == name and series["hasCover"]
         listing = owner.series(root_id, "?" + urlencode({"seriesKey": series["key"]}))
@@ -691,6 +724,10 @@ def verify_lowest_owned_cover(owner, root_id, path):
         assert webp_dimensions(owner.request(series_url, 200)) == (19, 33)
         files = owner.files(root_id, "?" + urlencode({"seriesKey": series["key"]}))["items"]
         assert all(item["seriesCoverKey"] == series["key"] for item in files)
+        if name == "Mixed opening":
+            assert next(file for file in files if "/Vol." in file["relativePath"])["volume"] == "1"
+        if name == "Mapped volume opening":
+            assert next(file for file in files if "/Chapter" in file["relativePath"])["chapter"] == "10"
         if name.startswith("Archive coverage"):
             (file,) = files
             assert file["extension"] == "cbr" and file["hasCover"]
@@ -703,6 +740,23 @@ def verify_lowest_owned_cover(owner, root_id, path):
             options = f"{LIBRARY_ROOTS}/{root_id}/series/{series['key']}/cover-options"
             assert json.loads(owner.request(options, 200))["guessedCover"]["id"] == cover_id
             assert owner.request(options + "/" + cover_id, 200) == owner.request(series_url + "?localOnly=true", 200)
+        if name == "Reviewed cover opening":
+            (volume,) = [file for file in files if file["relativePath"].endswith("/Vol.02.cbz")]
+            owner.request(series_url.removesuffix("/cover") + "/coverage", 204, method="PUT", token=owner.csrf(),
+                          body={"contentId": volume["contentId"], "volume": "2", "chapters": ["5-8"]})
+            assert webp_dimensions(owner.request(series_url, 200)) == (23, 38)
+    (large,) = owner.files(root_id, "?search=Large+page+fixture")["items"]
+    url = f"/api/reader/{large['contentId']}"
+    assert large["pageCount"] == json.loads(owner.request(url, 200))["pageCount"] == 4
+    assert owner.request(url + "/pages/0", 200) == large_cover
+    assert owner.request(url + "/pages/1", 200) == late
+    assert owner.request(url + "/pages/2", 200) == large_page
+    assert owner.request(url + "/pages/3", 200) == page
+    assert webp_dimensions(owner.request(f"{LIBRARY_ROOTS}/{root_id}/files/{large['id']}/cover", 200)) == (19, 33)
+    large_path.unlink()
+    for name in opening_fixtures:
+        rmtree(path / name)
+    owner.scan(root_id)
 
 
 def verify_cover_art(owner, root_id, path):
@@ -1271,9 +1325,10 @@ def verify_same_provider_group(browser, root, path):
     image = synthetic_png(68, 90, 150, width=31, height=47)
     browser.request(upload, 400, method="PUT", body=image)
     browser.request(upload, 400, method="PUT", token=browser.csrf(), body=b"Not an image" * 4)
-    browser.request(upload, 204, method="PUT", token=browser.csrf(), body=image)
+    browser.request(upload, 204, method="PUT", token=browser.csrf(), body=image + b"\0" * (34 * 1024 * 1024))
     for url in urls:
-        assert webp_dimensions(browser.request(url + "/cover", 200)) == (31, 47)
+        cached = browser.request(url + "/cover", 200)
+        assert len(cached) < 64 * 1024 and webp_dimensions(cached) == (31, 47)
     browser.request("/api/maintenance/artwork-cache/clear", 200, method="POST", token=browser.csrf())
     assert webp_dimensions(browser.request(canonical + "/cover", 200)) == (31, 47)
     browser.scan(root)
@@ -1317,8 +1372,9 @@ def verify_reader(owner, peer, root_id, path):
         (rar,) = owner.files(root_id, "?" + urlencode({"search": "Archive coverage " + edition}))["items"]
         url = f"/api/reader/{rar['contentId']}"
         assert json.loads(owner.request(url, 200))["pageCount"] == 3
-        assert owner.request(url + "/pages/0", 200) == synthetic_png(10, 12, 65)
-        assert owner.request(url + "/pages/1", 200) == synthetic_png(14, 90, 180, 19, 33)
+        assert owner.request(url + "/pages/0", 200) == synthetic_png(14, 90, 180, 19, 33)
+        assert owner.request(url + "/pages/1", 200) == synthetic_png(10, 12, 65)
+        assert owner.request(url + "/pages/2", 200) == synthetic_png(80, 120, 20, 23, 38)
 
     series = owner.series(root_id, "?search=eclipse")["items"][0]
     details = f"{LIBRARY_ROOTS}/{root_id}/series/{series['key']}"
@@ -1337,6 +1393,20 @@ def verify_reader(owner, peer, root_id, path):
 
     local = {"title": "Éclipse", "kind": "manga", "totalChapters": 4}
     owner.request(f"{details}/metadata", 200, method="PUT", body=local, token=owner.csrf())
+    owner.request(f"{details}/coverage", 204, method="PUT", token=owner.csrf(),
+                  body={"contentId": identity, "volume": "1", "chapters": ["1", "2"]})
+    owner.request(f"{details}/release-metadata?volume=1", 204, method="PUT", token=owner.csrf(),
+                  body={"title": "Opening volume"})
+    source = "?" + urlencode({"file": archive["id"]})
+    volume_book = json.loads(owner.request(book_url + source, 200))
+    assert volume_book["title"] == "Éclipse v01.cbz" and volume_book["file"]["sha256"] == archive["sha256"]
+    assert volume_book["series"]["releaseTitle"] == "Opening volume" and volume_book["series"]["chapters"] == ["1", "2"]
+    owner.request(f"{details}/coverage", 204, method="PUT", token=owner.csrf(),
+                  body={"contentId": identity, "volume": "1", "chapters": ["1"]})
+    owner.request(f"{details}/release-metadata?volume=1&chapter=1", 204, method="PUT", token=owner.csrf(),
+                  body={"title": "Opening chapter"})
+    chapter_book = json.loads(owner.request(book_url + source, 200))
+    assert chapter_book["series"]["releaseTitle"] == "Opening chapter" and chapter_book["series"]["metadata"]["title"] == "Éclipse"
     owner.request(f"{details}/coverage", 204, method="PUT", token=owner.csrf(),
                   body={"contentId": identity, "volume": "1", "chapters": ["1", "2"]})
     first_update = {"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 1}

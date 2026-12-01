@@ -7,6 +7,8 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
 {
     internal const string VolumeMarker = "volume|vol|v|tome|t";
     internal const string ChapterMarker = "chapter|chapitre|chap|ch|c|capítulo|capitulo|cap|kapitel|episode|ep";
+    internal const string WholeNumber = "0*[0-9]{1,6}";
+    internal const string Number = WholeNumber + @"(?:\.[0-9]{1,6})?";
 
     public static BookNumbers FromPath(string path, bool useRangeStart = false)
     {
@@ -93,18 +95,18 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
         return Canonical(match.Groups[1].Value);
     }
 
-    [GeneratedRegex(@"(?:^|[\s._–—-])(?:" + VolumeMarker + @")[\s._-]*([0-9]{1,6}(?:\.[0-9]{1,6})?)(?![0-9]|\.[0-9])(?=$|[\s.\[()_–—-])",
+    [GeneratedRegex(@"(?:^|[\s._–—-])(?:" + VolumeMarker + @")[\s._-]*(" + Number + @")(?![0-9]|\.[0-9])(?=$|[\s.\[()_–—-])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Volumes();
 
-    [GeneratedRegex(@"(?:^|[\s._–—-])(?:" + ChapterMarker + @")[\s._-]*([0-9]{1,6}(?:\.[0-9]{1,6})?)(?![0-9]|\.[0-9])(?=$|[\s.\[()_–—-])",
+    [GeneratedRegex(@"(?:^|[\s._–—-])(?:" + ChapterMarker + @")[\s._-]*(" + Number + @")(?![0-9]|\.[0-9])(?=$|[\s.\[()_–—-])",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Chapters();
 
-    [GeneratedRegex(@"^[0-9]{1,6}(?:\.[0-9]{1,6})?$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("^" + Number + "$", RegexOptions.CultureInvariant)]
     private static partial Regex PlainNumber();
 
-    [GeneratedRegex(@"^([0-9]{1,6})\s*[-–—]\s*([0-9]{1,6})$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex("^(" + WholeNumber + @")\s*[-–—]\s*(" + WholeNumber + ")$", RegexOptions.CultureInvariant)]
     private static partial Regex WholeNumberRange();
 }
 
@@ -124,6 +126,42 @@ internal readonly record struct CoverOrder(decimal Number, decimal Chapter) : IC
         return number != 0 ? number : Chapter.CompareTo(other.Chapter);
     }
 
-    private static decimal? Parse(string? number) =>
+    internal static decimal? Parse(string? number) =>
         decimal.TryParse(number, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var value) ? value : null;
+}
+
+internal readonly record struct ArchiveCoverOrder(decimal? Volume, decimal? Chapter, bool WholeVolume)
+{
+    public static ArchiveCoverOrder ForFile(string path, string? title, string? volumeHint, string? chapterHint,
+        string? manualVolume, string[][] assigned, string? inferredVolume, string[] inferred)
+    {
+        var filename = BookNumbers.FromPath(path, useRangeStart: true);
+        var volume = CoverOrder.Parse(manualVolume ?? volumeHint ?? filename.Volume);
+        if (assigned.Length > 0)
+        {
+            return new(assigned.Select(pair => CoverOrder.Parse(pair[0])).Min(),
+                assigned.Select(pair => CoverOrder.Parse(pair[1])).Min(),
+                assigned.Length > 1 || volume.HasValue && filename.Chapter is null && chapterHint is null);
+        }
+        if (manualVolume is not null) return new(volume, null, true);
+        if (inferred.Length > 0)
+            return new(CoverOrder.Parse(inferredVolume) ?? volume, inferred.Select(CoverOrder.Parse).Min(), true);
+        var chapter = CoverOrder.Parse(chapterHint ?? filename.Chapter ??
+            (title is null ? null : SeriesSuggestions.ChapterForSelectedTitle(path, title)));
+        return new(volume, chapter, volume.HasValue && chapter is null);
+    }
+
+    public static CoverSource? First(List<(CoverSource cover, ArchiveCoverOrder order)> choices)
+    {
+        if (choices.Count == 0) return null;
+        var compareChapters = choices.Any(choice => choice.order.Volume is null && choice.order.Chapter.HasValue);
+        return choices.MinBy(choice =>
+        {
+            var order = choice.order;
+            return (order.WholeVolume && order.Volume == 1 ? 0 : 1,
+                compareChapters && order.Chapter is null ? 1 : 0,
+                (compareChapters ? order.Chapter ?? order.Volume : order.Volume ?? order.Chapter) ?? decimal.MaxValue,
+                order.WholeVolume ? 0 : 1, order.Chapter ?? decimal.MaxValue);
+        }).cover;
+    }
 }

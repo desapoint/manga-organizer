@@ -519,7 +519,7 @@ internal sealed partial class LibraryStore
 
     public bool SaveCoverage(Guid root, string seriesKey, string contentId, string volume, IReadOnlyList<SeriesChapter> chapters, bool wholeVolume, bool published)
     {
-        using var database = OpenDatabase();
+        using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, seriesKey, published);
         command.Parameters.AddWithValue("$content", contentId);
@@ -531,6 +531,7 @@ internal sealed partial class LibraryStore
         if (command.ExecuteScalar() is not null) return false;
 
         WriteCoverage(command, volume, chapters, wholeVolume);
+        RefreshCoversForCoverage(database, transaction, [contentId]);
         AddWorkKey(command, root);
         RecordChapterIdentities(database, command, GroupWorkKeys);
         transaction.Commit();

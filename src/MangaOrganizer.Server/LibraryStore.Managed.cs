@@ -199,8 +199,9 @@ internal sealed partial class LibraryStore
     {
         using var query = database.CreateCommand();
         query.Transaction = transaction;
-        query.CommandText = """
-            SELECT f.relative_path, f.size, f.modified_at, f.series_title, a.entry, a.image_sha
+        query.CommandText = $$"""
+            SELECT f.relative_path, f.size, f.modified_at, f.series_title, a.entry, a.image_sha,
+                f.volume_hint, f.chapter_hint, c.manual_volume, {{ArchiveCoverHints("c.id")}}
             FROM library_file f JOIN library_content c ON c.id = f.content_id
             JOIN artwork.archive_cover a ON a.archive_sha = c.sha256
             JOIN artwork.image i ON i.sha256 = a.image_sha
@@ -210,20 +211,17 @@ internal sealed partial class LibraryStore
             """;
         query.Parameters.AddWithValue("$root", root);
         query.Parameters.AddWithValue("$series", series);
-        CoverSource? cover = null;
-        CoverOrder bestOrder = default;
+        var covers = new List<(CoverSource, ArchiveCoverOrder)>();
         using (var rows = query.ExecuteReader())
         {
             while (rows.Read())
             {
                 var path = rows.GetString(0);
-                var order = CoverOrder.ForFile(path, ReadText(rows, 3));
-                if (cover is not null && order.CompareTo(bestOrder) >= 0) continue;
-                bestOrder = order;
-                cover = new(path, rows.GetInt64(1), rows.GetDateTimeOffset(2), rows.GetString(4), rows.GetFieldValue<byte[]>(5));
+                covers.Add((new(path, rows.GetInt64(1), rows.GetDateTimeOffset(2), rows.GetString(4), rows.GetFieldValue<byte[]>(5)),
+                    ReadArchiveCoverOrder(rows, 6, path, ReadText(rows, 3))));
             }
         }
-        if (cover is not null) UpsertManagedCover(database, transaction, root, series, cover);
+        if (ArchiveCoverOrder.First(covers) is { } cover) UpsertManagedCover(database, transaction, root, series, cover);
     }
 
     private static void UpsertManagedCover(SqliteConnection database, SqliteTransaction transaction, Guid root, string series, CoverSource cover)

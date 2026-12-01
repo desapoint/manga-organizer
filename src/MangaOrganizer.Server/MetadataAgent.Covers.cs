@@ -2,6 +2,8 @@ namespace MangaOrganizer.Server;
 
 internal sealed partial class MetadataAgent
 {
+    private const int MaxProviderCoverBytes = 8 * 1024 * 1024;
+
     public async Task<byte[]?> DownloadCover(string? large, string thumbnail, CancellationToken cancellationToken)
     {
         foreach (var source in new[] { large, thumbnail }.OfType<string>().Distinct(StringComparer.Ordinal))
@@ -14,18 +16,18 @@ internal sealed partial class MetadataAgent
             try
             {
                 using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, deadline.Token);
-                if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength is > RasterImage.MaxCoverBytes) continue;
+                if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength is > MaxProviderCoverBytes) continue;
                 using var stream = await response.Content.ReadAsStreamAsync(deadline.Token);
                 using var data = new MemoryStream();
                 var buffer = new byte[64 * 1024];
-                while (data.Length <= RasterImage.MaxCoverBytes)
+                while (data.Length <= MaxProviderCoverBytes)
                 {
                     var read = await stream.ReadAsync(buffer, deadline.Token);
                     if (read == 0) break;
                     data.Write(buffer, 0, read);
                 }
                 data.Position = 0;
-                if (RasterImage.Read(data, data.Length, RasterImage.MaxCoverBytes) is { } image &&
+                if (RasterImage.Read(data, data.Length, MaxProviderCoverBytes) is { } image &&
                     CoverCache.Encode(image) is { } encoded) return encoded;
             }
             catch (Exception error) when (error is HttpRequestException or IOException ||

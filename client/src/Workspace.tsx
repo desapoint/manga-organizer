@@ -180,10 +180,13 @@ export function Workspace({ serverId, signingOut, error, onSignOut, onSignedOut,
     return () => window.removeEventListener('hashchange', handleNavigation);
   }, []);
 
-  const reader = /^#read\/([a-f0-9]{32})(?:(\/intake)|\/series\/([a-f0-9-]{36})\/([a-f0-9]{64}))?$/i.exec(hash);
+  const [readerPath, readerQuery] = hash.split('?', 2);
+  const reader = /^#read\/([a-f0-9]{32})(?:(\/intake)|\/series\/([a-f0-9-]{36})\/([a-f0-9]{64}))?$/i.exec(readerPath ?? '');
   if (reader?.[1]) {
     const backToSeries = reader[3] && reader[4];
-    return <Reader key={reader[1]} contentId={reader[1]} onSignedOut={onSignedOut}
+    const file = new URLSearchParams(readerQuery).get('file');
+    return <Reader key={hash} contentId={reader[1]} onSignedOut={onSignedOut} rootId={reader[3]} seriesKey={reader[4]}
+      fileId={file && /^[a-f0-9]{32}$/i.test(file) ? file : undefined}
       back={backToSeries ? seriesHref(reader[3]!, reader[4]!) : reader[2] ? '#intake' : '#library'}
       backLabel={backToSeries ? 'Back to series' : reader[2] ? 'Back to intake' : 'Back to library'} />;
   }

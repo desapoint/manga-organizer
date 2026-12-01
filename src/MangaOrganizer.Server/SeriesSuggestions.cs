@@ -62,7 +62,7 @@ internal static partial class SeriesSuggestions
         if (annotations.Success) release = release[..annotations.Index];
         var number = BareNumberSuffix().Match(release);
         var chapter = number.Groups["chapter"].Value;
-        if (!number.Success || !BookNumbers.IsNumber(chapter) || ReleaseYear().IsMatch(chapter)) return null;
+        if (!number.Success || !BookNumbers.IsNumber(chapter) || ReleaseYear().IsMatch(BookNumbers.Canonical(chapter))) return null;
         var title = release[..number.Index].Trim();
         var normalizedTitle = Normalize(title);
         if (normalizedTitle.Length == 0 || Normalize(creator).Length == 0) return null;
@@ -83,7 +83,7 @@ internal static partial class SeriesSuggestions
         else if (number.Success)
         {
             var label = number.Groups["chapter"].Value;
-            if (!BookNumbers.IsNumber(label) || ReleaseYear().IsMatch(label)) return null;
+            if (!BookNumbers.IsNumber(label) || ReleaseYear().IsMatch(BookNumbers.Canonical(label))) return null;
             chapter = BookNumbers.Canonical(label);
             stem = stem[..number.Index].TrimEnd();
         }
@@ -97,7 +97,7 @@ internal static partial class SeriesSuggestions
         if (NumberedCreatorRelease(path) is { } release && Normalize(release.Title) == Normalize(title))
             return release.Chapter;
         var number = BareChapter(path, title);
-        return number is not null && BookNumbers.IsNumber(number) && !ReleaseYear().IsMatch(number)
+        return number is not null && BookNumbers.IsNumber(number) && !ReleaseYear().IsMatch(BookNumbers.Canonical(number))
             ? BookNumbers.Canonical(number) : null;
     }
 

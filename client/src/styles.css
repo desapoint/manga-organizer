@@ -96,13 +96,15 @@
   dd { @apply mt-1 mb-0 wrap-anywhere; margin-inline-start: 0; }
 }
 
-.cover-density-slider {
+.range-slider {
   appearance: none;
-  background: linear-gradient(to right, var(--color-accent) var(--cover-density-fill), var(--color-control) var(--cover-density-fill))
+  background: linear-gradient(var(--range-direction, to right), var(--color-accent) var(--range-fill), var(--color-control) var(--range-fill))
     center / calc(100% - .875rem) .25rem no-repeat;
 }
 
-.cover-density-slider::-webkit-slider-thumb {
+.range-slider[dir=rtl] { --range-direction: to left; }
+
+.range-slider::-webkit-slider-thumb {
   appearance: none;
   box-sizing: border-box;
   width: .875rem;
@@ -113,7 +115,7 @@
   box-shadow: 0 0 0 1px var(--color-accent);
 }
 
-.cover-density-slider::-moz-range-thumb {
+.range-slider::-moz-range-thumb {
   box-sizing: border-box;
   width: .875rem;
   height: .875rem;
@@ -124,7 +126,7 @@
 }
 
 @media (forced-colors: active) {
-  .cover-density-slider { appearance: auto; background: none; }
+  .range-slider { appearance: auto; background: none; }
 }
 
 .select-list {

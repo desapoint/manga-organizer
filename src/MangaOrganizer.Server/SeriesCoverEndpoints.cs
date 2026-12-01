@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Antiforgery;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 
 namespace MangaOrganizer.Server;
@@ -78,8 +79,10 @@ internal static class SeriesCoverEndpoints
             IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.BadRequest();
-            if (context.Request.ContentLength is not { } length || length is < 24 or > RasterImage.MaxCoverBytes)
-                return Results.BadRequest(new { message = "Choose a JPEG, PNG or WebP image up to 8 MiB." });
+            if (context.Request.ContentLength is not { } length || length is < 24 or > RasterImage.MaxSourceCoverBytes)
+                return Results.BadRequest(new { message = $"Choose a JPEG, PNG or WebP image up to {RasterImage.MaxSourceCoverMiB} MiB." });
+            if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } limit)
+                limit.MaxRequestBodySize = RasterImage.MaxSourceCoverBytes;
 
             var buffer = new byte[(int)length];
             try
@@ -90,13 +93,12 @@ internal static class SeriesCoverEndpoints
             {
                 return Results.BadRequest(new { message = "The image upload was incomplete." });
             }
-            using var stream = new MemoryStream(buffer);
-            if (RasterImage.Read(stream, length, RasterImage.MaxCoverBytes) is not { } image || CoverCache.Encode(image) is not { } encoded)
+            if (RasterImage.Inspect(buffer) is not { } image || CoverCache.Encode(image) is not { } encoded)
                 return Results.BadRequest(new { message = "Choose a valid JPEG, PNG or WebP image within the supported dimensions." });
 
             return store.SetSeriesCover(root, seriesKey.ToLowerInvariant(), published == true, upload: encoded)
                 ? Results.NoContent() : Results.NotFound();
-        }).WithMetadata(new RequestSizeLimitAttribute(RasterImage.MaxCoverBytes));
+        }).WithMetadata(new RequestSizeLimitAttribute(RasterImage.MaxSourceCoverBytes));
 
         series.MapDelete("/cover-preference", async (Guid root, string seriesKey, bool? published, LibraryStore store,
             HttpContext context, IAntiforgery antiforgery) =>
