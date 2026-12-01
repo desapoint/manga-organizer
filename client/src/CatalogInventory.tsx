@@ -602,12 +602,13 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, in
   </li>;
 
   return (
-    <li className="surface grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2 rounded-xl p-3 sm:gap-3 sm:px-4">
-      {series.hasCover ? <SeriesCoverPreview title={series.title} rootId={inventory.rootId} seriesKey={series.coverSeriesKey ?? series.key}
-        available revision={coverVersion} className="h-14 w-10 rounded-md" /> :
-        <span className="grid size-8 place-items-center rounded-lg bg-nav-active text-nav-icon"><Library className="size-4" aria-hidden="true" /></span>}
-      <a className="flex min-w-0 items-center justify-between gap-2 rounded-lg p-1 text-ink no-underline hover:bg-nav-hover"
+    <li className="surface min-w-0">
+      <a className="group grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded-xl
+        p-3 text-ink no-underline hover:bg-nav-hover sm:gap-3 sm:px-4"
         href={seriesHref(inventory.rootId, series.key)}>
+        {series.hasCover ? <SeriesCover rootId={inventory.rootId} seriesKey={series.coverSeriesKey ?? series.key}
+          available revision={coverVersion} className="h-14 w-10 rounded-md" /> :
+          <span className="grid size-8 place-items-center rounded-lg bg-nav-active text-nav-icon"><Library className="size-4" aria-hidden="true" /></span>}
         <span className="min-w-0 wrap-anywhere">
           <span className="block font-semibold">{series.title}</span>
           <span className="block text-sm text-muted">{series.fileCount.toLocaleString()} {series.fileCount === 1 ? 'file' : 'files'}</span>

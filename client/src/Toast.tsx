@@ -24,12 +24,20 @@ export function ToastAnchor() {
 
 function ToastItem({ notice, dismiss }: { notice: Notice; dismiss: (id: number) => void }) {
   const { id, kind, message, action } = notice;
-  const [hold, setHold] = useState(false);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const actionCount = Array.isArray(action) ? action.length : Number(Boolean(action));
+  const duration = actionCount > 1 ? 10000 : actionCount === 1 ? 8000 : kind === 'error' ? 5000 : 3000;
+  const remaining = useRef(duration);
   useEffect(() => {
-    if (hold || action) return;
-    const timer = window.setTimeout(() => dismiss(id), kind === 'error' ? 10000 : 5500);
-    return () => window.clearTimeout(timer);
-  }, [action, dismiss, hold, id, kind]);
+    if (hovered || focused) return;
+    const deadline = performance.now() + remaining.current;
+    const timer = window.setTimeout(() => dismiss(id), remaining.current);
+    return () => {
+      window.clearTimeout(timer);
+      remaining.current = Math.max(0, deadline - performance.now());
+    };
+  }, [dismiss, focused, hovered, id]);
   const Icon = kind === 'error' ? CircleAlert : Check;
   const icon = <Icon aria-hidden="true" className={`size-4 shrink-0 ${kind === 'error' ? 'text-danger' : 'text-positive'}`} />;
   const status = kind === 'error' ? 'alert' : 'status';
@@ -42,8 +50,9 @@ function ToastItem({ notice, dismiss }: { notice: Notice; dismiss: (id: number) 
     if (single) dismiss(id);
   }
 
-  return <li onMouseEnter={() => setHold(true)} onMouseLeave={() => setHold(false)}
-    onFocus={() => setHold(true)} onBlur={() => setHold(false)}
+  return <li onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}
+    onFocus={() => setFocused(true)}
+    onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
     className="pointer-events-auto flex items-center rounded-xl border border-control bg-elevated text-ink shadow-lg">
     {single ? <a href={single.href} onClick={follow} aria-label={`${message} ${single.label}`}
       className="flex min-w-0 flex-1 items-center gap-3 rounded-lg p-3 text-ink no-underline hover:bg-nav-hover">
