@@ -602,13 +602,17 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, in
   </li>;
 
   return (
-    <li className="surface min-w-0">
-      <a className="group grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded-xl
-        p-3 text-ink no-underline hover:bg-nav-hover sm:gap-3 sm:px-4"
+    <li className="surface relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2
+      p-3 hover:bg-nav-hover sm:gap-3 sm:px-4">
+      {series.hasCover ? <div className="relative z-10">
+        <SeriesCoverPreview title={series.title} rootId={inventory.rootId} seriesKey={series.coverSeriesKey ?? series.key}
+          available revision={coverVersion} className="h-14 w-10 rounded-md" />
+      </div> : <span className="grid size-8 place-items-center rounded-lg bg-nav-active text-nav-icon">
+        <Library className="size-4" aria-hidden="true" />
+      </span>}
+      <a className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-xl text-ink no-underline
+        after:absolute after:inset-0 after:rounded-xl sm:gap-3"
         href={seriesHref(inventory.rootId, series.key)}>
-        {series.hasCover ? <SeriesCover rootId={inventory.rootId} seriesKey={series.coverSeriesKey ?? series.key}
-          available revision={coverVersion} className="h-14 w-10 rounded-md" /> :
-          <span className="grid size-8 place-items-center rounded-lg bg-nav-active text-nav-icon"><Library className="size-4" aria-hidden="true" /></span>}
         <span className="min-w-0 wrap-anywhere">
           <span className="block font-semibold">{series.title}</span>
           <span className="block text-sm text-muted">{series.fileCount.toLocaleString()} {series.fileCount === 1 ? 'file' : 'files'}</span>
@@ -623,11 +627,12 @@ export function CoverGrid({ series, coverVersion }: { series: Series[]; coverVer
   return (
     <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(min(100%,8rem),1fr))] gap-4 p-0 sm:gap-5" role="list" aria-label="Series covers">
       {series.map(item => (
-        <li key={item.rootId + item.key} className="grid min-w-0 gap-1 rounded-xl border border-transparent p-1">
-          <SeriesCoverPreview title={item.title} rootId={item.rootId} seriesKey={item.coverSeriesKey ?? item.key} available={item.hasCover}
-            revision={coverVersion} className="aspect-[2/3] rounded-lg" />
-          <a href={seriesHref(item.rootId, item.key)} className="grid gap-1 rounded-lg py-1 text-start text-ink no-underline hover:bg-panel">
-            <span className="line-clamp-2 min-h-10 px-1 text-sm font-semibold wrap-anywhere" title={item.title}>{item.title}</span>
+        <li key={item.rootId + item.key} className="min-w-0">
+          <a href={seriesHref(item.rootId, item.key)} className="group grid h-full content-start gap-1 rounded-xl border border-transparent
+            p-1 text-ink no-underline hover:border-line hover:bg-panel">
+            <SeriesCover rootId={item.rootId} seriesKey={item.coverSeriesKey ?? item.key} available={item.hasCover}
+              revision={coverVersion} className="aspect-[2/3] rounded-lg" />
+            <span className="line-clamp-2 min-h-10 px-1 pt-1 text-sm font-semibold wrap-anywhere" title={item.title}>{item.title}</span>
             <span className="px-1 pb-1 text-xs text-muted">{item.fileCount.toLocaleString()} {item.fileCount === 1 ? 'file' : 'files'}</span>
           </a>
         </li>
