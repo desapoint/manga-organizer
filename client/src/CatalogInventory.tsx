@@ -1,6 +1,6 @@
 import {
   ArrowDown, ArrowDownAZ, ArrowDownWideNarrow, ArrowDownZA, ArrowLeft, ArrowUp, ArrowUpNarrowWide, BookOpen, ChevronLeft,
-  ChevronRight, ChevronsLeft, ChevronsRight, Group, ImagePlus, Info, Library, ListOrdered, Split, X,
+  ChevronRight, ChevronsLeft, ChevronsRight, Group, ImagePlus, Info, Library, ListChecks, ListMinus, ListOrdered, ListPlus, ListX, Split, X,
 } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -31,7 +31,7 @@ import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
 import { duplicateCoverageHref, duplicateFoldersHref, duplicateToolsHref, formatSize, linkedSeriesAction, isReadableArchive, organizeToolsHref, pageCountLabel, ROOTS_URL,
   seriesHref, seriesReaderHref } from './library';
 import { Select } from './Select';
-import { ActionLink, Button, Modal, PageHeader, SearchField, SectionHeader, SegmentedControl } from './ui';
+import { ActionLink, Button, Modal, PageHeader, SearchField, SectionHeader, SegmentedControl, StickyActionBar } from './ui';
 
 const PAGE_SIZE = 50;
 
@@ -62,7 +62,8 @@ type CatalogEntry = {
 };
 
 export type Series = { rootId: string; key: string; title: string; fileCount: number; suggested: boolean; hasCover: boolean; hasMetadata: boolean; hasLocalCover?: boolean;
-  aniList?: IntakeAniListMatch; lookupQueued?: boolean; coverSeriesKey?: string; lookupTitle?: string; reviewFiles?: ReviewedFile[] };
+  aniList?: IntakeAniListMatch; lookupQueued?: boolean; coverSeriesKey?: string; localCoverCandidateId?: string;
+  lookupTitle?: string; reviewFiles?: ReviewedFile[] };
 type Page<T> = { total: number; items: T[]; lookupQueued?: boolean };
 type InventoryProps = { rootId: string; version: string; onSignedOut: () => void };
 type FileManagement = { onDataChanged: () => void; managedFolders: LibraryRoot[]; intakeDestinations?: LibraryRoot[];
@@ -439,6 +440,22 @@ function useReleaseFolders(url: string, version: string, onSignedOut: () => void
   return result?.url === url ? result : undefined;
 }
 
+const selectionIconClass = 'size-11 px-0 py-0';
+
+function IntakeSelectionControls({ selection, pageIds, disabled = false, children }: {
+  selection: ReturnType<typeof useReleaseSelection>; pageIds: string[]; disabled?: boolean; children?: ReactNode;
+}) {
+  const ids = selection.selected;
+  return <>
+    <span role="status" className="text-sm text-muted tabular-nums">{ids.size.toLocaleString()} selected</span>
+    {children}
+    <Button icon={ListChecks} variant="ghost" className={selectionIconClass} aria-label="Select this page" title="Select this page"
+      disabled={disabled || !pageIds.some(id => !ids.has(id))} onClick={() => selection.select(pageIds)} />
+    <Button icon={ListX} variant="ghost" className={selectionIconClass} aria-label="Clear selection" title="Clear selection"
+      disabled={disabled || !ids.size} onClick={selection.stop} />
+  </>;
+}
+
 export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut, management, onInspect, search = '', catalogView = 'all',
   onAssociationChanged, importGroupSize, onCoverageChanged, seriesToolbar, sort, filters, reading }: InventoryProps & {
   seriesKey?: string; volume?: string; management?: FileManagement; onInspect?: Inspect; search?: string; catalogView?: CatalogView;
@@ -463,6 +480,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   if (canEditCoverage) params.set('includeCoverage', 'true');
   const { page, offset, setOffset, error, retry } = useInventoryPage<CatalogEntry>(`${ROOTS_URL}/${rootId}/files`, version, onSignedOut, params);
   const persistent = !!onInspect && !!management;
+  const stickyFileActions = persistent && !seriesKey;
   const foldersUrl = persistent && seriesKey ? `${ROOTS_URL}/${rootId}/series/${seriesKey}/release-folders?view=${catalogView}` : '';
   const folderResult = useReleaseFolders(foldersUrl, version, onSignedOut);
   const folders = folderResult?.folders;
@@ -475,7 +493,9 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   const showNumbering = !!onInspect || !!onCoverageChanged || catalogView === 'library';
   const rowLayout = [showNumbering && 'with-file-numbering', onInspect && 'with-file-actions'].filter(Boolean).join(' ');
   const tagActions = management && (persistent || pageIds.length > 0) ? <ReleaseSelectionActions selection={selection}
-    pageIds={pageIds} rootId={rootId} onSignedOut={onSignedOut} onSaved={management.onDataChanged} persistent={persistent} /> : null;
+    pageIds={pageIds} rootId={rootId} onSignedOut={onSignedOut} onSaved={management.onDataChanged} persistent={persistent}
+    showSelectionControls={!stickyFileActions} /> : null;
+  const editedStatus = <span role="status" className="text-sm text-muted">{bulkCoverage.drafts?.size ?? 0} edited</span>;
   const actions = editingCoverage ? <>
     <Button disabled={bulkCoverage.busy || bulkCoverage.suggesting || !bulkCoverage.drafts?.size} onClick={() => void bulkCoverage.apply()}>
       {bulkCoverage.busy ? 'Applying…' : 'Apply changes'}
@@ -485,7 +505,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
       {bulkCoverage.suggesting ? 'Finding assignments…' : 'Suggest assignments'}
     </Button>
     <Button variant="secondary" disabled={bulkCoverage.busy} onClick={bulkCoverage.cancel}>Cancel</Button>
-    <span role="status" className="text-sm text-muted">{bulkCoverage.drafts?.size ?? 0} edited</span>
+    {!stickyFileActions && editedStatus}
   </> : <>
     {tagActions}
     {onInspect && !!management?.intakeDestinations?.length && <BatchOrganizer source={{ id: rootId }} targets={management.intakeDestinations}
@@ -511,7 +531,10 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   return (
     <>
       {seriesToolbar?.(actions)}
-      {!seriesToolbar && (canEditCoverage || tagActions) && <div className="action-row border-b border-line px-4 py-2">{actions}</div>}
+      {stickyFileActions ? <StickyActionBar label="Import file actions"
+        trailing={editingCoverage ? editedStatus : <IntakeSelectionControls selection={selection} pageIds={pageIds} />}>
+        {actions}
+      </StickyActionBar> : !seriesToolbar && (canEditCoverage || tagActions) && <div className="action-row border-b border-line px-4 py-2">{actions}</div>}
       {editingCoverage && <p className="m-0 px-4 py-2 text-sm text-muted">
         Enter a volume alone for a whole volume. Separate labels with commas, such as 1-12, Extra: Afterword, or 2:7 for volume 2, chapter 7.
         Clear both fields to restore detected coverage.
@@ -798,7 +821,8 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, se
   const selection = useReleaseSelection(String(offset), pageKeys, canSelect);
   const selected = page?.items.filter(item => selection.selected.has(item.key)) ?? [];
   const suggestionKeys = canSelect ? page?.items.filter(hasIntakeSuggestion).map(item => item.key) ?? [] : [];
-  const allSuggestionsSelected = suggestionKeys.every(key => selection.selected.has(key));
+  const allSuggestionsSelected = suggestionKeys.length > 0 && suggestionKeys.every(key => selection.selected.has(key));
+  const suggestionLabel = allSuggestionsSelected ? 'Deselect suggestions' : 'Select suggestions';
   const batchBusy = batchAction !== null;
 
   function setCoverDraft(key: string, choice: CoverChoice | undefined) {
@@ -814,31 +838,22 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, se
     <>
       {error && <InventoryError retry={retry}>Could not load the inventory.</InventoryError>}
       {!page && !error && <p role="status">Loading inventory…</p>}
-      {canSelect && pageKeys.length > 0 && <div role="group" aria-label="Import series actions"
-        className="surface sticky top-[env(safe-area-inset-top)] z-10 flex flex-wrap items-center justify-between gap-2 p-2 shadow-sm">
-        <div className="action-row">
-          <LinkIntakeMatches series={selected} coverDrafts={coverDrafts} onCoverDraftChange={setCoverDraft}
-            busy={batchAction === 'link'} disabled={batchBusy} onBusyChange={busy => setBatchAction(busy ? 'link' : null)}
-            onSignedOut={onSignedOut} onSaved={inventory.onDataChanged} onFinished={selection.stop} />
-          <Button icon={Group} variant="secondary" disabled={batchBusy || selected.length < 2} onClick={() => setGrouping(selected)}>
-            Group selected
-          </Button>
-          <IntakeCoverActions series={selected} active={batchAction === 'link' ? null : batchAction}
-            disabled={batchBusy} onChangeActive={setBatchAction} onCoverDraftChange={setCoverDraft}
-            onSignedOut={onSignedOut} onSaved={inventory.onDataChanged} />
-        </div>
-        <div className="action-row ms-auto justify-end">
-          <span role="status" className="text-sm text-muted tabular-nums">{selected.length.toLocaleString()} selected</span>
-          <Button variant="ghost" disabled={batchBusy || !suggestionKeys.length} onClick={() => selection.toggle(suggestionKeys)}
-            title="Toggle series with AniList suggestions on this page">
-            {suggestionKeys.length > 0 && allSuggestionsSelected ? 'Deselect suggestions' : 'Select suggestions'}
-          </Button>
-          <Button variant="ghost" disabled={batchBusy || selected.length === pageKeys.length} onClick={() => selection.select(pageKeys)}>
-            Select this page
-          </Button>
-          <Button variant="ghost" disabled={batchBusy || !selected.length} onClick={selection.stop}>Clear selection</Button>
-        </div>
-      </div>}
+      {canSelect && pageKeys.length > 0 && <StickyActionBar label="Import series actions"
+        trailing={<IntakeSelectionControls selection={selection} pageIds={pageKeys} disabled={batchBusy}>
+          <Button icon={allSuggestionsSelected ? ListMinus : ListPlus} variant="ghost" className={selectionIconClass}
+            aria-label={suggestionLabel} title={`${suggestionLabel} on this page`}
+            disabled={batchBusy || !suggestionKeys.length} onClick={() => selection.toggle(suggestionKeys)} />
+        </IntakeSelectionControls>}>
+        <LinkIntakeMatches series={selected} coverDrafts={coverDrafts} onCoverDraftChange={setCoverDraft}
+          busy={batchAction === 'link'} disabled={batchBusy} onBusyChange={busy => setBatchAction(busy ? 'link' : null)}
+          onSignedOut={onSignedOut} onSaved={inventory.onDataChanged} onFinished={selection.stop} />
+        <Button icon={Group} variant="secondary" disabled={batchBusy || selected.length < 2} onClick={() => setGrouping(selected)}>
+          Group selected
+        </Button>
+        <IntakeCoverActions series={selected} active={batchAction === 'link' ? null : batchAction}
+          disabled={batchBusy} onChangeActive={setBatchAction} onCoverDraftChange={setCoverDraft}
+          onSignedOut={onSignedOut} onSaved={inventory.onDataChanged} />
+      </StickyActionBar>}
       {grouping && <IntakeGroupingDialog rootId={rootId} series={grouping} onSignedOut={onSignedOut}
         onClose={() => setGrouping(null)} onSaved={() => { setGrouping(null); selection.stop(); inventory.onDataChanged(); }} />}
       {page?.total === 0 && (focusSeriesKey ? <p>This series is no longer in this Import folder.</p> :

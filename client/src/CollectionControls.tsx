@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import { Select } from './Select';
+import { TagPicker } from './TagPicker';
 import { Button, Modal, SearchField } from './ui';
 
 export const COLLECTIONS_URL = '/api/library/collections';
@@ -44,24 +45,20 @@ export function useTagNames(url: string, version: string, onSignedOut: () => voi
 export function TagRulesFields({ tags, rules, onChange }: {
   tags: string[]; rules: TagRules; onChange: (rules: TagRules) => void;
 }) {
-  function options(list: string[]) {
-    return [{ value: 'pick', label: 'Choose a tag' },
-      ...tags.filter(tag => !list.includes(tag)).map(tag => ({ value: 'tag:' + tag, label: tag }))];
-  }
-
-  function addTag(key: keyof TagRules, value: string) {
-    if (!value.startsWith('tag:') || rules[key].length >= 20) return;
-    const tag = value.slice(4);
+  function addTag(key: keyof TagRules, tag: string) {
+    if (rules[key].length >= 20 || rules[key].includes(tag)) return;
     const other = key === 'includeTags' ? 'excludeTags' : 'includeTags';
     onChange({ ...rules, [key]: [...rules[key], tag], [other]: rules[other].filter(item => item !== tag) });
   }
 
+  const include = tags.filter(tag => !rules.includeTags.includes(tag));
+  const exclude = tags.filter(tag => !rules.excludeTags.includes(tag));
   return <div className="grid gap-3">
     <div className="grid gap-3 sm:grid-cols-2">
-      <Select label="Include tags" value="pick" options={options(rules.includeTags)}
-        disabled={tags.length === 0 || rules.includeTags.length >= 20} onChange={value => addTag('includeTags', value)} />
-      <Select label="Exclude tags" value="pick" options={options(rules.excludeTags)}
-        disabled={tags.length === 0 || rules.excludeTags.length >= 20} onChange={value => addTag('excludeTags', value)} />
+      <TagPicker label="Include tags" tags={include} disabled={!include.length || rules.includeTags.length >= 20}
+        onSelect={tag => addTag('includeTags', tag)} />
+      <TagPicker label="Exclude tags" tags={exclude} disabled={!exclude.length || rules.excludeTags.length >= 20}
+        onSelect={tag => addTag('excludeTags', tag)} />
     </div>
     <div className="action-row">
       {(['includeTags', 'excludeTags'] as const).flatMap(key => rules[key].map(tag => {

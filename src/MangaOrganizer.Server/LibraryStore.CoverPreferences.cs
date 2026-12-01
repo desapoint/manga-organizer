@@ -44,6 +44,11 @@ internal sealed partial class LibraryStore
             SELECT f.image_sha, f.relative_path FROM artwork.folder_cover f
             WHERE EXISTS (SELECT 1 FROM linked_files linked WHERE linked.root_id = f.root_id
                 AND linked.series_key = f.series_key)
+        """ + (published ? "" : """
+            UNION ALL
+            SELECT cover.sha256, cover.relative_path FROM library_series_cover cover
+            WHERE cover.root_id = $root AND cover.series_key = $series
+        """) + """
         ), candidates AS (
             SELECT s.image_sha, MIN(s.label) AS label FROM sources s JOIN artwork.image image ON image.sha256 = s.image_sha
             GROUP BY s.image_sha

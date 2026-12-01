@@ -13,7 +13,8 @@ internal sealed record CatalogSeries(Guid RootId, string Key, string Title, long
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CoverSeriesKey = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LookupTitle = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SeriesFileReview>? ReviewFiles = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HasLocalCover = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HasLocalCover = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LocalCoverCandidateId = null);
 
 internal sealed partial class LibraryStore
 {
@@ -78,7 +79,8 @@ internal sealed partial class LibraryStore
         WITH file_groups AS (
             SELECT f.root_id, f.series_key, MIN(COALESCE(f.series_title, f.relative_path)) AS path_title, COUNT(*) AS file_count,
                 MAX(f.series_title IS NOT NULL) AS suggested, MAX(f.modified_at) AS latest,
-                EXISTS(SELECT 1 FROM library_series_cover cover WHERE cover.root_id = f.root_id AND cover.series_key = f.series_key) AS has_cover,
+                (SELECT lower(hex(cover.sha256)) FROM library_series_cover cover
+                    WHERE cover.root_id = f.root_id AND cover.series_key = f.series_key) AS local_cover_id,
         """ + " " + SharedSeriesId + " AS linked_metadata"
             + ", " + additionDate + " AS latest_addition" + files + """
 
@@ -93,7 +95,8 @@ internal sealed partial class LibraryStore
             GROUP BY f.root_id, f.series_key
         ), local_series AS (
             SELECT g.root_id, g.series_key, m.provider_details, m.manual_tags, COALESCE(m.manual_tags, m.provider_details -> '$.Tags') AS tags, COALESCE(m.title, g.path_title) AS title, g.path_title, m.alternate_title, m.alternate_titles, g.file_count,
-                g.suggested AND m.id IS NULL AS suggested, g.latest, g.latest_addition, g.has_cover AS has_local_cover, g.has_cover OR EXISTS(
+                g.suggested AND m.id IS NULL AS suggested, g.latest, g.latest_addition, g.local_cover_id,
+                g.local_cover_id IS NOT NULL AS has_local_cover, g.local_cover_id IS NOT NULL OR EXISTS(
                     SELECT 1 FROM series_cover_preference pref
                     WHERE pref.series_id = m.id
                 ) AS has_cover, m.id IS NOT NULL AS has_metadata,
@@ -189,7 +192,7 @@ internal sealed partial class LibraryStore
                 (SELECT revision FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
                 (SELECT candidates FROM metadata_suggestion s WHERE s.series_key = candidate.series_key),
                 COALESCE((SELECT queued FROM metadata_suggestion s WHERE s.series_key = candidate.series_key), 0), can_confirm_match, manual_tags, review_files,
-                alternate_titles, summary_markup, has_local_cover
+                alternate_titles, summary_markup, has_local_cover, local_cover_id
             """;
         command.CommandText = query + " SELECT root_id, series_key, title, file_count, suggested, has_cover, has_metadata"
             + (includeMatches ? matchFields : ", cover_key") + filter +
@@ -216,7 +219,7 @@ internal sealed partial class LibraryStore
                 hasMetadata, matched, includeMatches && rows.GetBoolean(18) && rows.GetBoolean(17),
                 published ? ReadText(rows, 7) : null, lookupTitle,
                 includeMatches ? JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(20)) ?? [] : null,
-                includeMatches && rows.GetBoolean(23)));
+                includeMatches && rows.GetBoolean(23), includeMatches ? ReadText(rows, 24) : null));
         }
 
         return new(total, items, lookupQueued);

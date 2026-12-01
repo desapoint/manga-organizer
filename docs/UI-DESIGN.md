@@ -10,7 +10,7 @@ Use a persistent 232px desktop sidebar with an icon-only compact mode and access
 
 ## Functional screens
 
-- The entire Library Covers tile opens the series page. In list views, cover thumbnails open a larger preview. The title and remaining area of a Library Series row open the series page, which has a stable link and keeps Library selected in the navigation. Import intake keeps its expandable rows and inspector for association and file operations.
+- The entire Library Covers tile opens the series page. In list views, cover thumbnails open a larger preview. Clicking the backdrop closes cover-only previews. The title and remaining area of a Library Series row open the series page, which has a stable link and keeps Library selected in the navigation. Import intake keeps its expandable rows and inspector for association and file operations.
 
 - **Overview** shows counts from configured roots, indexed file locations, folders needing review and actual scan activity. Add continue-reading and recent titles after the reader can supply those records.
 - **Library** offers grouped series suggestions and a paginated file inventory. Keep filesystem paths, formats, sizes, dates and exact-byte match signals available in the file view and each group's expanded file list. Search and cover controls belong alongside the grouped view as their backend data becomes available.
@@ -30,6 +30,8 @@ Use a persistent 232px desktop sidebar with an icon-only compact mode and access
 | Downloads | Show search results, queue state, retries and import review. Display the companion's real connection state. | Separately managed Suwayomi and approved acquisition support. |
 
 Use the shared form group for related controls. Give groups a rounded inset surface, a quiet theme border and a title inside the panel. Keep native fieldset and legend semantics, and preserve compact layouts when groups appear in a dialog.
+
+Use the shared sticky action bar for Import series and files. Place actions on the left and quick selection controls on the right. Give icon-only controls hover titles and accessible names.
 
 Use shared React controls and accessibility primitives. Prefer named variants, visible focus, composable content, and Lucide icons with accessible names. Keep pagination, long Unicode titles and paths, narrow widths and unavailable states in acceptance checks. [WebUI requirements](ARCHITECTURE.md#webui-design-requirements) · [Reader roadmap](ROADMAP.md#webui-mvp)
 
