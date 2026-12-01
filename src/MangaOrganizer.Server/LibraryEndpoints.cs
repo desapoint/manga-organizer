@@ -79,8 +79,10 @@ internal static class LibraryEndpoints
                 (volume is not null && (seriesKey is null || !BookNumbers.IsNumber(volume))) ||
                 fileIds is { Length: > ManagedFileOperations.MaxBatchItems } ||
                 fileIds?.Any(file => file.Length != 32 || !file.All(char.IsAsciiHexDigit)) == true ||
-                (sort is not null && !(view == "library" && sort is ("path" or "path-desc" or "recent" or "oldest-modified" or "added" or "oldest-added")
-                    || LibraryStore.IsIntakeView(view) && sort is ("indexed" or "path" or "path-desc" or "recent" or "oldest-modified"))))
+                (sort is not null && !((view == "library" || LibraryStore.IsIntakeView(view)) &&
+                    sort is ("path" or "path-desc" or "recent" or "oldest-modified")
+                    || view == "library" && sort is ("added" or "oldest-added")
+                    || LibraryStore.IsIntakeView(view) && sort is ("indexed" or "oldest-indexed"))))
             {
                 return Results.BadRequest();
             }
@@ -111,9 +113,10 @@ internal static class LibraryEndpoints
             var filters = SeriesFilters.FromInput(search, coverOnly == true, query["includeTag"], query["excludeTag"]);
             return IsValidPage(offset, limit) && IsCatalogView(view) && filters is not null &&
                 LibraryFilters.TryParse(query, out var advanced) && (!advanced.Active || view == "library") &&
-                ((sort is null or "title" or "recent" or "files") || (view == "library" &&
-                    sort is "title-desc" or "oldest-modified" or "fewest" or "added" or "oldest-added") ||
-                    (LibraryStore.IsIntakeView(view) && sort == "indexed")) &&
+                (sort is null or "title" or "recent" or "files" ||
+                    (view == "library" || LibraryStore.IsIntakeView(view)) && sort is ("title-desc" or "oldest-modified" or "fewest") ||
+                    view == "library" && sort is ("added" or "oldest-added") ||
+                    LibraryStore.IsIntakeView(view) && sort is ("indexed" or "oldest-indexed")) &&
                 (seriesKey is null || IsSeriesKey(seriesKey))
                 ? Results.Ok(store.ReadSeries(id, offset ?? 0, limit ?? 50, filters, sort, seriesKey?.ToLowerInvariant(), view: view, advanced: advanced, owner: owner, includeReading: includeReading == true))
                 : Results.BadRequest();

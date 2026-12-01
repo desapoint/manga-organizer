@@ -93,35 +93,34 @@ const intakeViews = [
 ] as const;
 type CatalogView = typeof intakeViews[number]['value'] | 'library' | 'unassociated';
 
-const indexedSort = { value: 'indexed', label: 'Date indexed', icon: ArrowDown, labelDetail: 'newest first' } as const;
-const intakeSortOptions = [
-  indexedSort,
-  { value: 'title', label: 'Title' },
-  { value: 'recent', label: 'Recently modified' },
-  { value: 'files', label: 'Most files' },
+const indexedSortOptions = [
+  { value: 'indexed', label: 'Date indexed', icon: ArrowDown, labelDetail: 'newest first' },
+  { value: 'oldest-indexed', label: 'Date indexed', icon: ArrowUp, labelDetail: 'oldest first' },
 ] as const;
 const modifiedSortOptions = [
   { value: 'recent', label: 'Date modified', icon: ArrowDown, labelDetail: 'newest first' },
   { value: 'oldest-modified', label: 'Date modified', icon: ArrowUp, labelDetail: 'oldest first' },
 ] as const;
-const timeSortOptions = [
+const addedSortOptions = [
   { value: 'added', label: 'Date added', icon: ArrowDown, labelDetail: 'newest first' },
   { value: 'oldest-added', label: 'Date added', icon: ArrowUp, labelDetail: 'oldest first' },
-  ...modifiedSortOptions,
 ] as const;
-const librarySortOptions = [
+const titleSortOptions = [
   { value: 'title', label: 'Title (A–Z)', icon: ArrowDownAZ },
   { value: 'title-desc', label: 'Title (Z–A)', icon: ArrowDownZA },
-  ...timeSortOptions,
+] as const;
+const fileCountSortOptions = [
   { value: 'files', label: 'Most files', icon: ArrowDownWideNarrow },
   { value: 'fewest', label: 'Fewest files', icon: ArrowUpNarrowWide },
 ] as const;
+const librarySortOptions = [...titleSortOptions, ...addedSortOptions, ...modifiedSortOptions, ...fileCountSortOptions] as const;
+const intakeSortOptions = [...indexedSortOptions, ...titleSortOptions, ...modifiedSortOptions, ...fileCountSortOptions] as const;
 const filePathSortOptions = [
   { value: 'path', label: 'File path (A–Z)', icon: ArrowDownAZ },
   { value: 'path-desc', label: 'File path (Z–A)', icon: ArrowDownZA },
 ] as const;
-const fileSortOptions = [...filePathSortOptions, ...timeSortOptions] as const;
-const intakeFileSortOptions = [indexedSort, ...filePathSortOptions, ...modifiedSortOptions] as const;
+const fileSortOptions = [...filePathSortOptions, ...addedSortOptions, ...modifiedSortOptions] as const;
+const intakeFileSortOptions = [...indexedSortOptions, ...filePathSortOptions, ...modifiedSortOptions] as const;
 type IntakeSort = typeof intakeSortOptions[number]['value'];
 type SeriesSort = typeof librarySortOptions[number]['value'];
 type FileSort = typeof fileSortOptions[number]['value'];
@@ -1108,7 +1107,7 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
         {view === 'files' ? (intake ?
           <Select label="Sort files" value={intakeFileSort} options={intakeFileSortOptions} onChange={setIntakeFileSort} className="w-58 max-w-full" /> :
           <Select label="Sort files" value={fileSort} options={fileSortOptions} onChange={setFileSort} className="w-58 max-w-full" />) :
-          (intake ? <Select label="Sort series" value={intakeSort} options={intakeSortOptions} onChange={setIntakeSort} className="w-50 max-w-full" /> :
+          (intake ? <Select label="Sort series" value={intakeSort} options={intakeSortOptions} onChange={setIntakeSort} className="w-58 max-w-full" /> :
             <Select label="Sort series" value={seriesSort} options={librarySortOptions} onChange={setSeriesSort} className="w-58 max-w-full" />)}
         {!intake && <Select label="Reading status" value={reading} options={readingOptions} iconPlacement="end"
           onChange={setReading} className="w-40 max-w-full" />}

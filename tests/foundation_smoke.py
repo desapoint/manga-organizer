@@ -1768,6 +1768,8 @@ def verify_catalog_visibility(owner, root, path):
     comic(pending, (90, 121, 150))
     duplicate = "Pending Signal Ch.01 [Exact Copy].cbz"
     (path / duplicate).write_bytes((path / pending).read_bytes())
+    for name in (pending, duplicate):
+        os.utime(path / name, (1_650_000_000, 1_650_000_000))
     comic("03.cbz", (90, 122, 150))
     (path / no_cover).write_bytes(b"Unillustrated periodical fixture")
     owner.scan(root)
@@ -1858,6 +1860,15 @@ def verify_catalog_visibility(owner, root, path):
     pending_by_date = "?view=pending&sort=indexed&limit=1"
     assert owner.files(root, pending_by_date)["items"][0]["relativePath"] == later
     assert owner.series(root, pending_by_date)["items"][0]["key"] == parchment
+    pending_key = group("Pending+Signal")
+    for sort, parchment_first in (("indexed", True), ("oldest-indexed", False), ("title", False), ("title-desc", True),
+                                   ("recent", False), ("oldest-modified", True), ("files", False), ("fewest", True)):
+        keys = [item["key"] for item in owner.series(root, f"?view=pending&sort={sort}&limit=100")["items"]]
+        assert (keys.index(parchment) < keys.index(pending_key)) == parchment_first, sort
+    for sort, parchment_first in (("indexed", True), ("oldest-indexed", False), ("path", False), ("path-desc", True),
+                                   ("recent", False), ("oldest-modified", True)):
+        paths = list(files("pending", f"sort={sort}", "limit=100")[1])
+        assert (paths.index(later) < paths.index(pending)) == parchment_first, sort
     owner.scan(root)
     assert owner.files(root, pending_by_date)["items"][0]["relativePath"] == later
     owner.request(url + "/metadata?published=true", 200, method="PUT", token=owner.csrf(), body={**metadata, "totalChapters": 10})

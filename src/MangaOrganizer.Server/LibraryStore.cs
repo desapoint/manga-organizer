@@ -177,6 +177,7 @@ internal sealed partial class LibraryStore
         if (search.Length > 0) scope += " " + searchFilter;
         command.CommandText = volumeCoverage + "SELECT COUNT(*) " + sources + scope;
         var total = (long)command.ExecuteScalar()!;
+        const string indexedAt = "(SELECT arrival.indexed_at FROM library_file arrival WHERE arrival.id = f.id)";
         var ordering = sort switch
         {
             "path" => "f.relative_path COLLATE NOCASE, f.relative_path",
@@ -185,7 +186,8 @@ internal sealed partial class LibraryStore
             "oldest-modified" => "f.modified_at, f.relative_path",
             "added" => LibraryAddedAt + " DESC, f.relative_path",
             "oldest-added" => "(" + LibraryAddedAt + ") IS NULL, " + LibraryAddedAt + ", f.relative_path",
-            "indexed" => "(SELECT arrival.indexed_at FROM library_file arrival WHERE arrival.id = f.id) DESC, f.modified_at DESC, f.relative_path",
+            "indexed" => indexedAt + " DESC, f.modified_at DESC, f.relative_path",
+            "oldest-indexed" => indexedAt + " ASC NULLS LAST, f.modified_at, f.relative_path",
             _ => "f.relative_path",
         };
         command.CommandText = volumeCoverage + """

@@ -71,7 +71,7 @@ internal sealed partial class LibraryStore
         var additionDate = sort switch
         {
             "added" or "oldest-added" => "MAX(" + LibraryAddedAt + ")",
-            "indexed" => "MAX(f.indexed_at)",
+            "indexed" or "oldest-indexed" => "MAX(f.indexed_at)",
             _ => "NULL",
         };
         var files = review ? """
@@ -190,6 +190,7 @@ internal sealed partial class LibraryStore
             "added" => "latest_addition DESC, ",
             "oldest-added" => "latest_addition IS NULL, latest_addition, ",
             "indexed" => "latest_addition DESC, latest DESC, ",
+            "oldest-indexed" => "latest_addition IS NULL, latest_addition, latest, ",
             _ => ""
         };
         const string matchFields = """
