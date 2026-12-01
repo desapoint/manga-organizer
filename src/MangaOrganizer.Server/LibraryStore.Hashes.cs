@@ -16,7 +16,8 @@ internal sealed partial class LibraryStore
             FROM scan_file f
             JOIN library_file saved ON saved.root_id = $root AND saved.relative_path = f.relative_path
                 AND saved.scan_stamp IS NOT NULL AND saved.size = f.size AND saved.modified_at = f.modified_at
-                AND saved.volume_hint IS f.volume_hint AND saved.chapter_hint IS f.chapter_hint
+                AND saved.volume_hint IS f.volume_hint
+                AND (f.volume_hint IS NULL OR (saved.chapter_hint IS NULL) = (f.chapter_hint IS NULL))
             JOIN library_content content ON content.id = saved.content_id
             WHERE $reuse;
             CREATE UNIQUE INDEX temp.scan_cached_hash_path ON scan_cached_hash(relative_path);
@@ -25,7 +26,8 @@ internal sealed partial class LibraryStore
             FROM library_scan_checkpoint checkpoint, json_each(checkpoint.digests) saved
             JOIN scan_file file ON file.relative_path = saved.value ->> 0
                 AND file.size = saved.value ->> 1 AND file.modified_at = saved.value ->> 2
-                AND file.volume_hint IS saved.value ->> 3 AND file.chapter_hint IS saved.value ->> 4
+                AND file.volume_hint IS saved.value ->> 3
+                AND (file.volume_hint IS NULL OR (file.chapter_hint IS NULL) = (saved.value ->> 4 IS NULL))
             WHERE checkpoint.root_id = $root AND $checkpoint;
             """;
         snapshot.Parameters.AddWithValue("$root", root.Id);

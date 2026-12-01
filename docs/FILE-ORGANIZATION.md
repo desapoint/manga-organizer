@@ -28,6 +28,8 @@ An import intake folder is inventoried in its own WebUI view. The expanded workf
 
 The reader must allow eligible files to open from intake or a library when their format is supported, including files with no metadata association. File movement uses the existing verified backup and restore, storage qualification, no-overwrite, revalidation and journal requirements. The current intake inventory provides discovery and configuration. The association and managed movement workflow is scheduled with the organizer's metadata and import operations. [Approved scope](IMPLEMENTATION-DECISIONS.md#owner-feature-selection) · [Reader formats](REMOTE-READING.md#reader-formats)
 
+Within a folder, a repeated title followed by a bare number supplies a chapter hint when a matching unnumbered or numbered sibling provides evidence. The matching unnumbered release supplies chapter 1 only when there is one such file and chapter 1 is otherwise absent. Explicit markers and reviewed coverage take precedence.
+
 Group files by folder and normalized title, then allow series assignment before chapter coverage is complete. Store paths separately from verified content hashes and link content to every chapter it covers. Different hashes associated with the same chapter appear together for owner review. Intake scan cover previews use `cover.png` or a supported first page. [Catalog identity and association](CATALOG-ASSOCIATION.md)
 
 ## Reviewed moves and renames

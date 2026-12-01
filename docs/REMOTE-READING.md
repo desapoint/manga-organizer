@@ -13,9 +13,11 @@ The owner requires one primary server for the main library and its reading progr
 
 | Stage | Included formats | Acceptance |
 |---|---|---|
-| First reader | CBZ, image ZIP, and single-volume, non-solid, unencrypted CBR/RAR with JPEG, PNG and WebP pages | Open a chapter through the WebUI, read in page order and resume from a second client. |
+| First reader | CBZ, image ZIP, and single-volume, non-solid, unencrypted CBR/RAR with JPEG, PNG, WebP and JPEG XL pages | Open a chapter through the WebUI, read in page order and resume from a second client. |
 | Next formats | More RAR variants and loose image folders | Verify solid and split RAR variants and folder page order. Use the same reading and progress contract as CBZ and ZIP. |
 | Later formats | CB7/7z, PDF and fixed-layout EPUB | Qualify each decoder on Windows and Docker and verify that its page anchors survive ordinary client handoffs. |
+
+JPEG XL pages are served as JPEG and JPEG XL covers are cached as JPEG. The server retains the original archive. Quick scan refreshes the page count and archive cover for previously indexed files after the decoder upgrade. Page `000` participates in normal reading order and supplies the fallback cover when it is the first page.
 
 Reflowable EPUB and text annotations are deferred. The format stages are implementation targets. [Current catalog support](FILE-ORGANIZATION.md#read-only-catalog)
 

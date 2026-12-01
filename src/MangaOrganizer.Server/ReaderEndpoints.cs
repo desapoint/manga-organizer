@@ -41,6 +41,11 @@ internal static class ReaderEndpoints
 
             context.Response.Headers.CacheControl = "no-store";
             context.Response.Headers.XContentTypeOptions = "nosniff";
+            if (page.MediaType == JpegXl.MediaType)
+            {
+                var jpeg = JpegXl.ToJpeg(page);
+                return jpeg is null ? Results.NotFound() : Results.File(jpeg, "image/jpeg");
+            }
             return Results.File(page.Bytes, page.MediaType);
         });
 

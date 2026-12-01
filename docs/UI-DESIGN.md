@@ -11,6 +11,7 @@ Use a persistent 232px desktop sidebar with an icon-only compact mode and access
 ## Functional screens
 
 - The entire Library Covers tile opens the series page. In list views, cover thumbnails open a larger preview. Clicking the backdrop closes cover-only previews. The title and remaining area of a Library Series row open the series page, which has a stable link and keeps Library selected in the navigation. Import intake keeps its expandable rows and inspector for association and file operations.
+- The Library Covers view has a database-backed covers-per-row slider. Its default preserves the responsive grid. Reading and completed corner icons use the reader's saved progress. A thin progress bar uses the same chapter or volume choice as the series detail landing tab, and its count appears only while hovering the bar. Series header and volume row menus share the same keyboard-accessible vertical-ellipsis control.
 
 - **Overview** shows counts from configured roots, indexed file locations, folders needing review and actual scan activity. Add continue-reading and recent titles after the reader can supply those records.
 - **Library** offers grouped series suggestions and a paginated file inventory. Keep filesystem paths, formats, sizes, dates and exact-byte match signals available in the file view and each group's expanded file list. Search and cover controls belong alongside the grouped view as their backend data becomes available.

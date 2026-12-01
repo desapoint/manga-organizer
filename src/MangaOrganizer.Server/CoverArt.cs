@@ -96,6 +96,7 @@ internal static class CoverArt
                 var designated = ComicInfoCover(archive);
                 var candidates = new List<ComicEntry>();
                 if (designated is >= 0 && designated < pages.Length) candidates.Add(pages[designated.Value]);
+                candidates.AddRange(pages.Take(1).Where(page => Path.GetFileNameWithoutExtension(page.Name) == "000"));
                 candidates.AddRange(pages.Where(IsNamedCover));
                 candidates.AddRange(pages.Take(24));
                 foreach (var entry in candidates.Distinct())

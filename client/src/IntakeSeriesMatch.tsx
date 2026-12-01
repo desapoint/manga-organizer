@@ -47,10 +47,10 @@ export function IntakeSeriesMatch({ series, onSignedOut, onSaved, disabled = fal
   const notify = useToast();
   const saving = busy || assigning;
 
-  async function apply(review: Series) {
+  async function apply(review: Series, cover = draft.coverDraft) {
     setBusy(true);
     try {
-      const saved = await confirmMatch(review, onSignedOut, await getCsrfToken(), draft.coverDraft);
+      const saved = await confirmMatch(review, onSignedOut, await getCsrfToken(), cover);
       if (saved) {
         setDetails(null);
         draft.onCoverDraftChange?.(undefined);
@@ -91,12 +91,13 @@ export function IntakeSeriesMatch({ series, onSignedOut, onSaved, disabled = fal
         reviewFiles={series.reviewFiles} disabled={saving || disabled} onAssigningChange={setAssigning} onChange={onSaved} onSignedOut={onSignedOut} />
     </div>
     {details?.aniList && <IntakeMatchDialog {...draft} onSaved={onSaved} series={details} match={details.aniList} busy={busy} onSignedOut={onSignedOut}
-      onClose={() => { if (!busy) setDetails(null); }} onConfirm={() => void apply(details)} />}
+      onClose={() => { if (!busy) setDetails(null); }} onConfirm={cover => apply(details, cover)} />}
   </>;
 }
 
 function IntakeMatchDialog({ series, match, busy, onClose, onConfirm, onSignedOut, onSaved, ...draft }: CoverDraftProps & {
-  series: Series; match: IntakeAniListMatch; busy: boolean; onSaved: () => void; onClose: () => void; onConfirm: () => void; onSignedOut: () => void;
+  series: Series; match: IntakeAniListMatch; busy: boolean; onSaved: () => void; onClose: () => void;
+  onConfirm: (cover?: CoverChoice) => Promise<void>; onSignedOut: () => void;
 }) {
   const [comparing, setComparing] = useState(false);
   const { metadata } = match;
@@ -120,11 +121,11 @@ function IntakeMatchDialog({ series, match, busy, onClose, onConfirm, onSignedOu
           This confirms {series.reviewFiles.length.toLocaleString()} reviewed {series.reviewFiles.length === 1 ? 'file' : 'files'}.
         </p>}
         <Button variant="secondary" disabled={busy} onClick={() => setComparing(true)}>Compare</Button>
-        {match.revision && <Button icon={Check} disabled={busy} onClick={onConfirm}>{busy ? 'Confirming…' : 'Confirm match'}</Button>}
+        {match.revision && <Button icon={Check} disabled={busy} onClick={() => void onConfirm()}>{busy ? 'Confirming…' : 'Confirm match'}</Button>}
       </footer>
     </Modal>
     {comparing && <AniListComparison {...draft} stage={!!match.revision} onChange={onSaved} rootId={series.rootId} seriesKey={series.key} title={series.title}
-      candidate={metadata} onSignedOut={onSignedOut} onClose={() => setComparing(false)} />}
+      candidate={metadata} onSignedOut={onSignedOut} onClose={() => setComparing(false)} onConfirm={match.revision ? onConfirm : undefined} />}
   </>;
 }
 

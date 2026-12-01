@@ -6,7 +6,9 @@ namespace MangaOrganizer.Server;
 
 internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? transaction = null)
 {
-    public const string MediaType = "image/webp";
+    public const int ArchiveCodecVersion = 1;
+    public static string MediaType(byte[] bytes) =>
+        bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8 ? "image/jpeg" : "image/webp";
     private const int MaxEdge = 2048;
 
     public static void Attach(SqliteConnection database, string dataDirectory)
@@ -44,6 +46,13 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
             ) WITHOUT ROWID;
             """;
         command.ExecuteNonQuery();
+        foreach (var table in new[] { "archive_cover", "archive_without_pages" })
+        {
+            command.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}', 'artwork') WHERE name = 'codec_version';";
+            if ((long)command.ExecuteScalar()! != 0) continue;
+            command.CommandText = $"ALTER TABLE artwork.{table} ADD COLUMN codec_version INTEGER NOT NULL DEFAULT 0;";
+            command.ExecuteNonQuery();
+        }
     }
 
     public byte[]? Store(RasterImage image)
@@ -65,6 +74,7 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
 
     public static byte[]? Encode(RasterImage image)
     {
+        if (image.MediaType == JpegXl.MediaType) return JpegXl.ToJpeg(image, MaxEdge);
         using var bitmap = SKBitmap.Decode(image.Bytes);
         if (bitmap is null) return null;
         var scale = Math.Min(1d, (double)MaxEdge / Math.Max(bitmap.Width, bitmap.Height));
@@ -91,9 +101,10 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
         command.Transaction = transaction;
         command.CommandText = """
             SELECT c.entry, c.image_sha FROM artwork.archive_cover c JOIN artwork.image i ON i.sha256 = c.image_sha
-            WHERE c.archive_sha = $archive;
+            WHERE c.archive_sha = $archive AND c.codec_version = $codec;
             """;
         command.Parameters.AddWithValue("$archive", archiveDigest);
+        command.Parameters.AddWithValue("$codec", ArchiveCodecVersion);
         using var rows = command.ExecuteReader();
         return rows.Read() ? new(path, size, modified, rows.GetString(0), rows.GetFieldValue<byte[]>(1)) : null;
     }
@@ -102,8 +113,12 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
     {
         using var command = database.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "INSERT OR IGNORE INTO artwork.archive_without_pages VALUES ($archive);";
+        command.CommandText = """
+            INSERT INTO artwork.archive_without_pages(archive_sha, codec_version) VALUES ($archive, $codec)
+            ON CONFLICT(archive_sha) DO UPDATE SET codec_version = excluded.codec_version;
+            """;
         command.Parameters.AddWithValue("$archive", archiveDigest);
+        command.Parameters.AddWithValue("$codec", ArchiveCodecVersion);
         command.ExecuteNonQuery();
     }
 
@@ -112,12 +127,13 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
         using var command = database.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            INSERT INTO artwork.archive_cover(archive_sha, image_sha, entry) VALUES ($archive, $image, $entry)
-            ON CONFLICT(archive_sha) DO UPDATE SET image_sha = excluded.image_sha, entry = excluded.entry;
+            INSERT INTO artwork.archive_cover(archive_sha, image_sha, entry, codec_version) VALUES ($archive, $image, $entry, $codec)
+            ON CONFLICT(archive_sha) DO UPDATE SET image_sha = excluded.image_sha, entry = excluded.entry, codec_version = excluded.codec_version;
             """;
         command.Parameters.AddWithValue("$archive", archiveDigest);
         command.Parameters.AddWithValue("$image", cover.Sha256);
         command.Parameters.AddWithValue("$entry", cover.ArchiveEntry!);
+        command.Parameters.AddWithValue("$codec", ArchiveCodecVersion);
         command.ExecuteNonQuery();
     }
 }

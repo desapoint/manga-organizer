@@ -9,12 +9,22 @@
   <ItemGroup>
     <EmbeddedResource Include="Migrations/*.sql" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.15" />
+    <PackageReference Include="PhotoSauce.MagicScaler" Version="0.15.0" GeneratePathProperty="true" />
+    <PackageReference Include="PhotoSauce.NativeCodecs.Libjxl" Version="0.12.0-preview1" GeneratePathProperty="true" />
     <PackageReference Include="SharpCompress" Version="1.0.0" />
     <PackageReference Include="SkiaSharp" Version="4.157.0" GeneratePathProperty="true" />
     <PackageReference Include="SkiaSharp.NativeAssets.Linux.NoDependencies" Version="4.157.0" GeneratePathProperty="true" />
     <Content Include="$(PkgSkiaSharp)/LICENSE.txt" Link="licenses/SkiaSharp-LICENSE.txt"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="$(PkgSkiaSharp_NativeAssets_Linux_NoDependencies)/THIRD-PARTY-NOTICES.txt" Link="licenses/SkiaSharp-THIRD-PARTY-NOTICES.txt"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(PkgPhotoSauce_MagicScaler)/license" Link="licenses/PhotoSauce.MagicScaler-LICENSE"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(PkgPhotoSauce_MagicScaler)/third-party-notices" Link="licenses/PhotoSauce.MagicScaler-THIRD-PARTY-NOTICES"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(PkgPhotoSauce_NativeCodecs_Libjxl)/license" Link="licenses/PhotoSauce.NativeCodecs.Libjxl-LICENSE"
+             CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(PkgPhotoSauce_NativeCodecs_Libjxl)/third-party-notices" Link="licenses/libjxl-THIRD-PARTY-NOTICES"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Content Include="../../client/dist/**/*" Link="wwwroot/%(RecursiveDir)%(Filename)%(Extension)"
              CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />

@@ -214,13 +214,11 @@ internal sealed partial class LibraryStore
         return new(metadata, chapters.Count, readChapters, listedVolumes,
             chapters.OrderBy(chapter => Numeric(chapter.Volume)).ThenBy(chapter => Numeric(chapter.Chapter)).Take(500).ToArray(),
             ReadSeriesReading(command, visible), indexedVolumes, volumeReading.Select(volume => volume.Volume).ToArray(), volumeReading, catalogRead, volumeTitles, volumeCoverage,
-            published ? ReadDefaultInventoryView(command, metadata) : null);
+            published ? ReadDefaultInventoryView(command, metadata?.TotalChapters ?? 0, metadata?.TotalVolumes ?? 0) : null);
     }
 
-    private static string ReadDefaultInventoryView(SqliteCommand command, SeriesMetadata? metadata)
+    private static string ReadDefaultInventoryView(SqliteCommand command, int totalChapters, int totalVolumes)
     {
-        var totalChapters = metadata?.TotalChapters ?? 0;
-        var totalVolumes = metadata?.TotalVolumes ?? 0;
         command.Parameters.AddWithValue("$totalChapters", totalChapters);
         command.Parameters.AddWithValue("$totalVolumes", totalVolumes);
         command.CommandText = $$"""

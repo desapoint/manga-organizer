@@ -4,6 +4,7 @@ import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { pageCountLabel, seriesReaderHref } from './library';
+import { MoreOptions } from './MoreOptions';
 import type { Details } from './SeriesInfo';
 import { ActionLink, Button, FormGroup, Modal, SectionHeader } from './ui';
 
@@ -134,6 +135,7 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, ...tool
 }) {
   const [limit, setLimit] = useState(50);
   const [releaseVolume, setReleaseVolume] = useState<string | null>(null);
+  const [manifestVolume, setManifestVolume] = useState<string | null>(null);
   const [editing, setEditing] = useState<ReleaseLabel | null>(null);
   const released = Array.from({ length: details.metadata?.totalVolumes ?? 0 }, (_, index) => String(index + 1));
   const volumes = [...new Set([...details.volumes, ...released])].sort((a, b) => Number(a) - Number(b));
@@ -159,12 +161,16 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, ...tool
           </div>
           <div className="action-row">
             {reading && <ActionLink variant="secondary" icon={BookOpen} href={seriesReaderHref(reading.contentId, rootId, seriesKey)}>Read volume</ActionLink>}
-            {reading && reading.releaseCount > 1 && <Button variant="ghost"
-              onClick={() => setReleaseVolume(volume)}>Choose release ({reading.releaseCount})</Button>}
-            <LinkVolumeChapters {...tools} volume={volume} />
-            <Button variant="ghost" onClick={() => onBrowse('chapters', volume)}>View chapters</Button>
-            <Button variant="ghost" onClick={() => onBrowse('files', volume)}>View files</Button>
-            {details.metadata && <Button variant="ghost" icon={Pencil} aria-label={`Edit volume ${volume} details`} onClick={() => setEditing({ volume })} />}
+            {details.metadata && <Button variant="ghost" icon={Pencil} aria-label={`Edit volume ${volume} details`}
+              title={`Edit volume ${volume} details`} className="size-11 px-0 py-0" onClick={() => setEditing({ volume })} />}
+            <MoreOptions label={`More options for volume ${volume}`} options={[
+              ...(reading && reading.releaseCount > 1 ? [{
+                label: `Choose release (${reading.releaseCount})`, onSelect: () => setReleaseVolume(volume),
+              }] : []),
+              { label: 'Link chapters', onSelect: () => setManifestVolume(volume) },
+              { label: 'View chapters', onSelect: () => onBrowse('chapters', volume) },
+              { label: 'View files', onSelect: () => onBrowse('files', volume) },
+            ]} />
           </div>
         </li>;
       })}
@@ -172,6 +178,7 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, ...tool
     {limit < volumes.length && <div className="p-4"><Button variant="secondary" onClick={() => setLimit(value => value + 50)}>Show more volumes</Button></div>}
     {releaseVolume && <VolumeReleasePicker {...tools} volume={releaseVolume} rootId={rootId} seriesKey={seriesKey}
       onClose={() => setReleaseVolume(null)} />}
+    {manifestVolume && <VolumeManifestDialog {...tools} volume={manifestVolume} onClose={() => setManifestVolume(null)} />}
     {editing && <ReleaseMetadataDialog {...tools} label={editing} onClose={() => setEditing(null)} />}
   </>;
 }
@@ -357,16 +364,8 @@ function ManifestEditor({ initial, volume: initialVolume, url, version, onChange
   </Modal>;
 }
 
-export function LinkVolumeChapters(props: SeriesTools & { volume: string }) {
-  const [opened, setOpened] = useState(false);
-  return <>
-    <Button variant="ghost" icon={Pencil} onClick={() => setOpened(true)}>Link chapters</Button>
-    {opened && <VolumeManifestDialog {...props} onClose={() => setOpened(false)} />}
-  </>;
-}
-
 function VolumeManifestDialog(props: SeriesTools & { volume: string; onClose: () => void }) {
-  const { items, error } = useSeriesList<EditionVolume>(props.url + '/edition-volumes?published=true', props.version, props.onSignedOut);
+  const { items, error } = useSeriesList<EditionVolume>(props.url + '/edition-volumes?published=' + Boolean(props.published), props.version, props.onSignedOut);
   if (!items) return <Modal title={`Link chapters for volume ${props.volume}`} onClose={props.onClose}>
     {error ? <p role="alert">Could not load this volume’s chapter list.</p> : <p role="status">Loading volume…</p>}
   </Modal>;

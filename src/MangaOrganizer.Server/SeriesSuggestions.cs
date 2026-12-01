@@ -71,6 +71,27 @@ internal static partial class SeriesSuggestions
         return (key, title, BookNumbers.Canonical(chapter));
     }
 
+    public static (string Stem, string Title, string? BareChapter)? FolderChapterName(string path, BookNumbers hints)
+    {
+        var stem = ChapterReleaseStem(path);
+        var number = BareNumberSuffix().Match(stem);
+        string? chapter = null;
+        if (hints.Volume is not null || hints.Chapter is not null)
+        {
+            stem = RemoveNumberSuffix(stem);
+        }
+        else if (number.Success)
+        {
+            var label = number.Groups["chapter"].Value;
+            if (!BookNumbers.IsNumber(label) || ReleaseYear().IsMatch(label)) return null;
+            chapter = BookNumbers.Canonical(label);
+            stem = stem[..number.Index].TrimEnd();
+        }
+
+        var title = DoujinFilename.Parse(stem)?.Title ?? stem;
+        return Normalize(title).Length == 0 || IsNumberOnlyRelease(title) ? null : (Normalize(stem), title, chapter);
+    }
+
     public static string? ChapterForSelectedTitle(string path, string title)
     {
         if (NumberedCreatorRelease(path) is { } release && Normalize(release.Title) == Normalize(title))

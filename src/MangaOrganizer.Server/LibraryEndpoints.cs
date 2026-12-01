@@ -17,6 +17,15 @@ internal static class LibraryEndpoints
         library.MapSeriesCovers();
         library.MapChapterEditions();
         api.MapCollections();
+        var preferences = api.MapGroup("/library/preferences").RequireAuthorization();
+        preferences.MapGet("", (LibraryStore store) => Results.Ok(store.ReadLibraryPreferences()));
+        preferences.MapPut("", async (LibraryPreferences change, LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context) || change.CoverColumns is < 2 or > 14)
+                return Results.BadRequest();
+            store.SaveLibraryPreferences(change);
+            return Results.NoContent();
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
         library.MapGet("", (LibraryStore store, LibraryScanQueue scans) => Results.Ok(store.ReadRoots()
             .Select(root => root.State is "queued" or "scanning" ? root with { ScanProgress = scans.Status(root.Id) } : root)));
         api.MapGet("/library/folders", (string? path) => FolderBrowser.Browse(path, dataDirectory)).RequireAuthorization();
@@ -90,7 +99,7 @@ internal static class LibraryEndpoints
                 ? Results.Ok(store.ReadIntakeReleaseFolders(id, key.ToLowerInvariant(), view))
                 : Results.BadRequest());
 
-        library.MapGet("/{id:guid}/series", (Guid id, int? offset, int? limit, string? search, string? sort, bool? coverOnly, string? seriesKey, string? view, LibraryStore store, HttpContext context) =>
+        library.MapGet("/{id:guid}/series", (Guid id, int? offset, int? limit, string? search, string? sort, bool? coverOnly, string? seriesKey, string? view, bool? includeReading, LibraryStore store, HttpContext context) =>
         {
             if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
             if (!store.TryGetRoot(id, out _))
@@ -106,7 +115,7 @@ internal static class LibraryEndpoints
                     sort is "title-desc" or "oldest-modified" or "fewest" or "added" or "oldest-added") ||
                     (LibraryStore.IsIntakeView(view) && sort == "indexed")) &&
                 (seriesKey is null || IsSeriesKey(seriesKey))
-                ? Results.Ok(store.ReadSeries(id, offset ?? 0, limit ?? 50, filters, sort, seriesKey?.ToLowerInvariant(), view: view, advanced: advanced, owner: owner))
+                ? Results.Ok(store.ReadSeries(id, offset ?? 0, limit ?? 50, filters, sort, seriesKey?.ToLowerInvariant(), view: view, advanced: advanced, owner: owner, includeReading: includeReading == true))
                 : Results.BadRequest();
         });
 
@@ -198,7 +207,7 @@ internal static class LibraryEndpoints
         if (cover is null) return Results.NotFound();
         context.Response.Headers.CacheControl = "private, max-age=120";
         context.Response.Headers.XContentTypeOptions = "nosniff";
-        return Results.File(cover, CoverCache.MediaType);
+        return Results.File(cover, CoverCache.MediaType(cover));
     }
 
     private static async Task<IResult> SaveFolder(Guid? id, LibraryFolderChange change, LibraryStore store,

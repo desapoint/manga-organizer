@@ -71,7 +71,7 @@ export function ChooseSeriesCover({ iconOnly, ...props }: CoverPickerProps & { i
 }
 
 export function SeriesCoverPicker({ url, title, candidate, published, fileId, stage, hideProvider, coverDraft, onCoverDraftChange,
-  onSignedOut, onSaved, revision = 0 }: CoverPickerProps) {
+  onSignedOut, onSaved, revision = 0, onSelectionChange }: CoverPickerProps & { onSelectionChange?: (choice?: CoverChoice) => void }) {
   const [options, setOptions] = useState<Options | null>(null);
   const [offset, setOffset] = useState(0);
   const [browse, setBrowse] = useState(false);
@@ -123,6 +123,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
 
   function select(choice: CoverChoice) {
     setSelection(choice);
+    onSelectionChange?.(choice);
     setError('');
     setNotice('');
   }
@@ -132,6 +133,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
     if (staging && onCoverDraftChange) {
       onCoverDraftChange(selection);
       setSelection(undefined);
+      onSelectionChange?.(undefined);
       setNotice('Cover choice saved to this review.');
       return;
     }
@@ -151,6 +153,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
         preferredLabel: selection.kind === 'anilist' ? 'AniList cover' : selection.kind === 'local' ? localCandidate?.label ?? 'Local cover' : null,
       });
       setSelection(undefined);
+      onSelectionChange?.(undefined);
       setVersion(value => value + 1);
       setNotice('Series cover saved.');
       onSaved();

@@ -120,10 +120,11 @@ internal sealed partial class LibraryStore
             FROM scan_file f JOIN directories d USING(directory)
             LEFT JOIN scan_hash h ON h.relative_path = f.relative_path
             LEFT JOIN library_content content ON content.sha256 = h.sha256
-            LEFT JOIN artwork.archive_cover cover ON cover.archive_sha = h.sha256
+            LEFT JOIN artwork.archive_cover cover ON cover.archive_sha = h.sha256 AND cover.codec_version = $codec
             LEFT JOIN artwork.image image ON image.sha256 = cover.image_sha
-            LEFT JOIN artwork.archive_without_pages no_pages ON no_pages.archive_sha = h.sha256;
+            LEFT JOIN artwork.archive_without_pages no_pages ON no_pages.archive_sha = h.sha256 AND no_pages.codec_version = $codec;
             """;
+        snapshot.Parameters.AddWithValue("$codec", CoverCache.ArchiveCodecVersion);
         snapshot.ExecuteNonQuery();
 
         // Keep extraction and encoding outside any transaction on the persistent databases.

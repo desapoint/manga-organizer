@@ -101,8 +101,11 @@ internal sealed partial class LibraryStore
         if (reading is null) return "";
         command.Parameters.AddWithValue("$readingOwner", owner ?? throw new ArgumentNullException(nameof(owner)));
         command.Parameters.AddWithValue("$started", reading == "started");
-        return """
-             AND EXISTS (
+        return " AND " + SeriesStarted + " = $started";
+    }
+
+    private static string SeriesStarted => """
+             EXISTS (
                 SELECT 1 FROM published_members member
                 WHERE member.root_id = candidate.root_id AND member.library_key = candidate.series_key
                     AND (EXISTS (
@@ -122,9 +125,8 @@ internal sealed partial class LibraryStore
                                 AND current.volume = chapter.volume AND current.chapter = chapter.chapter AND NOT current.completed
                         )
                     ))
-             ) = $started
+             )
             """;
-    }
 
     private static string SeriesFilterCandidates(LibraryFilters? filter) => filter is not { NeedsCoverage: true } ? "folder_series" : "filter_metrics";
 
