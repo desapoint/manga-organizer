@@ -117,7 +117,7 @@ export function useBulkFileCoverage(rootId: string, published: boolean, onSigned
     setBusy(true);
     try {
       const changes = [...drafts.values()].map(({ fileId, contentId, seriesKey, revision, volume, chapters }) => ({
-        fileId, contentId, seriesKey, revision, volume, chapters: chapters.split(',').map(value => value.trim()).filter(Boolean),
+        fileId, contentId, seriesKey, revision, volume, chapters: chapters.split(/[,\n]/).map(value => value.trim()).filter(Boolean),
       }));
       const response = await fetch(`${ROOTS_URL}/${rootId}/file-coverage?published=${published}`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },

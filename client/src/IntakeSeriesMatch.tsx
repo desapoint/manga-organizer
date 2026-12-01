@@ -7,7 +7,7 @@ import { linkedSeriesAction } from './library';
 import { ProviderCoverPreview } from './SeriesCover';
 import { ChooseSeriesCover, coverForMatch, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
-import { AniListSearchAction, MetadataDescription, MetadataStatus } from './SeriesInfo';
+import { AniListSearchAction, MetadataDescription, MetadataStatus, publicationType } from './SeriesInfo';
 import type { Metadata } from './SeriesInfo';
 import { useToast } from './Toast';
 import { ActionLink, Button, Modal } from './ui';
@@ -71,7 +71,8 @@ export function IntakeSeriesMatch({ series, onSignedOut, onSaved, ...draft }: Pr
           enabled:hover:bg-nav-hover disabled:cursor-default">
         <span className="min-w-0">
           <strong className="block truncate text-sm">{metadata.title}</strong>
-          <span className="block truncate text-xs text-muted">{match.revision ? match.close ? 'Close AniList match' : 'AniList suggestion' : 'Linked to AniList'}</span>
+          <span className="block truncate text-xs text-muted">{match.revision ? match.close ? 'Close AniList match' : 'AniList suggestion' : 'Linked to AniList'}
+            {metadata.providerDetails?.format?.toUpperCase() === 'NOVEL' && ` · ${publicationType(metadata)}`}</span>
         </span>
       </button></div> : series.lookupQueued && <span className="truncate px-1 text-xs text-muted">AniList lookup queued</span>}
     </div>

@@ -186,7 +186,7 @@ internal sealed partial class LibraryStore
         var directory = path[..Math.Max(0, path.LastIndexOf('/'))];
         if (ArchivePages.Supports(Path.GetExtension(path)[1..].ToLowerInvariant()) &&
             cache.FindArchive(operation.Sha256, path, operation.Size, modified) is null &&
-            CoverArt.InspectArchiveCover(cache, root, path, operation.Size, modified, null, CancellationToken.None)?.Cover is { } archive)
+            CoverArt.InspectArchiveCover(cache, root, path, operation.Size, modified, null, true, CancellationToken.None)?.Cover is { } archive)
         {
             cache.RememberArchive(operation.Sha256, archive);
         }

@@ -4,6 +4,8 @@ This specification owns expanded duplicate review and the F34 managed-trash life
 
 Exact duplicate review accepts verified ZIP/CBZ and RAR/CBR pairs with compatible coverage. Choosing an intentional alternative records the reason and removes the unchanged release from pending overlap results. Exact-byte findings remain visible. Changes to coverage or release tags reopen the alternative. The batch quarantine preview shows the verified copies, known coverage, language and edition that will remain, and checks that each survivor is outside the batch.
 
+From **File duplicates**, open **Compare all files** or select a subset to review together. Relationship labels identify which files share indexed bytes, chapter coverage or a volume. Mark the copies to keep and the eligible copies to quarantine, then open **Review quarantine**. The preview includes only the explicitly marked removals.
+
 During exact-copy review, choose managed trash to track retention and protection for completed operations. Open **Tools → Organize → Managed trash** to edit retention and restore selected files to their original paths. Recovery copies remain available through the operation journal. Expiration, manual purge and automatic transfers require storage qualification before activation.
 
 ## Findings and persistent alternatives

@@ -20,9 +20,12 @@ internal sealed partial class LibraryStore
                 ) AND m.volume = $volume AND e.content_id = f.content_id))
         """;
 
-    private const string GroupVolumeArchives = $$"""
-        SELECT f.volume_hint AS volume, f.content_id FROM library_file_numbered f
-        WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND f.content_id IS NOT NULL
+    private static string GroupVolumeArchives =>
+        IndexedVolumeArchives("library_file_numbered", "f.root_id = $root AND " + GroupSeriesKeys);
+
+    private static string IndexedVolumeArchives(string source, string scope) => $$"""
+        SELECT f.volume_hint AS volume, f.content_id FROM {{source}} f
+        WHERE {{scope}} AND f.content_id IS NOT NULL
             AND f.volume_hint IS NOT NULL AND f.chapter_hint IS NULL
             AND NOT EXISTS(SELECT 1 FROM covered c WHERE c.content_id = f.content_id AND c.volume <> f.volume_hint)
         UNION
@@ -73,12 +76,12 @@ internal sealed partial class LibraryStore
             return CanonicalChapterReleases(command, canonical, published);
         command.CommandText = "WITH covered AS (" + ScopedGroupCoverage(published) + """
             )
-            SELECT f.content_id, MIN(f.relative_path), f.extension, p.page_index, p.page_count, 0,
+            SELECT f.content_id, MIN(f.relative_path), f.extension, p.page_index, COALESCE(p.page_count, content.archive_page_count), 0,
                 f.content_id = COALESCE(preferred.content_id, local.content_id, (
             """ + " " + RelatedPreference + """
                 ), '') AS preferred_release
             FROM covered c JOIN library_file f ON f.content_id = c.content_id
-            JOIN library_root r ON r.id = f.root_id
+            JOIN library_root r ON r.id = f.root_id JOIN library_content content ON content.id = f.content_id
             LEFT JOIN reading_progress p ON p.content_id = f.content_id AND p.owner_id = $owner
             LEFT JOIN preferred_chapter_release preferred ON preferred.owner_id = $owner AND preferred.work_key = $work
                 AND preferred.volume = $volume AND preferred.chapter = $chapter
@@ -106,10 +109,11 @@ internal sealed partial class LibraryStore
         command.CommandText = "WITH covered AS (" + ScopedGroupCoverage(published) + "), volume_archive AS (" + GroupVolumeArchives
             + "), readable AS (" + ReadableGroupFiles + SeriesVisibility(published) + """
             )
-            SELECT f.content_id, MIN(f.relative_path), f.extension, p.page_index, p.page_count,
+            SELECT f.content_id, MIN(f.relative_path), f.extension, p.page_index, COALESCE(p.page_count, content.archive_page_count),
                 NOT EXISTS(SELECT 1 FROM covered c WHERE c.content_id = f.content_id AND c.volume = $volume),
                 0
             FROM volume_archive a JOIN readable f ON f.content_id = a.content_id
+            JOIN library_content content ON content.id = f.content_id
             LEFT JOIN reading_progress p ON p.content_id = f.content_id AND p.owner_id = $owner
             WHERE a.volume = $volume
             GROUP BY f.content_id ORDER BY MIN(f.relative_path);

@@ -50,6 +50,7 @@ type AniListDetails = {
 };
 
 export type Details = {
+  defaultInventoryView?: 'chapters' | 'volumes' | 'files';
   metadata: Metadata | null;
   availableChapters: number;
   readChapters: number;
@@ -58,9 +59,9 @@ export type Details = {
   indexedVolumes: number;
   volumeTitles: Record<string, string>;
   readableVolumes: string[];
-  volumeReading: { volume: string; contentId: string; releaseCount: number }[];
+  volumeReading: { volume: string; contentId: string; releaseCount: number; pageCount?: number }[];
   chapters: { volume: string | null; chapter: string; contentId: string | null; readableFiles: number; completed: boolean;
-    preferredContentId?: string; missing?: boolean; title?: string; mapped?: boolean }[];
+    preferredContentId?: string; missing?: boolean; title?: string; mapped?: boolean; pageCount?: number; fromVolumeArchive?: boolean }[];
   reading: { contentId: string; relativePath: string; pageIndex: number | null; pageCount: number | null; hasFinishedFile: boolean } | null;
 };
 
@@ -94,10 +95,24 @@ function MetadataTags({ names, spoilers = [], revealed = false }: { names: strin
   </ul>;
 }
 
+function publicationFormat(format: string | null | undefined) {
+  switch (format?.toUpperCase()) {
+    case 'NOVEL': return 'Light novel';
+    case 'MANGA': return 'Manga';
+    case 'ONE_SHOT': return 'One-shot';
+    default: return format?.toLowerCase().replaceAll('_', ' ');
+  }
+}
+
+export function publicationType(metadata: Metadata) {
+  const format = publicationFormat(metadata.providerDetails?.format);
+  return format === 'Light novel' ? format : metadata.kind === 'doujin' ? 'Doujin' : format ?? 'Manga';
+}
+
 function ProviderFacts({ details, tiles = false }: { details: AniListDetails; tiles?: boolean }) {
   const years = publicationYears(details);
   const facts = [
-    { label: 'Format', value: details.format?.toLowerCase().replaceAll('_', ' ') },
+    { label: 'Format', value: publicationFormat(details.format) },
     { label: 'Publication years', value: years },
     { label: 'Country of origin', value: details.countryOfOrigin },
     { label: 'Credits', value: details.credits.map(credit => credit.role ? `${credit.name} (${credit.role})` : credit.name).join(' · ') },
@@ -169,6 +184,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
   const linked = metadata?.providerId ? metadata : undefined;
   const match = removeMatch ? undefined : draftLink ?? linked ?? suggestion;
   const sourceId = match?.providerId;
+  const novelLink = !removeMatch && publicationFormat((draftLink ?? linked)?.providerDetails?.format) === 'Light novel';
   const linkStatus = removeMatch && linked ? 'AniList link will be removed on save' :
     draftLink && !removeMatch && draftLink.providerId !== linked?.providerId ? 'AniList link will be saved' :
     linked && !removeMatch ? 'Linked to AniList' :
@@ -289,14 +305,17 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
         <section aria-label="AniList match" className="flex flex-wrap items-baseline gap-x-2 text-sm wrap-anywhere">
           <strong className="text-muted" role="status">{linkStatus}</strong>
           {match?.providerUrl && <a className="inline-flex items-center gap-1 text-accent-readable" href={match.providerUrl}
-            target="_blank" rel="noreferrer">{match.title}<ExternalLink className="size-3 shrink-0" aria-hidden="true" /></a>}
+            target="_blank" rel="noreferrer">{match.title} · {publicationType(match)}<ExternalLink className="size-3 shrink-0" aria-hidden="true" /></a>}
           {removeMatch && linked && <span className="text-muted">This applies to the shared series and all its files.</span>}
         </section>
       </div>
       <MultiValueField label="Alternate titles" itemLabel="alternate title" values={fields.alternateTitles} limit={32} maxLength={300}
         onChange={value => update('alternateTitles', value)} disabled={busy} />
       <div className="grid items-end gap-3 sm:grid-cols-3">
-        <Select label="Publication type" value={fields.kind} onChange={value => { update('kind', value); setHasKind(true); }} options={kinds} />
+        {novelLink ? <div className="grid gap-1">
+          <span>Publication type</span><span className="rounded-lg border border-line bg-inset p-3 text-sm">Light novel</span>
+        </div> : <Select label="Publication type" value={fields.kind}
+          onChange={value => { update('kind', value); setHasKind(true); }} options={kinds} />}
         <label className="grid gap-1">Total chapters<input name="totalChapters" type="number" min={1} max={100000}
           value={fields.totalChapters} onChange={event => update('totalChapters', event.target.value)} /></label>
         <label className="grid gap-1">Total volumes<input name="totalVolumes" type="number" min={1} max={100000}
@@ -335,8 +354,10 @@ export function useSeriesDetails({ rootId, seriesKey, version, onSignedOut, publ
   const url = ROOTS_URL + '/' + rootId + '/series/' + seriesKey + '/details' + (published ? '?published=true' : '');
   const [details, setDetails] = useState<Details | null>(null);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
   useEffect(() => {
     const request = new AbortController();
+    setLoading(true);
     async function readDetails() {
       const response = await fetch(url, { signal: request.signal });
       if (response.status === 401) return onSignedOut();
@@ -348,11 +369,13 @@ export function useSeriesDetails({ rootId, seriesKey, version, onSignedOut, publ
       const details = await response.json() as Details;
       if (!request.signal.aborted) { setDetails(details); setError(''); }
     }
-    void readDetails().catch(() => { if (!request.signal.aborted) setError('Could not load series details.'); });
+    void readDetails()
+      .catch(() => { if (!request.signal.aborted) setError('Could not load series details.'); })
+      .finally(() => { if (!request.signal.aborted) setLoading(false); });
     return () => request.abort();
   }, [url, version, onSignedOut, published]);
 
-  return { details, error };
+  return { details, error, loading };
 }
 
 type EditorProps = Omit<SeriesContext, 'version'> & CoverDraftProps & {
@@ -543,7 +566,7 @@ function AniListSearch({ onPick, onReview, onAssigningChange, lookupTitle, autoS
                 {alternateTitles(candidate).length > 2 && ` · +${alternateTitles(candidate).length - 2} more`}
               </span>}
               <span className="text-sm text-muted">
-                {[candidate.kind === 'doujin' ? 'Doujin' : 'Manga', candidate.providerDetails && publicationYears(candidate.providerDetails),
+                {[publicationType(candidate), candidate.providerDetails && publicationYears(candidate.providerDetails),
                   candidate.status?.toLowerCase().replaceAll('_', ' ')].filter(Boolean).join(' · ')}
               </span>
             </div>
@@ -569,7 +592,7 @@ function AniListSearch({ onPick, onReview, onAssigningChange, lookupTitle, autoS
 }
 
 export function MetadataStatus({ metadata, showProviderLink = false }: { metadata: Metadata; showProviderLink?: boolean }) {
-  return <p className="m-0 text-sm text-muted">{metadata.kind === 'doujin' ? 'Doujin' : 'Manga'}
+  return <p className="m-0 text-sm text-muted">{publicationType(metadata)}
     {metadata.status && ' · ' + metadata.status.toLowerCase().replaceAll('_', ' ')}
     {showProviderLink && metadata.providerUrl && <> · <a className="text-accent-readable" href={metadata.providerUrl}
       target="_blank" rel="noreferrer">Open in AniList</a></>}

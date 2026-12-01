@@ -120,6 +120,34 @@ internal sealed partial class LibraryStore
         return new(total, rows);
     }
 
+    public IReadOnlyList<DuplicateFile> ReadDuplicateGroup(Guid root, string series, string? kind, string? status)
+    {
+        using var database = OpenCoverDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = DuplicateQueueCommand(database, transaction, root, series, kind, 0, 0, status);
+        var reasons = status is null ? "reasons" : "status_reasons";
+        command.CommandText = DuplicateQueue(status) + $$"""
+            , matching_bytes AS (
+                SELECT DISTINCT s.content_id FROM scoped s JOIN matching m ON s.id = m.id
+                JOIN {{reasons}} r ON s.id = r.id
+                WHERE r.reason = 'bytes' AND ($kind IS NULL OR $kind = 'bytes')
+            ), locations AS (
+                SELECT id FROM matching
+                UNION
+                SELECT f.id FROM library_file f JOIN matching_bytes bytes ON f.content_id = bytes.content_id
+            )
+            SELECT {{DuplicateColumns}} {{DuplicateSources}}
+            JOIN locations location ON location.id = f.id
+            ORDER BY f.root_id <> $root, folder.path, f.relative_path, f.id;
+            """;
+        var files = new List<DuplicateFile>();
+        using (var rows = command.ExecuteReader())
+        {
+            while (rows.Read()) files.Add(ReadDuplicateRow(rows));
+        }
+        return files.Select(file => WithDuplicateCoverage(command, file)).ToArray();
+    }
+
     private static SqliteCommand DuplicateQueueCommand(SqliteConnection database, SqliteTransaction transaction, Guid? root,
         string? series, string? kind, int offset, int limit, string? status = null)
     {

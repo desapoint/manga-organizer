@@ -1,0 +1,164 @@
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.Data.Sqlite;
+
+namespace MangaOrganizer.Server;
+
+internal sealed record LibraryFilters(int? MinTotalChapters, int? MaxTotalChapters, int? MinAvailableChapters, int? MaxAvailableChapters,
+    double? MinPagesPerChapter, double? MaxPagesPerChapter, string? Availability)
+{
+    public bool Active => MinTotalChapters.HasValue || MaxTotalChapters.HasValue || MinAvailableChapters.HasValue ||
+        MaxAvailableChapters.HasValue || MinPagesPerChapter.HasValue || MaxPagesPerChapter.HasValue || Availability is not null;
+    public bool NeedsCoverage => MinAvailableChapters.HasValue || MaxAvailableChapters.HasValue || Availability is not null || NeedsPages;
+    public bool NeedsPages => MinPagesPerChapter.HasValue || MaxPagesPerChapter.HasValue;
+
+    public static bool TryParse(IQueryCollection query, out LibraryFilters filter)
+    {
+        var valid = true;
+        int? Integer(string name)
+        {
+            if (!query.TryGetValue(name, out var value)) return null;
+            if (value.Count == 1 && int.TryParse(value[0], NumberStyles.None, CultureInfo.InvariantCulture, out var result)
+                && result is >= 0 and <= 100_000)
+                return result;
+            valid = false;
+            return null;
+        }
+        double? Number(string name)
+        {
+            if (!query.TryGetValue(name, out var value)) return null;
+            if (value.Count == 1 && double.TryParse(value[0], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var result)
+                && result is >= 0 and <= 100_000)
+                return result;
+            valid = false;
+            return null;
+        }
+
+        var availability = query.TryGetValue("availability", out var status) ? status.ToString() : null;
+        filter = new(Integer("minTotalChapters"), Integer("maxTotalChapters"), Integer("minAvailableChapters"),
+            Integer("maxAvailableChapters"), Number("minPagesPerChapter"), Number("maxPagesPerChapter"), availability);
+        return valid && (availability is null or "complete" or "missing" or "unknown")
+            && !(filter.MinTotalChapters > filter.MaxTotalChapters || filter.MinAvailableChapters > filter.MaxAvailableChapters ||
+                filter.MinPagesPerChapter > filter.MaxPagesPerChapter);
+    }
+}
+
+internal sealed partial class LibraryStore
+{
+    private const string SeriesTagFilter = """
+        ($coverOnly = 0 OR candidate.has_cover)
+        AND NOT EXISTS (SELECT 1 FROM json_each($includeTags) wanted
+            WHERE NOT EXISTS (SELECT 1 FROM json_each(candidate.tags) tag
+                WHERE tag_equals(json_extract(tag.value, '$.Name'), wanted.value)))
+        AND NOT EXISTS (SELECT 1 FROM json_each(candidate.tags) tag
+            JOIN json_each($excludeTags) excluded ON tag_equals(json_extract(tag.value, '$.Name'), excluded.value))
+        """;
+
+    private static void BindTagFilter(SqliteCommand command, SeriesFilters filters)
+    {
+        command.Parameters.AddWithValue("$coverOnly", filters.CoverOnly);
+        command.Parameters.AddWithValue("$includeTags", JsonSerializer.Serialize(filters.IncludeTags));
+        command.Parameters.AddWithValue("$excludeTags", JsonSerializer.Serialize(filters.ExcludeTags));
+    }
+
+    private static void RegisterTagMatch(SqliteConnection database) => database.CreateFunction<string?, string, bool>("tag_equals",
+        (left, right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase), isDeterministic: true);
+
+    private static string BindAdvancedFilter(SqliteCommand command, LibraryFilters? filter)
+    {
+        if (filter is not { Active: true }) return "";
+        void Add(string key, object? value) => command.Parameters.AddWithValue(key, value ?? DBNull.Value);
+        Add("$minTotalChapters", filter.MinTotalChapters);
+        Add("$maxTotalChapters", filter.MaxTotalChapters);
+        Add("$minAvailableChapters", filter.MinAvailableChapters);
+        Add("$maxAvailableChapters", filter.MaxAvailableChapters);
+        Add("$minPagesPerChapter", filter.MinPagesPerChapter);
+        Add("$maxPagesPerChapter", filter.MaxPagesPerChapter);
+        Add("$availability", filter.Availability);
+        return """
+             AND ($minTotalChapters IS NULL OR candidate.total_chapters >= $minTotalChapters)
+             AND ($maxTotalChapters IS NULL OR candidate.total_chapters <= $maxTotalChapters)
+            """ + (filter.NeedsCoverage ? """
+             AND ($minAvailableChapters IS NULL OR candidate.available_chapters >= $minAvailableChapters)
+             AND ($maxAvailableChapters IS NULL OR candidate.available_chapters <= $maxAvailableChapters)
+             AND ($availability IS NULL OR candidate.availability = $availability)
+            """ : "") + (filter.NeedsPages ? """
+             AND ($minPagesPerChapter IS NULL OR candidate.pages_per_chapter >= $minPagesPerChapter)
+             AND ($maxPagesPerChapter IS NULL OR candidate.pages_per_chapter <= $maxPagesPerChapter)
+            """ : "");
+    }
+
+    private static string SeriesFilterCandidates(LibraryFilters? filter) => filter is not { NeedsCoverage: true } ? "folder_series" : "filter_metrics";
+
+    private static string SeriesCoverageFilter(LibraryFilters? filter)
+    {
+        if (filter is not { NeedsCoverage: true }) return "";
+
+        return """
+            , filter_files AS MATERIALIZED (
+                SELECT f.id, f.root_id, f.series_key, f.content_id, f.volume_hint, f.chapter_hint, member.library_key
+                FROM published_members member JOIN library_file_numbered f ON f.root_id = member.root_id AND f.series_key = member.series_key
+                WHERE f.content_id IS NOT NULL
+            """ + LibraryVisibility + """
+            ), filter_chapters AS MATERIALIZED (
+            """ + IndexedChapterRows("filter_files", "f.root_id, f.library_key, f.content_id", "1") + """
+            ), filter_labels AS MATERIALIZED (
+                SELECT root_id, library_key, volume, chapter FROM filter_chapters GROUP BY root_id, library_key, volume, chapter
+            ), filter_content AS MATERIALIZED (
+                SELECT files.root_id, files.library_key, files.content_id,
+                    MIN(files.volume_hint) AS volume, COUNT(DISTINCT files.volume_hint) = 1
+                        AND COUNT(files.volume_hint) = COUNT(*) AS has_volume,
+                    EXISTS (SELECT 1 FROM filter_chapters chapter WHERE chapter.root_id = files.root_id
+                        AND chapter.library_key = files.library_key AND chapter.content_id = files.content_id) AS mapped
+                FROM filter_files files GROUP BY files.root_id, files.library_key, files.content_id
+            ), filter_volumes AS (
+                SELECT DISTINCT file.root_id, file.library_key, file.volume_hint AS volume
+                FROM filter_files file WHERE file.volume_hint IS NOT NULL AND file.chapter_hint IS NULL
+                    AND NOT EXISTS (SELECT 1 FROM filter_chapters chapter WHERE chapter.root_id = file.root_id
+                        AND chapter.library_key = file.library_key AND chapter.content_id = file.content_id
+                        AND chapter.volume <> file.volume_hint)
+            ), filter_coverage AS (
+                SELECT candidate.*,
+                    (SELECT COUNT(*) FROM filter_labels label WHERE label.root_id = candidate.root_id
+                        AND label.library_key = candidate.series_key) AS available_chapters,
+                    (SELECT COUNT(DISTINCT chapter) FROM filter_labels label WHERE label.root_id = candidate.root_id
+                        AND label.library_key = candidate.series_key
+                        AND CAST(CAST(chapter AS INTEGER) AS TEXT) = chapter
+                        AND CAST(chapter AS INTEGER) BETWEEN 1 AND candidate.total_chapters) AS chapter_slots,
+                    (SELECT COUNT(*) FROM filter_volumes volume WHERE volume.root_id = candidate.root_id
+                        AND volume.library_key = candidate.series_key
+                        AND CAST(CAST(volume.volume AS INTEGER) AS TEXT) = volume.volume
+                        AND CAST(volume.volume AS INTEGER) BETWEEN 1 AND candidate.total_volumes) AS volume_slots,
+                    NOT EXISTS (SELECT 1 FROM filter_content content WHERE content.root_id = candidate.root_id
+                        AND content.library_key = candidate.series_key AND NOT content.mapped) AND NOT EXISTS (
+                            SELECT 1 FROM filter_labels label WHERE label.root_id = candidate.root_id AND label.library_key = candidate.series_key
+                            GROUP BY label.chapter HAVING COUNT(DISTINCT NULLIF(label.volume, '')) > 1
+                        ) AS all_chapters_mapped
+                FROM folder_series candidate
+            ), filter_metrics AS (
+                SELECT candidate.*, CASE
+                    WHEN total_chapters > 0 AND chapter_slots = total_chapters THEN 'complete'
+                    WHEN total_chapters > 0 AND chapter_slots > 0 AND all_chapters_mapped THEN 'missing'
+                    WHEN total_volumes > 0 AND volume_slots = total_volumes THEN 'complete'
+                    WHEN total_volumes > 0 AND volume_slots > 0 THEN 'missing'
+                    ELSE 'unknown' END AS availability
+            """ + (filter.NeedsPages ? """
+                , CASE WHEN total_chapters > 0 THEN (
+                    SELECT CASE WHEN COUNT(*) = COUNT(NULLIF(c.archive_page_count, 0)) AND (
+                        COUNT(*) = 1 OR (
+                            MIN(content.mapped) AND NOT EXISTS (
+                                SELECT 1 FROM filter_chapters label WHERE label.root_id = candidate.root_id
+                                    AND label.library_key = candidate.series_key
+                                GROUP BY label.chapter HAVING COUNT(DISTINCT label.content_id) > 1
+                            )
+                        ) OR (NOT MAX(content.mapped) AND MIN(content.has_volume) AND COUNT(DISTINCT content.volume) = COUNT(*))
+                    ) THEN 1.0 * SUM(c.archive_page_count) / total_chapters END
+                    FROM filter_content content JOIN library_content c ON c.id = content.content_id
+                    WHERE content.root_id = candidate.root_id AND content.library_key = candidate.series_key
+                ) END AS pages_per_chapter
+            """ : "") + """
+                FROM filter_coverage candidate
+            )
+            """;
+    }
+}

@@ -21,6 +21,12 @@ internal static class DuplicateEndpoints
                     ? Results.Ok(store.ReadDuplicateQueue(root, series.ToLowerInvariant(), kind, status, offset ?? 0, limit ?? 50))
                     : Results.BadRequest());
 
+        operations.MapGet("/duplicates/{root:guid}/series/{series}/group",
+            (Guid root, string series, string? kind, string? status, LibraryStore store) =>
+                LibraryEndpoints.IsSeriesKey(series) && ValidQueue(kind, status, null, null)
+                    ? Results.Ok(store.ReadDuplicateGroup(root, series.ToLowerInvariant(), kind, status).Select(ManagedFileOperations.FileView).ToArray())
+                    : Results.BadRequest());
+
         var decisions = operations.MapGroup("/duplicates/{root:guid}/series/{series}/decisions");
         decisions.MapGet("", (Guid root, string series, LibraryStore store) =>
             LibraryEndpoints.IsSeriesKey(series) && store.TryGetRoot(root, out _)

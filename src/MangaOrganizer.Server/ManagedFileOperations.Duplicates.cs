@@ -1,7 +1,7 @@
 namespace MangaOrganizer.Server;
 
 internal sealed record DuplicateFileView(Guid RootId, string FileId, string RelativePath, string FullPath, string Format,
-    long Size, string Sha256, string? Volume, bool VolumeArchive, IReadOnlyList<SeriesChapter> Chapters, bool HasCover, string? SeriesCoverKey);
+    long Size, string Sha256, string? Volume, bool VolumeArchive, IReadOnlyList<SeriesChapter> Chapters, bool HasCover, string? SeriesCoverKey, string? QuarantineBlock, string SeriesKey);
 internal sealed record DuplicateComparison(DuplicateFileView Candidate, string Kind, bool CanQuarantine, string Reason,
     IReadOnlyList<SeriesChapter> Shared, IReadOnlyList<SeriesChapter> SourceOnly, IReadOnlyList<SeriesChapter> CandidateOnly,
     bool CanQuarantineCandidate, string CandidateQuarantineReason);
@@ -167,7 +167,9 @@ internal sealed partial class ManagedFileOperations
         return matchingAssignments ? null : "The files have different volume, chapter, or format assignments. Review both paths and keep their coverage.";
     }
 
-    private static DuplicateFileView FileView(DuplicateFile file) => new(file.RootId, file.FileId, file.RelativePath,
+    internal static DuplicateFileView FileView(DuplicateFile file) => new(file.RootId, file.FileId, file.RelativePath,
         Path.Combine(file.RootPath, file.RelativePath), file.Format, file.Size, Convert.ToHexStringLower(file.Sha256),
-        file.VolumeHint, file.VolumeHint is not null && file.ChapterHint is null, file.Coverage, file.HasCover, file.SeriesCoverKey);
+        file.VolumeHint, file.VolumeHint is not null && file.ChapterHint is null, file.Coverage, file.HasCover, file.SeriesCoverKey,
+        !file.Managed ? "Enable managed file operations for this folder to quarantine the copy."
+            : file.State != "complete" ? "Complete a scan of this folder before quarantining a copy." : null, file.SeriesKey);
 }

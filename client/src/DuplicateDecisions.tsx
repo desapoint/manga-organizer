@@ -85,7 +85,7 @@ function DecisionDialog({ rootId, seriesKey, version, onSignedOut, onChanged, on
   }
 
   return <Modal wide title="Series review decisions" onClose={() => { if (!busy) onClose(); }}>
-    <p className="m-0 text-sm text-muted">Keep files marks a finding as reviewed. Defer review saves it for later. Both apply to all current candidates of that type in the series and leave their files in place. Use Compare file to preview quarantine for a verified copy.</p>
+    <p className="m-0 text-sm text-muted">Keep files marks a finding as reviewed. Defer review saves it for later. Both apply to all current candidates of that type in the series and leave their files in place. Use the file comparison to choose retained copies and preview quarantine.</p>
     {notice && <p role="status" className="m-0 text-sm text-positive">{notice}</p>}
     {error && <div className="action-row"><span role="alert" className="text-danger">{error}</span>
       {!summary && <Button variant="secondary" onClick={() => { setError(''); setRetry(value => value + 1); }}>Retry</Button>}
