@@ -162,18 +162,21 @@ export function Modal({ title, onClose, children, className = '', headerClassNam
   </dialog>;
 }
 
-export function SegmentedControl<Value extends string>({ label, value, options, onChange }: {
+export function SegmentedControl<Value extends string>({ label, value, options, onChange, compactOnNarrowScreens = false }: {
   label: string;
   value: Value;
   options: readonly { value: Value; label: string }[];
   onChange: (value: Value) => void;
+  compactOnNarrowScreens?: boolean;
 }) {
+  const padding = compactOnNarrowScreens ? 'min-w-11 px-1.5 min-[360px]:px-3' : 'px-3';
   return (
     <div role="group" aria-label={label} className="inline-flex w-fit flex-wrap gap-1 rounded-xl border border-line bg-field p-1">
       {options.map(option => (
         <button key={option.value} type="button" aria-pressed={value === option.value}
-          className="min-h-11 cursor-pointer rounded-lg border border-transparent bg-transparent px-3
-            text-sm font-semibold text-muted hover:bg-nav-hover aria-pressed:border-nav-line aria-pressed:bg-nav-active aria-pressed:text-ink"
+          className={`min-h-11 cursor-pointer rounded-lg border border-transparent bg-transparent
+            text-sm font-semibold text-muted hover:bg-nav-hover aria-pressed:border-nav-line aria-pressed:bg-nav-active
+            aria-pressed:text-ink ${padding}`}
           onClick={() => onChange(option.value)}>{option.label}</button>
       ))}
     </div>

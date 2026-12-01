@@ -7,7 +7,9 @@ import { Button } from './ui';
 export type MoreOption = { label: string; icon?: LucideIcon } &
   ({ href: string; onSelect?: never } | { href?: never; onSelect: () => void });
 
-export function MoreOptions({ label = 'More options', options }: { label?: string; options: MoreOption[] }) {
+export function MoreOptions({ label = 'More options', variant = 'ghost', options }: {
+  label?: string; variant?: 'ghost' | 'secondary'; options: MoreOption[];
+}) {
   const id = useId();
   const root = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -68,7 +70,7 @@ export function MoreOptions({ label = 'More options', options }: { label?: strin
   return <div ref={root} className="relative shrink-0" onBlur={event => {
     if (!event.currentTarget.contains(event.relatedTarget)) setOpen(false);
   }}>
-    <Button ref={trigger} variant="ghost" icon={EllipsisVertical} className="size-11 px-0 py-0"
+    <Button ref={trigger} variant={variant} icon={EllipsisVertical} className="size-11 px-0 py-0"
       aria-label={label} title={label} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined}
       onClick={() => setOpen(value => !value)} onKeyDown={event => {
         if (event.key === 'ArrowDown') { event.preventDefault(); setOpen(true); }
@@ -77,7 +79,10 @@ export function MoreOptions({ label = 'More options', options }: { label?: strin
       className="absolute end-0 top-full z-20 mt-1 grid max-h-[calc(100dvh-1.5rem)] w-max max-w-[calc(100vw-1.5rem)] gap-0.5 overflow-auto rounded-xl border border-control bg-elevated p-1.5 shadow-lg">
       {options.map(({ label: name, icon: Icon, href, onSelect }) => {
         const style = 'flex min-h-10 w-full cursor-pointer items-center gap-2 rounded-md border-0 bg-transparent p-2 text-start text-sm text-ink no-underline hover:bg-nav-hover';
-        const content = <>{Icon && <Icon aria-hidden="true" className="size-4 shrink-0 text-muted" />}<span>{name}</span></>;
+        const content = <>
+          <span className="min-w-0 flex-1 wrap-anywhere">{name}</span>
+          {Icon && <Icon aria-hidden="true" className="size-4 shrink-0 text-muted" />}
+        </>;
         return href ? <a key={name} role="menuitem" tabIndex={-1} href={href} className={style} onClick={close}>{content}</a> :
           <button key={name} type="button" role="menuitem" tabIndex={-1} className={style}
             onClick={() => { close(); onSelect?.(); }}>{content}</button>;

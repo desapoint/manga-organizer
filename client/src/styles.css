@@ -96,6 +96,37 @@
   dd { @apply mt-1 mb-0 wrap-anywhere; margin-inline-start: 0; }
 }
 
+.cover-density-slider {
+  appearance: none;
+  background: linear-gradient(to right, var(--color-accent) var(--cover-density-fill), var(--color-control) var(--cover-density-fill))
+    center / calc(100% - .875rem) .25rem no-repeat;
+}
+
+.cover-density-slider::-webkit-slider-thumb {
+  appearance: none;
+  box-sizing: border-box;
+  width: .875rem;
+  height: .875rem;
+  border: 2px solid var(--color-field);
+  border-radius: 50%;
+  background: var(--color-accent);
+  box-shadow: 0 0 0 1px var(--color-accent);
+}
+
+.cover-density-slider::-moz-range-thumb {
+  box-sizing: border-box;
+  width: .875rem;
+  height: .875rem;
+  border: 2px solid var(--color-field);
+  border-radius: 50%;
+  background: var(--color-accent);
+  box-shadow: 0 0 0 1px var(--color-accent);
+}
+
+@media (forced-colors: active) {
+  .cover-density-slider { appearance: auto; background: none; }
+}
+
 .select-list {
   --select-list-height: min(20rem, var(--radix-select-content-available-height));
   max-height: var(--select-list-height);

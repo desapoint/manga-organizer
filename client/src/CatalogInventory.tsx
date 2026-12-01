@@ -1,6 +1,7 @@
 import {
   ArrowDown, ArrowDownAZ, ArrowDownWideNarrow, ArrowDownZA, ArrowLeft, ArrowUp, ArrowUpNarrowWide, BookOpen, ChevronLeft,
-  ChevronRight, ChevronsLeft, ChevronsRight, Group, ImagePlus, Info, Library, ListChecks, ListMinus, ListOrdered, ListPlus, ListX, Split, X,
+  ChevronRight, ChevronsLeft, ChevronsRight, Copy, Folders, Group, ImagePlus, Info, Library, ListChecks, ListMinus,
+  ListOrdered, ListPlus, ListTree, ListX, Pencil, Search, Split, X,
 } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -747,13 +748,13 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
               {reading.pageIndex !== null ? 'Continue reading' : reading.hasFinishedFile ? 'Read next file' : 'Start reading'}
             </ActionLink>}
             <Button variant="secondary" icon={Info} onClick={() => setDialog('info')}>More info</Button>
-            <MoreOptions options={[
+            <MoreOptions variant="secondary" options={[
               ...(metadata ? [{ label: 'Change cover', icon: ImagePlus, onSelect: () => setDialog('cover-editor') }] : []),
-              { label: 'Edit metadata', onSelect: () => setDialog('metadata') },
-              { label: 'Find on AniList', onSelect: () => setDialog('anilist') },
-              { label: 'Chapter mappings', onSelect: () => setDialog('chapter-mappings') },
-              { label: 'Review duplicates in Tools', href: duplicateCoverageHref({ rootId, seriesKey }) },
-              { label: 'Compare folders in Tools', href: duplicateFoldersHref({ rootId, seriesKey }) },
+              { label: 'Edit metadata', icon: Pencil, onSelect: () => setDialog('metadata') },
+              { label: 'Find on AniList', icon: Search, onSelect: () => setDialog('anilist') },
+              { label: 'Chapter mappings', icon: ListTree, onSelect: () => setDialog('chapter-mappings') },
+              { label: 'Review duplicates in Tools', icon: Copy, href: duplicateCoverageHref({ rootId, seriesKey }) },
+              { label: 'Compare folders in Tools', icon: Folders, href: duplicateFoldersHref({ rootId, seriesKey }) },
             ]} />
           </div>}
           {reading?.pageIndex != null && <p className="m-0 text-sm text-muted wrap-anywhere">
@@ -1029,10 +1030,15 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
     <section className="grid min-w-0 gap-3" aria-labelledby="inventory-heading">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SectionHeader id="inventory-heading" title={intake ? 'Incoming inventory' : 'Inventory'} />
-        <SegmentedControl label="Inventory view" value={view} options={options}
-          onChange={view => { setView(view); setItem(null); }} />
+        <div className="ms-auto flex max-w-full items-center gap-2">
+          {coverView && <CoverDensity columns={coverColumns} visible={view === 'covers'}
+            onChange={setCoverColumns} onSignedOut={inventory.onSignedOut} />}
+          <div className="shrink-0">
+            <SegmentedControl label="Inventory view" value={view} options={options} compactOnNarrowScreens={coverView}
+              onChange={view => { setView(view); setItem(null); }} />
+          </div>
+        </div>
       </div>
-      {view === 'covers' && <CoverDensity columns={coverColumns} onChange={setCoverColumns} onSignedOut={inventory.onSignedOut} />}
       <div className="flex flex-wrap items-end gap-3">
         {intake && <Select label="Intake filter" className="w-62 max-w-full" value={intakeView} options={intakeViews} onChange={value => {
           setIntakeView(value);
