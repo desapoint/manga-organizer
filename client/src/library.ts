@@ -3,6 +3,14 @@ export type FolderKind = FolderRole | 'both';
 
 export const ROOTS_URL = '/api/library/roots';
 
+export const publicationStatuses = [
+  { value: 'FINISHED', label: 'Completed' },
+  { value: 'RELEASING', label: 'Currently releasing' },
+  { value: 'NOT_YET_RELEASED', label: 'Not yet released' },
+  { value: 'CANCELLED', label: 'Cancelled' },
+  { value: 'HIATUS', label: 'Hiatus' },
+] as const;
+
 export const scanLabels = {
   idle: 'Ready to scan.',
   queued: 'Scan queued.',

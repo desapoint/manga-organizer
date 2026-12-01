@@ -61,6 +61,7 @@ internal static class LibraryEndpoints
         library.MapGet("/{id:guid}/files", (Guid id, int? offset, int? limit, string? seriesKey, string? search, string? volume,
             string? view, bool? includeCoverage, bool? suggestCoverage, string[]? fileIds, string? sort, LibraryStore store, HttpContext context) =>
         {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
             if (!store.TryGetRoot(id, out _))
             {
                 return Results.NotFound();
@@ -69,7 +70,8 @@ internal static class LibraryEndpoints
                 (volume is not null && (seriesKey is null || !BookNumbers.IsNumber(volume))) ||
                 fileIds is { Length: > ManagedFileOperations.MaxBatchItems } ||
                 fileIds?.Any(file => file.Length != 32 || !file.All(char.IsAsciiHexDigit)) == true ||
-                (sort is not null && (view != "library" || sort is not ("path" or "path-desc" or "recent" or "oldest-modified" or "added" or "oldest-added"))))
+                (sort is not null && !(view == "library" && sort is ("path" or "path-desc" or "recent" or "oldest-modified" or "added" or "oldest-added")
+                    || LibraryStore.IsIntakeView(view) && sort is ("indexed" or "path" or "path-desc" or "recent" or "oldest-modified"))))
             {
                 return Results.BadRequest();
             }
@@ -80,7 +82,7 @@ internal static class LibraryEndpoints
             if (hasSeriesFilter && view != "library") return Results.BadRequest();
             return Results.Ok(store.ReadFiles(id, offset ?? 0, limit ?? 50, seriesKey?.ToLowerInvariant(), search?.Trim() ?? "",
                 volume is null ? null : BookNumbers.Canonical(volume), view, includeCoverage == true, suggestCoverage == true, fileIds, sort,
-                hasSeriesFilter ? relatedSeries : null, advanced));
+                hasSeriesFilter ? relatedSeries : null, advanced, owner));
         });
 
         library.MapGet("/{id:guid}/series/{key}/release-folders", (Guid id, string key, string? view, LibraryStore store) =>
@@ -90,6 +92,7 @@ internal static class LibraryEndpoints
 
         library.MapGet("/{id:guid}/series", (Guid id, int? offset, int? limit, string? search, string? sort, bool? coverOnly, string? seriesKey, string? view, LibraryStore store, HttpContext context) =>
         {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
             if (!store.TryGetRoot(id, out _))
             {
                 return Results.NotFound();
@@ -100,9 +103,10 @@ internal static class LibraryEndpoints
             return IsValidPage(offset, limit) && IsCatalogView(view) && filters is not null &&
                 LibraryFilters.TryParse(query, out var advanced) && (!advanced.Active || view == "library") &&
                 ((sort is null or "title" or "recent" or "files") || (view == "library" &&
-                    sort is "title-desc" or "oldest-modified" or "fewest" or "added" or "oldest-added")) &&
+                    sort is "title-desc" or "oldest-modified" or "fewest" or "added" or "oldest-added") ||
+                    (LibraryStore.IsIntakeView(view) && sort == "indexed")) &&
                 (seriesKey is null || IsSeriesKey(seriesKey))
-                ? Results.Ok(store.ReadSeries(id, offset ?? 0, limit ?? 50, filters, sort, seriesKey?.ToLowerInvariant(), view: view, advanced: advanced))
+                ? Results.Ok(store.ReadSeries(id, offset ?? 0, limit ?? 50, filters, sort, seriesKey?.ToLowerInvariant(), view: view, advanced: advanced, owner: owner))
                 : Results.BadRequest();
         });
 
@@ -179,8 +183,7 @@ internal static class LibraryEndpoints
     internal static bool IsValidPage(int? offset, int? limit) => offset is not < 0 && limit is not (< 1 or > 100);
     internal static bool IsSeriesKey(string value) => value.Length == 64 && value.All(char.IsAsciiHexDigit);
     internal static bool IsFileId(string value) => value.Length == 32 && value.All(char.IsAsciiHexDigit);
-    private static bool IsCatalogView(string? view) =>
-        view is null or "all" or "library" or "attention" or "unassociated" or "association" or "series" or "metadata" or "cover" or "close" or "ready" or "transfer-blocked";
+    private static bool IsCatalogView(string? view) => view is null or "library" or "unassociated" || LibraryStore.IsIntakeView(view);
 
     private static IResult SeriesCoverResult(HttpContext context, SeriesCoverPicture cover)
     {

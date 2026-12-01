@@ -113,7 +113,8 @@ internal sealed partial class LibraryStore
     }
 
     public CatalogPage<CatalogEntry> ReadFiles(Guid id, int offset, int limit, string? seriesKey, string search, string? volume, string? view,
-        bool includeCoverage = false, bool suggestCoverage = false, string[]? fileIds = null, string? sort = null, SeriesFilters? relatedSeries = null, LibraryFilters? advanced = null)
+        bool includeCoverage = false, bool suggestCoverage = false, string[]? fileIds = null, string? sort = null, SeriesFilters? relatedSeries = null,
+        LibraryFilters? advanced = null, Guid? owner = null)
     {
         includeCoverage |= suggestCoverage;
         using var database = OpenCoverDatabase();
@@ -150,7 +151,7 @@ internal sealed partial class LibraryStore
             var candidate = SeriesFilterCandidates(advanced);
             var filters = SeriesQuery("library") + SeriesCoverageFilter(advanced) +
                 ", filtered_series AS (SELECT candidate.root_id, candidate.series_key FROM " + candidate + " candidate WHERE "
-                + SeriesTagFilter + BindAdvancedFilter(command, advanced) + ") ";
+                + SeriesTagFilter + BindAdvancedFilter(command, advanced, owner) + ") ";
             volumeCoverage = filters + (volumeCoverage.Length == 0 ? "" : ", " + volumeCoverage["WITH ".Length..]);
             scope += """
                  AND EXISTS (SELECT 1 FROM published_members member JOIN filtered_series matched
@@ -183,6 +184,7 @@ internal sealed partial class LibraryStore
             "oldest-modified" => "f.modified_at, f.relative_path",
             "added" => LibraryAddedAt + " DESC, f.relative_path",
             "oldest-added" => "(" + LibraryAddedAt + ") IS NULL, " + LibraryAddedAt + ", f.relative_path",
+            "indexed" => "(SELECT arrival.indexed_at FROM library_file arrival WHERE arrival.id = f.id) DESC, f.modified_at DESC, f.relative_path",
             _ => "f.relative_path",
         };
         command.CommandText = volumeCoverage + """
@@ -402,16 +404,18 @@ internal sealed partial class LibraryStore
                     HAVING COUNT(DISTINCT s.volume_hint) = 1 AND COUNT(DISTINCT h.detected_chapters) = 1
                     ON CONFLICT(content_id) DO NOTHING;
                 INSERT INTO library_file(root_id, relative_path, extension, size, modified_at, content_id, series_key,
-                    series_title, volume_hint, chapter_hint, scan_stamp, scan_chapters, scan_chapter_source)
+                    series_title, volume_hint, chapter_hint, scan_stamp, scan_chapters, scan_chapter_source, indexed_at)
                     SELECT $id, s.relative_path, s.extension, s.size, s.modified_at, c.id, s.series_key, s.series_title,
-                        s.volume_hint, s.chapter_hint, h.stamp, h.detected_chapters, h.chapter_source
+                        s.volume_hint, s.chapter_hint, h.stamp, h.detected_chapters, h.chapter_source, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
                     FROM scan_file s LEFT JOIN scan_hash h ON h.relative_path = s.relative_path
                     LEFT JOIN library_content c ON c.sha256 = h.sha256 WHERE 1
                     ON CONFLICT(root_id, relative_path) DO UPDATE SET
                         extension = excluded.extension, size = excluded.size, modified_at = excluded.modified_at,
                         content_id = excluded.content_id, series_key = excluded.series_key, series_title = excluded.series_title,
                         volume_hint = excluded.volume_hint, chapter_hint = excluded.chapter_hint, scan_stamp = excluded.scan_stamp,
-                        scan_chapters = excluded.scan_chapters, scan_chapter_source = excluded.scan_chapter_source
+                        scan_chapters = excluded.scan_chapters, scan_chapter_source = excluded.scan_chapter_source,
+                        indexed_at = CASE WHEN library_file.content_id <> excluded.content_id
+                            THEN excluded.indexed_at ELSE library_file.indexed_at END
                     WHERE (library_file.extension, library_file.size, library_file.modified_at, library_file.content_id,
                            library_file.series_key, library_file.series_title, library_file.volume_hint, library_file.chapter_hint,
                            library_file.scan_stamp, library_file.scan_chapters, library_file.scan_chapter_source)

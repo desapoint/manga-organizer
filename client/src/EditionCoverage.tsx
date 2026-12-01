@@ -144,9 +144,17 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, ...tool
     <ul aria-label="Series volumes" role="list" className="m-0 list-none divide-y divide-line p-0">
       {volumes.slice(0, limit).map(volume => {
         const reading = readings.get(volume);
+        const coverage = details.volumeCoverage[volume];
+        const chapterCount = coverage?.chapterCount;
+        const pages = reading?.pageCount ?? coverage?.pageCount;
         return <li key={volume} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
           <div className="grid min-w-0"><strong>Volume {volume}</strong>
-            {reading?.pageCount != null && <span className="text-sm text-muted">{pageProgressLabel(reading.pageCount, reading.pagesRead)}</span>}
+            {(chapterCount != null || pages != null) && <span className="text-sm text-muted">
+              {[
+                chapterCount == null ? '' : `${chapterCount.toLocaleString()} ${chapterCount === 1 ? 'chapter' : 'chapters'}`,
+                pages == null ? '' : pageProgressLabel(pages, reading?.pagesRead),
+              ].filter(Boolean).join(' · ')}
+            </span>}
             {details.volumeTitles[volume] && <span className="wrap-anywhere text-sm text-muted">{details.volumeTitles[volume]}</span>}
           </div>
           <div className="action-row">

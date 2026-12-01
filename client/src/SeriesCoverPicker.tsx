@@ -32,6 +32,19 @@ const card = 'grid min-w-0 auto-rows-min content-start justify-items-center gap-
 
 export const seriesCoverUrl = (rootId: string, seriesKey: string) => `${ROOTS_URL}/${rootId}/series/${seriesKey}`;
 
+export function saveSeriesCoverPreference(url: string, choice: CoverChoice, token: string, published = false) {
+  const headers = { 'X-CSRF-Token': token };
+  return fetch(url + '/cover-preference?published=' + published, choice.kind === 'automatic'
+    ? { method: 'DELETE', headers }
+    : {
+        method: 'PUT',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify(choice.kind === 'anilist'
+          ? { useProvider: true, providerId: choice.providerId }
+          : { candidateId: choice.candidateId }),
+      });
+}
+
 export function coverForMatch(draft: CoverChoice | undefined, providerId: number | null | undefined) {
   return draft?.kind === 'anilist' && draft.providerId !== providerId ? undefined : draft;
 }
@@ -126,16 +139,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
     setError('');
     setNotice('');
     try {
-      const headers = { 'X-CSRF-Token': await getCsrfToken() };
-      const response = await fetch(url + '/cover-preference' + scope, selection.kind === 'automatic'
-        ? { method: 'DELETE', headers }
-        : {
-            method: 'PUT',
-            headers: { ...headers, 'Content-Type': 'application/json' },
-            body: JSON.stringify(selection.kind === 'anilist'
-              ? { useProvider: true, providerId: selection.providerId }
-              : { candidateId: selection.candidateId }),
-          });
+      const response = await saveSeriesCoverPreference(url, selection, await getCsrfToken(), published);
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {
         const failure = await response.json().catch(() => null) as { message?: string } | null;

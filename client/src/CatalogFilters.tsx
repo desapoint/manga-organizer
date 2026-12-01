@@ -3,7 +3,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { TagRulesFields, useTagNames } from './CollectionControls';
 import type { TagRules } from './CollectionControls';
-import { ROOTS_URL } from './library';
+import { publicationStatuses, ROOTS_URL } from './library';
 import { Select } from './Select';
 import { Button, FormGroup, Modal } from './ui';
 
@@ -14,24 +14,33 @@ const ranges = [
 ] as const;
 type Boundary = typeof ranges[number]['min' | 'max'];
 type Availability = 'all' | 'complete' | 'missing' | 'unknown';
-export type CatalogFilterValues = TagRules & { coverOnly: boolean; availability: Availability } & Record<Boundary, string>;
+const publicationOptions = [{ value: 'all', label: 'Any status' }, ...publicationStatuses] as const;
+export const readingOptions = [{ value: 'all', label: 'All series' }, { value: 'started', label: 'Started' },
+  { value: 'not-started', label: 'Not started' }] as const;
+export type ReadingStatus = typeof readingOptions[number]['value'];
+export type CatalogFilterValues = TagRules & {
+  coverOnly: boolean; availability: Availability; publicationStatus: typeof publicationOptions[number]['value'];
+} & Record<Boundary, string>;
 export const defaultCatalogFilters: CatalogFilterValues = {
-  includeTags: [], excludeTags: [], coverOnly: false, availability: 'all',
+  includeTags: [], excludeTags: [], coverOnly: false, availability: 'all', publicationStatus: 'all',
   minTotalChapters: '', maxTotalChapters: '', minAvailableChapters: '', maxAvailableChapters: '',
   minPagesPerChapter: '', maxPagesPerChapter: '',
 };
 
 export function filterCounts(filters: CatalogFilterValues) {
-  const coverage = Number(filters.availability !== 'all') + ranges.filter(range => !!(filters[range.min] || filters[range.max])).length;
-  return { coverage, total: coverage + Number(filters.coverOnly) + filters.includeTags.length + filters.excludeTags.length };
+  const advanced = Number(filters.availability !== 'all') + Number(filters.publicationStatus !== 'all') +
+    ranges.filter(range => !!(filters[range.min] || filters[range.max])).length;
+  return { advanced, total: advanced + Number(filters.coverOnly) + filters.includeTags.length + filters.excludeTags.length };
 }
 
-export function catalogFilterQuery(filters: CatalogFilterValues, library: boolean) {
+export function catalogFilterQuery(filters: CatalogFilterValues, library: boolean, reading: ReadingStatus = 'all') {
   const query = new URLSearchParams();
   if (filters.coverOnly) query.set('coverOnly', 'true');
   filters.includeTags.forEach(tag => query.append('includeTag', tag));
   filters.excludeTags.forEach(tag => query.append('excludeTag', tag));
   if (library) {
+    if (reading !== 'all') query.set('reading', reading);
+    if (filters.publicationStatus !== 'all') query.set('publicationStatus', filters.publicationStatus);
     if (filters.availability !== 'all') query.set('availability', filters.availability);
     for (const range of ranges) {
       if (filters[range.min] !== '') query.set(range.min, filters[range.min]);
@@ -87,6 +96,8 @@ function FiltersDialog({ rootId, version, onSignedOut, library, filters, onChang
         </label>
       </FormGroup>
       {library && <div className="grid min-w-0 gap-3">
+        <Select label="Publication status" value={draft.publicationStatus} options={publicationOptions}
+          onChange={publicationStatus => setDraft(current => ({ ...current, publicationStatus }))} />
         <Select label="File availability" value={draft.availability}
           options={[{ value: 'all', label: 'All series' }, { value: 'complete', label: 'Complete' },
             { value: 'missing', label: 'Missing files' }, { value: 'unknown', label: 'Unknown' }]}

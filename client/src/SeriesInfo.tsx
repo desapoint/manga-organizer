@@ -5,7 +5,7 @@ import { AniListComparison } from './AniListComparison';
 import { ChapterMappingEditor } from './ChapterMappingEditor';
 import type { ComparisonFile } from './AniListComparison';
 import { getCsrfToken } from './api';
-import { linkedSeriesAction, ROOTS_URL } from './library';
+import { linkedSeriesAction, publicationStatuses, ROOTS_URL } from './library';
 import { MultiValueField } from './MultiValueField';
 import { Select } from './Select';
 import { ProviderCoverPreview } from './SeriesCover';
@@ -60,6 +60,7 @@ export type Details = {
   volumeTitles: Record<string, string>;
   readableVolumes: string[];
   volumeReading: { volume: string; contentId: string; releaseCount: number; pageCount?: number; pagesRead?: number }[];
+  volumeCoverage: Record<string, { chapterCount: number; pageCount?: number }>;
   chapters: { volume: string | null; chapter: string; contentId: string | null; readableFiles: number; completed: boolean;
     preferredContentId?: string; missing?: boolean; title?: string; mapped?: boolean; pageCount?: number; pagesRead?: number;
     fromVolumeArchive?: boolean }[];
@@ -68,13 +69,9 @@ export type Details = {
 
 const kinds = [{ value: 'manga', label: 'Manga' }, { value: 'doujin', label: 'Doujin' }] as const;
 const unsetStatus = '__unset';
-const publicationStatuses = [
+const metadataStatuses = [
   { value: unsetStatus, label: 'Unknown' },
-  { value: 'FINISHED', label: 'Finished' },
-  { value: 'RELEASING', label: 'Releasing' },
-  { value: 'NOT_YET_RELEASED', label: 'Not yet released' },
-  { value: 'CANCELLED', label: 'Cancelled' },
-  { value: 'HIATUS', label: 'Hiatus' },
+  ...publicationStatuses,
 ];
 
 function alternateTitles(metadata: Metadata | null) {
@@ -190,8 +187,8 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
     draftLink && !removeMatch && draftLink.providerId !== linked?.providerId ? 'AniList link will be saved' :
     linked && !removeMatch ? 'Linked to AniList' :
     suggestion && !removeMatch ? 'Suggested AniList match · Unlinked' : 'Unlinked from AniList';
-  const statuses = fields.status && !publicationStatuses.some(option => option.value === fields.status)
-    ? [...publicationStatuses, { value: fields.status, label: fields.status }] : publicationStatuses;
+  const statuses = fields.status && !metadataStatuses.some(option => option.value === fields.status)
+    ? [...metadataStatuses, { value: fields.status, label: fields.status }] : metadataStatuses;
 
   function openSearch() {
     const unchanged = fields.title === (metadata?.title ?? title);
