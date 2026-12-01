@@ -1,7 +1,7 @@
 import { BookOpen, Search, X } from 'lucide-react';
 import { createContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
-import type { ComponentProps, ReactNode } from 'react';
+import type { ComponentProps, MouseEvent, ReactNode } from 'react';
 import type { ScanState } from './library';
 import { ToastAnchor } from './Toast';
 
@@ -89,11 +89,12 @@ export function FormGroup({ label, children, className = '', contentClassName = 
 
 export const ModalPortalContext = createContext<HTMLElement | null>(null);
 
-export function Modal({ title, onClose, children, className = '', headerClassName = '', wide = false }: {
-  title: string; onClose: () => void; children: ReactNode; className?: string; headerClassName?: string; wide?: boolean;
+export function Modal({ title, onClose, children, className = '', headerClassName = '', wide = false, dismissOnBackdrop = false }: {
+  title: string; onClose: () => void; children: ReactNode; className?: string; headerClassName?: string; wide?: boolean; dismissOnBackdrop?: boolean;
 }) {
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
+  const pointerStartedOutside = useRef(false);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
 
   useLayoutEffect(() => {
@@ -106,11 +107,23 @@ export function Modal({ title, onClose, children, className = '', headerClassNam
     };
   }, []);
 
-  return <dialog ref={dialog} aria-labelledby={id} onCancel={event => {
-    event.preventDefault();
-    event.stopPropagation();
-    onClose();
-  }}
+  function isBackdrop(event: MouseEvent<HTMLDialogElement>) {
+    if (event.target !== event.currentTarget) return false;
+    const { left, right, top, bottom } = event.currentTarget.getBoundingClientRect();
+    return event.clientX < left || event.clientX >= right || event.clientY < top || event.clientY >= bottom;
+  }
+
+  return <dialog ref={dialog} aria-labelledby={id}
+    onPointerDown={dismissOnBackdrop ? event => { pointerStartedOutside.current = isBackdrop(event); } : undefined}
+    onClick={dismissOnBackdrop ? event => {
+      if (pointerStartedOutside.current && isBackdrop(event)) onClose();
+      pointerStartedOutside.current = false;
+    } : undefined}
+    onCancel={event => {
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    }}
     className={`m-auto ${wide ? 'w-[min(64rem,calc(100%-2rem))]' : 'w-[min(36rem,calc(100%-2rem))]'} max-h-[calc(100dvh-2rem)] overflow-auto rounded-xl border border-line bg-panel p-4 text-ink backdrop:bg-black/70 sm:p-5 ${className}`}>
     <div className={`mb-4 flex items-center justify-between gap-3 ${headerClassName}`}>
       <SectionHeader id={id} title={title} />

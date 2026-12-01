@@ -43,7 +43,7 @@ export function SeriesCover({ seriesKey, ...props }: SeriesCoverProps) {
 export function SeriesCoverDialog({ title, onClose, wide, ...artwork }: Omit<SeriesCoverProps, 'className'> & {
   title: string; onClose: () => void; wide?: boolean;
 }) {
-  return <Modal title={title} onClose={onClose} wide={wide}>
+  return <Modal title={title} onClose={onClose} wide={wide} dismissOnBackdrop>
     <SeriesCover {...artwork} highResolution className={enlargedCover} />
   </Modal>;
 }
@@ -57,7 +57,7 @@ export function FileCover({ fileId, available, seriesCoverKey, ...props }: FileC
 export function FileCoverDialog({ title, onClose, ...artwork }: Omit<FileCoverProps, 'className'> & {
   title: string; onClose: () => void;
 }) {
-  return <Modal title={`${title} cover`} onClose={onClose}>
+  return <Modal title={`${title} cover`} onClose={onClose} dismissOnBackdrop>
     <FileCover {...artwork} className={enlargedCover} />
   </Modal>;
 }
@@ -75,7 +75,7 @@ export function CoverPreview({ src, largeSrc, title, className, source }: {
 
   return <>
     <CoverZoomButton label={`Enlarge ${source ? source + ' ' : ''}cover for ${title}`} onClick={() => setOpen(true)}>{image}</CoverZoomButton>
-    {open && <Modal title={`${title} · ${source ? source + ' ' : ''}cover`} wide onClose={() => setOpen(false)}>
+    {open && <Modal title={`${title} · ${source ? source + ' ' : ''}cover`} wide dismissOnBackdrop onClose={() => setOpen(false)}>
       <CoverImage src={largeSrc ?? src} fallbackSrc={src} className={enlargedCover} />
     </Modal>}
   </>;
