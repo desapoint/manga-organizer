@@ -72,6 +72,27 @@ internal static class MetadataEndpoints
                 return Results.Json(new { message = error.Message }, statusCode: StatusCodes.Status502BadGateway);
             }
         });
+        series.MapPost("/metadata/anilist/refresh-progress", async (Guid root, string seriesKey, bool? published,
+            AniListProgressSync sync, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+            if (!LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.NotFound();
+            try
+            {
+                var result = await sync.Refresh(root, seriesKey.ToLowerInvariant(), published == true, cancellationToken);
+                return result switch
+                {
+                    AniListProgressSyncResult.Refreshed => Results.NoContent(),
+                    AniListProgressSyncResult.Unlinked => Results.NotFound(new { message = "This series has no linked AniList entry." }),
+                    AniListProgressSyncResult.EntryMissing => Results.NotFound(new { message = "AniList did not return the linked entry." }),
+                    _ => Results.Conflict(new { message = "The series or its AniList link changed. Reload and try again." }),
+                };
+            }
+            catch (MetadataLookupException error)
+            {
+                return Results.Json(new { message = error.Message }, statusCode: StatusCodes.Status502BadGateway);
+            }
+        });
         series.MapPut("/metadata", async (Guid root, string seriesKey, bool? published, MetadataChange change, LibraryStore store,
             MetadataAgent agent, HttpContext context, IAntiforgery antiforgery, CancellationToken cancellationToken) =>
         {

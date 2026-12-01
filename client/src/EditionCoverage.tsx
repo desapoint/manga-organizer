@@ -6,7 +6,7 @@ import { PageControls, useInventoryPage } from './CatalogInventory';
 import { pageCountLabel, seriesReaderHref } from './library';
 import { MoreOptions } from './MoreOptions';
 import type { Details } from './SeriesInfo';
-import { ActionLink, Button, FormGroup, Modal, ModalFooter, SectionHeader } from './ui';
+import { ActionLink, Button, FormGroup, Modal, ModalFooter, ProgressBar, SectionHeader } from './ui';
 
 type Chapter = Details['chapters'][number];
 type Release = { contentId: string; relativePath: string; format: string; pageIndex: number | null; pageCount: number | null;
@@ -403,7 +403,7 @@ export function EditionCoverage({ url, version, onSignedOut, onChange, onBrowse,
     </div>}
     {selected && <div className="grid gap-2 rounded-lg border border-line bg-inset p-3">
       <strong>{selected.edition} · Volume {selected.volume}</strong>
-      <progress className="h-2 w-full accent-accent" value={selected.available.length} max={selected.chapters.length}
+      <ProgressBar value={selected.available.length} max={selected.chapters.length}
         aria-label="Verified chapter coverage" />
       <p className="m-0 text-sm text-muted">{selected.available.length} of {selected.chapters.length} verified chapters indexed</p>
       <details>

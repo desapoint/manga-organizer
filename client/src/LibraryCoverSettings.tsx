@@ -1,4 +1,4 @@
-import { Check, Eye, LayoutGrid } from 'lucide-react';
+import { Check, Eye, Hourglass, LayoutGrid } from 'lucide-react';
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
 import type { CSSProperties } from 'react';
 import { getCsrfToken } from './api';
@@ -87,20 +87,24 @@ export function CoverDensity({ columns, visible, onChange, onSignedOut }: {
   </div>;
 }
 
-export type CoverReading = { status: 'unstarted' | 'reading' | 'completed'; unit: 'volumes' | 'chapters' | null; read: number; total: number };
+export const readingBadges = {
+  reading: { label: 'Reading', Icon: Eye },
+  completed: { label: 'Completed', Icon: Check },
+  waiting: { label: 'Waiting for new releases', Icon: Hourglass },
+};
+
+export type CoverReading = { status: 'unstarted' | keyof typeof readingBadges; unit: 'volumes' | 'chapters' | null; read: number; total: number };
 
 export function CoverReadingOverlay({ reading }: { reading: CoverReading }) {
   const [hoverX, setHoverX] = useState<number | null>(null);
-  const completed = reading.status === 'completed';
-  const Icon = completed ? Check : Eye;
-  const label = completed ? 'Completed' : 'Reading';
+  const badge = reading.status === 'unstarted' ? null : readingBadges[reading.status];
   const unit = reading.total === 1 ? reading.unit?.slice(0, -1) : reading.unit;
   const count = `${reading.read}/${reading.total} ${unit}`;
   return <>
-    {reading.status !== 'unstarted' && <span role="img" aria-label={label}
-      className="pointer-events-none absolute inset-e-0 top-0 size-10 rounded-tr-lg bg-accent text-accent-ink
-        [clip-path:polygon(0_0,100%_0,100%_100%)]">
-      <Icon aria-hidden="true" className="absolute inset-e-0.5 top-0.5 size-4" />
+    {badge && <span role="img" aria-label={badge.label} title={badge.label}
+      className={`absolute inset-e-0 top-0 size-10 rounded-tr-lg [clip-path:polygon(0_0,100%_0,100%_100%)]
+        ${reading.status === 'waiting' ? 'bg-warning text-canvas' : 'bg-accent text-accent-ink'}`}>
+      <badge.Icon aria-hidden="true" className="absolute inset-e-0.5 top-0.5 size-4" />
     </span>}
     {!!reading.unit && reading.total > 0 && <div role="progressbar" aria-label="Reading progress"
       aria-valuemin={0} aria-valuemax={reading.total} aria-valuenow={reading.read} aria-valuetext={count}

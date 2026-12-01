@@ -162,12 +162,14 @@ internal sealed partial class LibraryStore
                 """ : " AND " + TitleMatch("candidate") + " AND " + collectionMatch);
         var includeMatches = IsIntakeView(view);
         var query = SeriesQuery(view, review: includeMatches, sort: sort) + SeriesCoverageFilter(advanced);
-        command.CommandText = query + " SELECT COUNT(*)" + filter;
         command.Parameters.AddWithValue("$id", (object?)id ?? DBNull.Value);
         command.Parameters.AddWithValue("$seriesKey", (object?)seriesKey ?? DBNull.Value);
         command.Parameters.AddWithValue("$search", filters.Search);
         BindTagFilter(command, filters);
         command.Parameters.AddWithValue("$collection", (object?)manualCollection ?? DBNull.Value);
+        var matchingProgress = BindCoverReadingFilter(command, query, filter, advanced?.Reading, owner);
+        if (matchingProgress is not null) filter += CoverReadingFilter;
+        command.CommandText = query + " SELECT COUNT(*)" + filter;
         var total = (long)command.ExecuteScalar()!;
         var lookupQueued = false;
         if (view == "close")
@@ -197,12 +199,7 @@ internal sealed partial class LibraryStore
                 alternate_titles, summary_markup, has_local_cover, local_cover_id
             """;
         includeReading = includeReading && published && owner.HasValue;
-        var readingFields = includeReading ? $$"""
-            , total_chapters, total_volumes, {{SeriesStarted}},
-            (SELECT json_group_array(member.series_key ORDER BY member.series_key)
-                FROM published_members member
-                WHERE member.root_id = candidate.root_id AND member.library_key = candidate.series_key)
-            """ : "";
+        var readingFields = includeReading ? ", " + CoverReadingFields : "";
         if (includeReading && !command.Parameters.Contains("$readingOwner"))
             command.Parameters.AddWithValue("$readingOwner", owner!.Value);
         command.CommandText = query + " SELECT root_id, series_key, title, file_count, suggested, has_cover, has_metadata"
@@ -212,7 +209,7 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
         var items = new List<CatalogSeries>(limit);
-        var coverGroups = new List<(int Chapters, int Volumes, bool Started, string Keys)>();
+        var coverGroups = new List<CoverReadingGroup>();
         using var rows = command.ExecuteReader();
         while (rows.Read())
         {
@@ -232,8 +229,7 @@ internal sealed partial class LibraryStore
                 published ? ReadText(rows, 7) : null, lookupTitle,
                 includeMatches ? JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(20)) ?? [] : null,
                 includeMatches && rows.GetBoolean(23), includeMatches ? ReadText(rows, 24) : null));
-            if (includeReading)
-                coverGroups.Add((ReadInt(rows, 8) ?? 0, ReadInt(rows, 9) ?? 0, rows.GetBoolean(10), rows.GetString(11)));
+            if (includeReading) coverGroups.Add(ReadCoverReadingGroup(rows, 8));
         }
         rows.Close();
 
@@ -241,15 +237,10 @@ internal sealed partial class LibraryStore
         {
             var item = items[index];
             var group = coverGroups[index];
-            using var progress = database.CreateCommand();
-            progress.Transaction = transaction;
-            progress.Parameters.AddWithValue("$root", item.RootId);
-            progress.Parameters.AddWithValue("$series", item.Key);
-            progress.Parameters.AddWithValue("$seriesKeys", group.Keys);
-            progress.Parameters.AddWithValue("$owner", owner!.Value);
             items[index] = item with
             {
-                ReadingProgress = ReadCoverProgress(progress, item.RootId, group.Chapters, group.Volumes, group.Started),
+                ReadingProgress = matchingProgress is not null ? matchingProgress[(item.RootId, item.Key)]
+                    : ReadCoverProgress(command, group, owner!.Value),
             };
         }
 

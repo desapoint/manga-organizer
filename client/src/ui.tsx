@@ -79,6 +79,12 @@ export function SectionHeader({ id, title }: { id?: string; title: string }) {
   return <h2 id={id} className="m-0 text-lg font-semibold tracking-tight">{title}</h2>;
 }
 
+export function ProgressBar({ variant = 'solid', animated = false, className = '', ...props }:
+  ComponentProps<'progress'> & { variant?: 'solid' | 'striped'; animated?: boolean }) {
+  return <progress {...props} className={`progress-bar ${variant === 'striped' ? 'progress-bar-striped' : ''} ${className}`}
+    data-animated={animated} />;
+}
+
 export function StickyActionBar({ label, children, trailing }: { label: string; children: ReactNode; trailing?: ReactNode }) {
   return <div role="group" aria-label={label}
     className="surface sticky top-[env(safe-area-inset-top)] z-10 flex flex-wrap items-center justify-between gap-2 p-2 shadow-sm">

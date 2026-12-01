@@ -282,19 +282,19 @@
     border-radius: inherit;
     background-color: var(--color-accent);
   }
-  .scan-progress-bar::-webkit-progress-value {
+  .progress-bar-striped::-webkit-progress-value {
     background-image: repeating-linear-gradient(135deg, transparent 0 8px, rgb(0 0 0 / 13%) 8px 16px);
   }
-  .scan-progress-bar::-moz-progress-bar {
+  .progress-bar-striped::-moz-progress-bar {
     background-image: repeating-linear-gradient(135deg, transparent 0 8px, rgb(0 0 0 / 13%) 8px 16px);
   }
-  .scan-progress-bar:indeterminate {
+  .progress-bar-striped:indeterminate {
     background-image: repeating-linear-gradient(135deg, transparent 0 8px, var(--color-line) 8px 16px);
   }
   @media (prefers-reduced-motion: no-preference) {
-    .scan-progress-bar[data-animated=true]:indeterminate { animation: scan-stripes .85s linear infinite; }
-    .scan-progress-bar[data-animated=true]::-webkit-progress-value { animation: scan-stripes .85s linear infinite; }
-    .scan-progress-bar[data-animated=true]::-moz-progress-bar { animation: scan-stripes .85s linear infinite; }
+    .progress-bar-striped[data-animated=true]:indeterminate { animation: scan-stripes .85s linear infinite; }
+    .progress-bar-striped[data-animated=true]::-webkit-progress-value { animation: scan-stripes .85s linear infinite; }
+    .progress-bar-striped[data-animated=true]::-moz-progress-bar { animation: scan-stripes .85s linear infinite; }
   }
 }
 

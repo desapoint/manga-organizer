@@ -25,6 +25,7 @@ internal sealed record AniListDetails(string? CoverUrl, string? Format, string? 
     string[] Genres, SeriesTag[] Tags, AniListCredit[] Credits,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CoverLargeUrl = null);
 internal sealed record AniListCredit(string Name, string? Role);
+internal sealed record AniListReleaseProgress(int ProviderId, string? Status, int? TotalChapters, int? TotalVolumes);
 
 internal sealed class MetadataLookupException(string message, DateTimeOffset? retryAt = null) : Exception(message)
 {
@@ -83,6 +84,14 @@ internal sealed partial class MetadataAgent : IDisposable
         var query = "query($id:Int!){Media(id:$id,type:MANGA){" + MediaFields + "}}";
         var data = await Request(query, new { id }, cancellationToken);
         return data?.Media is { } media ? ToMatch(media) : null;
+    }
+
+    public async Task<AniListReleaseProgress?> ReadReleaseProgress(int id, CancellationToken cancellationToken)
+    {
+        const string query = "query($id:Int!){Media(id:$id,type:MANGA){id status chapters volumes}}";
+        var data = await Request(query, new { id }, cancellationToken);
+        return data?.Media is { } media && media.Id == id
+            ? new(id, Truncate(media.Status, 40), ValidTotal(media.Chapters), ValidTotal(media.Volumes)) : null;
     }
 
     public void Dispose()
