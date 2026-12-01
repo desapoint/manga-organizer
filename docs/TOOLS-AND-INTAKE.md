@@ -104,6 +104,8 @@ Import opens to **Pending import**, newest indexed first in both Series and File
 
 Use **Reading status** in Library to find started or unstarted series. A saved reader position or a chapter marked read counts as started. The Files view shows files from matching series.
 
+Type in **Include tags** or **Exclude tags** to find saved tags. The first match is highlighted as you type. Use Up and Down to move through matches and Enter to add the highlighted tag. Adding a tag clears the search field.
+
 Use the **Filters** icon in Library to combine include and exclude tags, artwork, publication status, chapter counts, or availability. Publication status uses the saved metadata, including AniList's completed, currently releasing, not yet released, cancelled, and hiatus statuses. Use a minimum, maximum, or both for released chapters, indexed chapters, and indexed pages per released chapter. Complete and missing are based on known chapter or volume totals and indexed coverage. Results with insufficient evidence remain unknown. The pages filter uses image entries indexed during scans and counts byte-identical files once. It leaves out series whose page totals cannot be calculated without counting overlapping releases. Run a Quick scan to index page counts for older archives.
 
 Multi-chapter fields accept whole-number ranges such as `1-5` in file coverage and verified edition volumes. Separate entries with commas or newlines and enter decimal chapters, named extras, and parts individually.
