@@ -5,7 +5,7 @@ import { getCsrfToken } from './api';
 import { PageControls, useInventoryPage } from './CatalogInventory';
 import { pageCountLabel, seriesReaderHref } from './library';
 import type { Details } from './SeriesInfo';
-import { ActionLink, Button, Modal, SectionHeader } from './ui';
+import { ActionLink, Button, FormGroup, Modal, SectionHeader } from './ui';
 
 type Chapter = Details['chapters'][number];
 type Release = { contentId: string; relativePath: string; format: string; pageIndex: number | null; pageCount: number | null;
@@ -326,10 +326,10 @@ function ManifestEditor({ initial, volume: initialVolume, url, version, onChange
       <p className="m-0 text-sm text-muted">Enter chapter labels or whole-number ranges such as 1-5. Enter decimal chapters separately. Select local files to link them to the edition.</p>
       {files.error && <p role="alert" className="m-0 text-danger">Could not load indexed releases for this volume.</p>}
       {valid && !files.items && !files.error && <p role="status">Loading indexed files…</p>}
-      {files.items && files.items.length > 0 && <fieldset className="grid gap-2">
-        <legend className="text-sm font-semibold">Indexed files in this edition</legend>
-        {files.items.map(file => <div key={file.contentId} className="rounded-lg border border-line p-2">
-          <label className="flex items-center gap-2"><input type="checkbox" checked={ids.includes(file.contentId)} onChange={event => {
+      {files.items && files.items.length > 0 && <FormGroup label="Indexed files in this edition">
+        {files.items.map(file => <div key={file.contentId} className="min-w-0 rounded-lg border border-line bg-panel p-2.5">
+          <label className="flex min-w-0 items-center gap-2 wrap-anywhere"><input type="checkbox" className="shrink-0"
+            checked={ids.includes(file.contentId)} onChange={event => {
             setIds(current => event.target.checked ? [...current, file.contentId] : current.filter(id => id !== file.contentId));
             if (!event.target.checked && full === file.contentId) setFull(null);
           }} /><code>{file.relativePath}</code></label>
@@ -338,7 +338,7 @@ function ManifestEditor({ initial, volume: initialVolume, url, version, onChange
             I verified this file contains every listed chapter
           </label>}
         </div>)}
-      </fieldset>}
+      </FormGroup>}
       {error && <p role="alert" className="m-0 text-danger">{error}</p>}
       <Button type="submit" disabled={!valid || busy} className="justify-self-start">Save verified volume</Button>
     </form>

@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import type { LibraryRoot } from './library';
 import { Select } from './Select';
-import { Button, Modal, SectionHeader } from './ui';
+import { Button, FormGroup, Modal, SectionHeader } from './ui';
 
 const endpoint = '/api/maintenance/resets';
 const levels = [
@@ -110,14 +110,13 @@ export function MaintenanceResets({ roots, onSignedOut, onChanged }: {
     <SectionHeader id="maintenance-resets" title="Data resets" />
     <Select label="Reset level" value={level} options={levels} disabled={busy} onChange={setLevel} />
     <p className="m-0 text-sm text-muted">{descriptions[level]}</p>
-    {level !== 'progress' && <fieldset className="grid gap-1">
-      <legend>Folders to reset</legend>
+    {level !== 'progress' && <FormGroup label="Folders to reset">
       {roots?.map(folder => <label key={folder.id} className="flex min-h-11 items-center gap-2 wrap-anywhere">
         <input type="checkbox" checked={selected.includes(folder.id)} disabled={busy} onChange={event =>
           setSelected(current => event.target.checked ? [...current, folder.id] : current.filter(id => id !== folder.id))} />
         {folder.name || folder.path}
       </label>)}
-    </fieldset>}
+    </FormGroup>}
     {error && !preview && <p role="alert" className="m-0 text-danger">{error}</p>}
     {completed && <p role="status" className="m-0 text-positive">Reset completed. Verified backup in <code>maintenance-backups/{completed.backupDirectory}</code>.</p>}
     <Button variant="secondary" className="justify-self-start" disabled={busy || level !== 'progress' && !scope.length}

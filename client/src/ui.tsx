@@ -78,6 +78,15 @@ export function SectionHeader({ id, title }: { id?: string; title: string }) {
   return <h2 id={id} className="m-0 text-lg font-semibold tracking-tight">{title}</h2>;
 }
 
+export function FormGroup({ label, children, className = '', contentClassName = '', ...props }:
+  ComponentProps<'fieldset'> & { label: string; contentClassName?: string }) {
+  return <fieldset {...props} className={`m-0 min-w-0 rounded-xl border border-line bg-inset p-3.5 ${className}`}>
+    <legend className="sr-only">{label}</legend>
+    <p aria-hidden="true" className="m-0 text-sm leading-snug font-semibold text-ink wrap-anywhere">{label}</p>
+    <div className={`mt-2.5 grid min-w-0 gap-2.5 ${contentClassName}`}>{children}</div>
+  </fieldset>;
+}
+
 export const ModalPortalContext = createContext<HTMLElement | null>(null);
 
 export function Modal({ title, onClose, children, className = '', headerClassName = '', wide = false }: {
