@@ -6,7 +6,7 @@ import { intakeTargetFor, ROOTS_URL } from './library';
 import type { LibraryRoot } from './library';
 import { Select } from './Select';
 import { useToast } from './Toast';
-import { Button, Modal } from './ui';
+import { Button, FormGroup, Modal } from './ui';
 
 const matchFields = [
   { value: 'language', label: 'Release language' }, { value: 'edition', label: 'Release edition' },
@@ -86,8 +86,7 @@ export function IntakeRoutingEditor({ source, folders, onSignedOut, onClose, onS
     {rules && <form onSubmit={save}>
       <p className="m-0 text-sm text-muted">The first matching rule sets the destination.
         {' '}{fallback ? `Other files go to ${fallback.name || fallback.path}.` : 'Other files remain in Import.'}</p>
-      {rules.map((rule, index) => <fieldset key={rule.key} className="grid min-w-0 gap-2 rounded-lg border border-line p-3">
-        <legend className="px-1 text-sm">Rule {index + 1}</legend>
+      {rules.map((rule, index) => <FormGroup key={rule.key} label={`Rule ${index + 1}`}>
         <div className="grid min-w-0 items-end gap-2 sm:grid-cols-3">
           <Select label="Match field" options={matchFields} value={rule.field} disabled={busy}
             onChange={field => update(rule.key, { field, value: '' })} />
@@ -108,7 +107,7 @@ export function IntakeRoutingEditor({ source, folders, onSignedOut, onClose, onS
           <Button variant="ghost" icon={X} disabled={busy} aria-label={`Remove rule ${index + 1}`}
             onClick={() => setRules(rules.filter(candidate => candidate.key !== rule.key))} />
         </div>
-      </fieldset>)}
+      </FormGroup>)}
       <div className="action-row justify-between">
         <Button variant="secondary" icon={Plus} disabled={busy || !targets.length || rules.length >= 20} onClick={() => {
           setRules([...rules, { key: nextKey, field: 'language', value: '', destination: '' }]);

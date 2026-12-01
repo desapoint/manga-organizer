@@ -29,6 +29,8 @@ Use a persistent 232px desktop sidebar with an icon-only compact mode and access
 | Integrity review | Preserve the continuous coverage map, solid volume colors, tile-local striped standalone colors, stable inspector and compact same-span comparison. Extend them with release attributes, persistent decisions, library-wide filters, grouped coverage previews and a dedicated Trash view. [Duplicate and trash workflows](DUPLICATE-AND-TRASH.md) | Indexed coverage, release evidence and verified managed-storage safeguards. |
 | Downloads | Show search results, queue state, retries and import review. Display the companion's real connection state. | Separately managed Suwayomi and approved acquisition support. |
 
+Use the shared form group for related controls. Give groups a rounded inset surface, a quiet theme border and a title inside the panel. Keep native fieldset and legend semantics, and preserve compact layouts when groups appear in a dialog.
+
 Use shared React controls and accessibility primitives. Prefer named variants, visible focus, composable content, and Lucide icons with accessible names. Keep pagination, long Unicode titles and paths, narrow widths and unavailable states in acceptance checks. [WebUI requirements](ARCHITECTURE.md#webui-design-requirements) · [Reader roadmap](ROADMAP.md#webui-mvp)
 
 Tools is the shared entry for duplicate and version decisions, associations, organization and maintenance. Library favors browsing and reading. Import favors scan, issue filters and readiness. Reuse the compact same-span comparison and full map through deep links to Tools. [Tools hierarchy](TOOLS-AND-INTAKE.md#navigation-and-ownership)

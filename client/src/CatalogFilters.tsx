@@ -5,7 +5,7 @@ import { TagRulesFields, useTagNames } from './CollectionControls';
 import type { TagRules } from './CollectionControls';
 import { ROOTS_URL } from './library';
 import { Select } from './Select';
-import { Button, Modal } from './ui';
+import { Button, FormGroup, Modal } from './ui';
 
 const ranges = [
   { label: 'Released chapters', min: 'minTotalChapters', max: 'maxTotalChapters', step: 1 },
@@ -79,25 +79,26 @@ function FiltersDialog({ rootId, version, onSignedOut, library, filters, onChang
   return <Modal title="Filters" onClose={onClose}>
     <form className="grid gap-4" onSubmit={apply}>
       {tagsError && <p role="alert" className="m-0 text-danger">Could not load saved tags.</p>}
-      <TagRulesFields tags={tags} rules={draft} onChange={rules => setDraft(current => ({ ...current, ...rules }))} />
-      <label className="flex min-h-11 items-center gap-2 text-sm">
-        <input type="checkbox" checked={draft.coverOnly} onChange={event => setDraft(current => ({ ...current, coverOnly: event.target.checked }))} />
-        Has cover artwork
-      </label>
-      {library && <div className="grid gap-3 border-t border-line pt-3">
+      <FormGroup label="Tags and artwork">
+        <TagRulesFields tags={tags} rules={draft} onChange={rules => setDraft(current => ({ ...current, ...rules }))} />
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input type="checkbox" checked={draft.coverOnly} onChange={event => setDraft(current => ({ ...current, coverOnly: event.target.checked }))} />
+          Has cover artwork
+        </label>
+      </FormGroup>
+      {library && <div className="grid min-w-0 gap-3">
         <Select label="File availability" value={draft.availability}
           options={[{ value: 'all', label: 'All series' }, { value: 'complete', label: 'Complete' },
             { value: 'missing', label: 'Missing files' }, { value: 'unknown', label: 'Unknown' }]}
           onChange={availability => setDraft(current => ({ ...current, availability }))} />
-        {ranges.map(range => <fieldset key={range.min} className="grid grid-cols-2 gap-2">
-          <legend className="mb-1.5 text-sm font-semibold">{range.label}</legend>
+        {ranges.map(range => <FormGroup key={range.min} label={range.label} contentClassName="grid-cols-2">
           {[range.min, range.max].map((key, index) => <label key={key} className="grid min-w-0 gap-1 text-sm text-muted">
             {index === 0 ? 'Minimum' : 'Maximum'}
             <input type="number" min="0" max="100000" step={range.step} value={draft[key]}
               aria-label={`${range.label} ${index === 0 ? 'minimum' : 'maximum'}`}
               onChange={event => { setError(''); setDraft(current => ({ ...current, [key]: event.target.value })); }} />
           </label>)}
-        </fieldset>)}
+        </FormGroup>)}
         <p className="m-0 text-xs text-muted">Page ratios use indexed archive pages and the known released chapter total.</p>
       </div>}
       {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}
