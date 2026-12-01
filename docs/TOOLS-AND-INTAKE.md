@@ -56,7 +56,7 @@ Chapter assignments accept labels such as `8a` and `Extra: Afterword`. A multi-v
 
 In **Edit release tags**, use **Suggest release tags** to review fields found in the filename and ComicInfo. Fill missing fields whose evidence agrees, or choose an individual value. Conflicting values remain visible until you choose. Saving records the observations with the reviewed release tags.
 
-The **Pages** column shows the indexed archive page count before **Vol. / Ch.**. In Library, direct chapter and volume entries show their page counts. Chapter rows backed by a volume show the full archive count beside its volume label. The **Vol. / Ch.** column uses the same numbering in Library and Import. Narrow layouts place coverage on its own line within the file row.
+The **Pages** column shows the indexed archive page count before **Vol. / Ch.**. Library chapter and volume rows with a single direct file show pages read out of the total. Pages read uses the saved reader position and shows the full count when the entry is marked read. Chapter rows backed by a volume show the full archive count beside its volume label. The **Vol. / Ch.** column uses the same numbering in Library and Import. Narrow layouts place coverage on its own line within the file row.
 
 The metadata editor shows the current AniList link or proposed match and what saving will do. Selecting a suggestion stages the link. Removing a match stages a local-only save and keeps the editable fields and tags. For an already linked series, the change applies to the shared series record and retains its files and reading history.
 

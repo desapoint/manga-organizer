@@ -1443,6 +1443,8 @@ def verify_volume_chapters(owner, root_id, path):
     assert details["availableChapters"] == 5
     assert details["indexedVolumes"] == len(details["volumes"])
     assert "2" in details["readableVolumes"] and "5" in details["readableVolumes"]
+    volume_progress = next(item for item in details["volumeReading"] if item["volume"] == "5")
+    assert (volume_progress["pagesRead"], volume_progress["pageCount"]) == (0, 2)
     volume_query = "?seriesKey=" + group["key"] + "&volume=02&limit=1"
     first_volume_page = owner.files(root_id, volume_query)
     second_volume_page = owner.files(root_id, volume_query + "&offset=1")
@@ -1477,7 +1479,12 @@ def verify_volume_chapters(owner, root_id, path):
     assert len(candidates) == 1 and candidates[0]["unresolvedVolume"]
     volume_five = owner.files(root_id, "?seriesKey=" + group["key"] + "&volume=5")
     assert volume_five["total"] == 1 and volume_five["items"][0]["contentId"] == candidates[0]["contentId"]
-    assert json.loads(owner.request(f"/api/reader/{candidates[0]['contentId']}", 200))["pageCount"] == 2
+    reader_url = f"/api/reader/{candidates[0]['contentId']}"
+    assert json.loads(owner.request(reader_url, 200))["pageCount"] == 2
+    owner.request(reader_url + "/progress", 200, method="PUT", token=owner.csrf(),
+                  body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 0})
+    volume_progress = next(item for item in json.loads(owner.request(f"{group_url}/details", 200))["volumeReading"] if item["volume"] == "5")
+    assert (volume_progress["pagesRead"], volume_progress["pageCount"]) == (1, 2)
     manifest = {"edition": "Fixture digital edition", "volume": "5", "chapters": ["21-22"],
                 "contentIds": [files[unnamed_file.name]["contentId"]]}
     for invalid in (["21.5-22"], ["22-21"], ["1-501"]):
@@ -1649,7 +1656,14 @@ def verify_catalog_visibility(owner, root, path):
     owner.request(f"{LIBRARY_ROOTS}/{root}/files?view=all&availability=complete", 400)
     assert owner.files(root, f"?view=library&seriesKey={parchment}")["items"][0]["pageCount"] == 1
     chapter_list = json.loads(owner.request(url + "/chapters?published=true", 200))["items"]
-    assert chapter_list[0]["pageCount"] == 1 and not chapter_list[0].get("fromVolumeArchive", False)
+    chapter = chapter_list[0]
+    assert (chapter["pagesRead"], chapter["pageCount"]) == (0, 1) and not chapter.get("fromVolumeArchive", False)
+    progress = {"volume": chapter.get("volume"), "chapter": chapter["chapter"], "completed": True}
+    owner.request(url + "/chapter-progress?published=true", 204, method="PUT", token=owner.csrf(), body=progress)
+    completed = json.loads(owner.request(url + "/chapters?published=true", 200))["items"][0]
+    assert (completed["pagesRead"], completed["pageCount"]) == (1, 1)
+    owner.request(url + "/chapter-progress?published=true", 204, method="PUT", token=owner.csrf(),
+                  body={**progress, "completed": False})
     assert first not in files("attention", "search=Published+Parchment")[1]
     assert no_cover in files("library", "search=Unillustrated+Periodical")[1]
     assert no_cover in files("cover", "search=Unillustrated+Periodical")[1]

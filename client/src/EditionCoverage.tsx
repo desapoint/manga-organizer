@@ -16,6 +16,10 @@ type EditionVolume = {
 };
 type SeriesTools = { url: string; version: string; onSignedOut: () => void; onChange: () => void; published?: boolean };
 
+function pageProgressLabel(total: number, read?: number) {
+  return read == null ? pageCountLabel(total) : `${read.toLocaleString()} / ${pageCountLabel(total)} read`;
+}
+
 function useSeriesList<T>(url: string, version: string, onSignedOut: () => void) {
   const [items, setItems] = useState<T[] | null>(null);
   const [error, setError] = useState(false);
@@ -142,7 +146,7 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, ...tool
         const reading = readings.get(volume);
         return <li key={volume} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
           <div className="grid min-w-0"><strong>Volume {volume}</strong>
-            {reading?.pageCount != null && <span className="text-sm text-muted">{pageCountLabel(reading.pageCount)}</span>}
+            {reading?.pageCount != null && <span className="text-sm text-muted">{pageProgressLabel(reading.pageCount, reading.pagesRead)}</span>}
             {details.volumeTitles[volume] && <span className="wrap-anywhere text-sm text-muted">{details.volumeTitles[volume]}</span>}
           </div>
           <div className="action-row">
@@ -256,7 +260,7 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
             {chapter.fromVolumeArchive && chapter.pageCount != null && ` (${pageCountLabel(chapter.pageCount)})`}{' · '}
           </> : null}
           {chapter.completed ? 'Read' : 'Unread'}
-          {!chapter.fromVolumeArchive && chapter.pageCount != null && ` · ${pageCountLabel(chapter.pageCount)}`}
+          {!chapter.fromVolumeArchive && chapter.pageCount != null && ` · ${pageProgressLabel(chapter.pageCount, chapter.pagesRead)}`}
           {chapter.missing ? ' · Missing local file' : chapter.readableFiles === 0 && ' · No readable file'}
         </span></div>
         <div className="action-row">

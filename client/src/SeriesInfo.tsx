@@ -59,9 +59,10 @@ export type Details = {
   indexedVolumes: number;
   volumeTitles: Record<string, string>;
   readableVolumes: string[];
-  volumeReading: { volume: string; contentId: string; releaseCount: number; pageCount?: number }[];
+  volumeReading: { volume: string; contentId: string; releaseCount: number; pageCount?: number; pagesRead?: number }[];
   chapters: { volume: string | null; chapter: string; contentId: string | null; readableFiles: number; completed: boolean;
-    preferredContentId?: string; missing?: boolean; title?: string; mapped?: boolean; pageCount?: number; fromVolumeArchive?: boolean }[];
+    preferredContentId?: string; missing?: boolean; title?: string; mapped?: boolean; pageCount?: number; pagesRead?: number;
+    fromVolumeArchive?: boolean }[];
   reading: { contentId: string; relativePath: string; pageIndex: number | null; pageCount: number | null; hasFinishedFile: boolean } | null;
 };
 
