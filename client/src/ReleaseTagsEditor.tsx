@@ -1,4 +1,4 @@
-import { Check, Minus, Tags } from 'lucide-react';
+import { Check, FileSearch, Minus, Tags } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
@@ -29,7 +29,7 @@ const releaseFields = [
   { value: 'group', label: 'Release group' },
 ] as const;
 type ReleaseField = typeof releaseFields[number]['value'];
-type Observation = { field: ReleaseField; value: string; source: string };
+type Observation = { field: ReleaseField; value: string; source: string; marker?: string };
 type SelectedRelease = Release & { fileId: string };
 
 const maxBatchFiles = 5000;
@@ -239,14 +239,24 @@ function ReleaseTagsDialog({ rootId, fileId, onSignedOut, onSaved, onClose }: Ed
     setRelease(current => current && ({ ...current, tags: { ...current.tags, [field]: value } }));
   }
 
-  async function loadEvidence() {
+  async function fillFromFile() {
     setFindingEvidence(true);
     setError('');
     try {
       const response = await fetch(url + '/evidence');
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error();
-      setEvidence(await response.json() as Observation[]);
+      const observed = await response.json() as Observation[];
+      setEvidence(observed);
+      setRelease(current => {
+        if (!current) return current;
+        const missing = releaseFields.flatMap(({ value: field }) => {
+          if (current.tags[field] && current.tags[field] !== 'unknown') return [];
+          const values = new Set(observed.filter(item => item.field === field).map(item => item.value));
+          return values.size === 1 ? [[field, [...values][0]]] : [];
+        });
+        return { ...current, tags: { ...current.tags, ...Object.fromEntries(missing) } };
+      });
     } catch {
       setError('Could not read release evidence.');
     } finally {
@@ -258,12 +268,9 @@ function ReleaseTagsDialog({ rootId, fileId, onSignedOut, onSaved, onClose }: Ed
     const matches = evidence?.filter(item => item.field === value) ?? [];
     return matches.length ? [{ field: value, label, matches, values: [...new Set(matches.map(item => item.value))] }] : [];
   });
-  const suggestions = observations.filter(({ field, values }) =>
-    values.length === 1 && (!release?.tags[field] || release.tags[field] === 'unknown'));
-
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!release) return;
+    if (!release || findingEvidence) return;
     const fields = new FormData(event.currentTarget);
     setBusy(true);
     setError('');
@@ -305,22 +312,22 @@ function ReleaseTagsDialog({ rootId, fileId, onSignedOut, onSaved, onClose }: Ed
         onChange={event => setField('edition', event.target.value)} /></label>
       <label className="grid gap-1">Release group<input name="group" maxLength={120} value={release.tags.group ?? ''}
         onChange={event => setField('group', event.target.value)} /></label>
-      {evidence === null ? <Button variant="secondary" disabled={busy || findingEvidence} onClick={() => void loadEvidence()}>
-        {findingEvidence ? 'Checking release evidence…' : 'Suggest release tags'}
-      </Button> : <section className="grid gap-2 rounded-lg border border-line bg-inset p-3" aria-label="Release tag evidence">
+      <Button variant="secondary" icon={FileSearch} className="justify-self-start" disabled={busy || findingEvidence}
+        onClick={() => void fillFromFile()}>{findingEvidence ? 'Checking file…' : 'Fill from file'}</Button>
+      {evidence && <section className="grid gap-2 rounded-lg border border-line bg-inset p-3" aria-label="Release tag evidence">
         {observations.length === 0 && <p className="m-0 text-sm text-muted">The filename and ComicInfo had no recognized release tags.</p>}
-        {suggestions.length > 0 && <Button variant="secondary" size="compact" className="justify-self-start" disabled={busy}
-          onClick={() => suggestions.forEach(({ field, values }) => setField(field, values[0] ?? null))}>Fill missing tags</Button>}
+        {observations.length > 0 && <p className="m-0 text-sm text-muted" role="status">Review the suggestions, then save to apply.</p>}
         {observations.map(({ field, label, matches, values }) => <div key={field} className="grid gap-1">
           <strong className="text-sm">{label}{values.length > 1 && <span className="font-normal text-warning"> · Conflicting evidence</span>}</strong>
           <div className="flex flex-wrap gap-2">
-            {matches.map(({ source, value }) => <Button key={source + value} variant="ghost" size="compact"
-              disabled={busy} onClick={() => setField(field, value)}>{source} · {value}</Button>)}
+            {matches.map(({ source, value, marker }) => <Button key={JSON.stringify([source, value, marker])} variant="ghost" size="compact"
+              title={marker ? `Filename marker ${marker}` : undefined} disabled={busy}
+              onClick={() => setField(field, value)}>{source} · {value}</Button>)}
           </div>
         </div>)}
       </section>}
       <ModalFooter>
-        <Button type="submit" form={releaseForm} disabled={busy}>{busy ? 'Saving…' : 'Save release tags'}</Button>
+        <Button type="submit" form={releaseForm} disabled={busy || findingEvidence}>{busy ? 'Saving…' : 'Save release tags'}</Button>
         <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
       </ModalFooter>
     </form>}
