@@ -34,8 +34,8 @@ internal static partial class VersionEndpoints
         versions.MapGet("/{root:guid}/files/{fileId}/evidence", (Guid root, string fileId, LibraryStore store,
             ManagedFileOperations manager) =>
             IsFileId(fileId) && store.ReadStoredRelease(root, fileId.ToLowerInvariant()) is { } release
-                ? Results.Ok(ReleaseEvidence.Read(release.RelativePath, manager.ReviewArchive(root, fileId.ToLowerInvariant()))
-                    .Concat(release.SourceEvidence ?? []).Distinct().ToArray())
+                ? Results.Ok(ReleaseEvidence.Read(release.RelativePath, manager.ReviewArchive(root, fileId.ToLowerInvariant()),
+                    store.IsReviewedReleaseGroup))
                 : Results.NotFound());
         versions.MapPut("/{root:guid}/files/{fileId}", async (Guid root, string fileId, ReleaseTagChange input, LibraryStore store, ManagedFileOperations manager,
             HttpContext context, IAntiforgery antiforgery) =>
@@ -50,7 +50,7 @@ internal static partial class VersionEndpoints
             var location = fileId.ToLowerInvariant();
             var content = input.ContentId!.ToLowerInvariant();
             var evidence = input.RecordEvidence && store.ReadStoredRelease(root, location) is { } release && release.ContentId == content
-                ? ReleaseEvidence.Read(release.RelativePath, manager.ReviewArchive(root, location))
+                ? ReleaseEvidence.Read(release.RelativePath, manager.ReviewArchive(root, location), store.IsReviewedReleaseGroup)
                     .Concat(release.SourceEvidence ?? []).Distinct().Take(180).ToArray() : null;
             return store.SaveReleaseTags(root, location, content, tags, evidence)
                 ? Results.NoContent()

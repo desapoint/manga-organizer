@@ -315,13 +315,13 @@ function ReleaseTagsDialog({ rootId, fileId, onSignedOut, onSaved, onClose }: Ed
       <Button variant="secondary" icon={FileSearch} className="justify-self-start" disabled={busy || findingEvidence}
         onClick={() => void fillFromFile()}>{findingEvidence ? 'Checking file…' : 'Fill from file'}</Button>
       {evidence && <section className="grid gap-2 rounded-lg border border-line bg-inset p-3" aria-label="Release tag evidence">
-        {observations.length === 0 && <p className="m-0 text-sm text-muted">The filename and ComicInfo had no recognized release tags.</p>}
+        {observations.length === 0 && <p className="m-0 text-sm text-muted">No recognized release tags in the filename, folders, or ComicInfo.</p>}
         {observations.length > 0 && <p className="m-0 text-sm text-muted" role="status">Review the suggestions, then save to apply.</p>}
         {observations.map(({ field, label, matches, values }) => <div key={field} className="grid gap-1">
           <strong className="text-sm">{label}{values.length > 1 && <span className="font-normal text-warning"> · Conflicting evidence</span>}</strong>
           <div className="flex flex-wrap gap-2">
             {matches.map(({ source, value, marker }) => <Button key={JSON.stringify([source, value, marker])} variant="ghost" size="compact"
-              title={marker ? `Filename marker ${marker}` : undefined} disabled={busy}
+              title={marker ? `${source} marker ${marker}` : undefined} disabled={busy}
               onClick={() => setField(field, value)}>{source} · {value}</Button>)}
           </div>
         </div>)}
