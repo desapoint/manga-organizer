@@ -12,6 +12,9 @@ internal sealed record ResumeReading(string ContentId, string Title, Guid RootId
 
 internal sealed partial class LibraryStore
 {
+    private static int? ReadPages(int? pageCount, int? pageIndex, bool completed) =>
+        pageCount is { } count ? completed ? count : Math.Clamp((pageIndex ?? -1) + 1, 0, count) : null;
+
     public IReadOnlyList<ReaderSource> ReadSources(string contentId)
     {
         using var database = OpenDatabase();

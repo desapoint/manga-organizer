@@ -49,6 +49,7 @@ internal static class DatabaseMigrations
         new("0035-intake-naming"),
         new("0036-canonical-chapters", (database, command, _) => LibraryStore.RecordChapterIdentities(database, command)),
         new("0037-archive-page-count"),
+        new("0038-intake-indexed-date"),
     ];
 
     public static int Apply(string dataDirectory)

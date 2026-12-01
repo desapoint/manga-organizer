@@ -25,13 +25,18 @@ internal sealed record LibraryChapter(string? Volume, string Chapter, string? Co
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Title = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Mapped = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PageCount = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool FromVolumeArchive = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool FromVolumeArchive = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PagesRead = null);
 internal sealed record SeriesReading(string ContentId, string RelativePath, int? PageIndex, int? PageCount, bool HasFinishedFile);
 internal sealed record VolumeReading(string Volume, string ContentId, int ReleaseCount,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PageCount = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PageCount = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PagesRead = null);
+internal sealed record VolumeCoverage(int ChapterCount,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PageCount);
 internal sealed record SeriesDetails(SeriesMetadata? Metadata, int AvailableChapters, int ReadChapters, IReadOnlyList<string> Volumes,
     IReadOnlyList<LibraryChapter> Chapters, SeriesReading? Reading, int IndexedVolumes, IReadOnlyList<string> ReadableVolumes,
     IReadOnlyList<VolumeReading> VolumeReading, int ReadCatalogChapters, IReadOnlyDictionary<string, string> VolumeTitles,
+    IReadOnlyDictionary<string, VolumeCoverage> VolumeCoverage,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DefaultInventoryView);
 
 internal sealed partial class LibraryStore
@@ -151,10 +156,15 @@ internal sealed partial class LibraryStore
                 FROM volume_archive a JOIN readable f ON f.content_id = a.content_id GROUP BY a.volume, f.content_id
             ), ranked AS (
                 SELECT v.volume, v.content_id, COUNT(*) OVER (PARTITION BY v.volume) AS release_count,
-                    ROW_NUMBER() OVER (PARTITION BY v.volume ORDER BY p.updated_at DESC, v.relative_path, v.content_id) AS priority
+                    ROW_NUMBER() OVER (PARTITION BY v.volume ORDER BY p.updated_at DESC, v.relative_path, v.content_id) AS priority,
+                    COUNT(*) OVER (PARTITION BY v.content_id) = 1 AS single_volume
                 FROM volume_paths v LEFT JOIN reading_progress p ON p.owner_id = $owner AND p.content_id = v.content_id
             )
-            SELECT ranked.volume, ranked.content_id, ranked.release_count, COALESCE(progress.page_count, content.archive_page_count)
+            SELECT ranked.volume, ranked.content_id, ranked.release_count, COALESCE(progress.page_count, content.archive_page_count),
+                progress.page_index, COALESCE(progress.completed, 0),
+                ranked.release_count = 1 AND ranked.single_volume AND NOT EXISTS (
+                    SELECT 1 FROM covered c WHERE c.content_id = ranked.content_id AND c.volume <> ranked.volume
+                ) AS direct_archive
             FROM ranked JOIN library_content content ON content.id = ranked.content_id
             LEFT JOIN reading_progress progress ON progress.content_id = ranked.content_id AND progress.owner_id = $owner
             WHERE priority = 1;
@@ -162,7 +172,12 @@ internal sealed partial class LibraryStore
         var volumeReading = new List<VolumeReading>();
         using (var rows = command.ExecuteReader())
         {
-            while (rows.Read()) volumeReading.Add(new(rows.GetString(0), rows.GetString(1), rows.GetInt32(2), ReadInt(rows, 3)));
+            while (rows.Read())
+            {
+                var pageCount = ReadInt(rows, 3);
+                var pagesRead = rows.GetBoolean(6) ? ReadPages(pageCount, ReadInt(rows, 4), rows.GetBoolean(5)) : null;
+                volumeReading.Add(new(rows.GetString(0), rows.GetString(1), rows.GetInt32(2), pageCount, pagesRead));
+            }
         }
         var indexedVolumes = volumes.Count;
         command.CommandText = "SELECT DISTINCT volume FROM edition_volume_manifest WHERE work_key IN (" + GroupWorkKeys + ");";
@@ -173,8 +188,23 @@ internal sealed partial class LibraryStore
         var listedVolumes = volumes.OrderBy(Numeric).ToArray();
         volumeReading.Sort((first, second) => Numeric(first.Volume).CompareTo(Numeric(second.Volume)));
         command.Parameters.AddWithValue("$released", metadata?.TotalChapters ?? 0);
-        command.CommandText = ChapterCatalog(published) + " SELECT COUNT(*) FROM catalog WHERE completed;";
-        var catalogRead = Convert.ToInt32(command.ExecuteScalar(), CultureInfo.InvariantCulture);
+        command.CommandText = ChapterCatalog(published) + """
+            SELECT volume, SUM(completed), COUNT(*),
+                CASE WHEN COUNT(*) = COUNT(CASE WHEN NOT from_volume_archive AND NOT mapped THEN page_count END)
+                    THEN SUM(page_count) END
+            FROM catalog GROUP BY volume;
+            """;
+        var catalogRead = 0;
+        var volumeCoverage = new Dictionary<string, VolumeCoverage>();
+        using (var rows = command.ExecuteReader())
+        {
+            while (rows.Read())
+            {
+                catalogRead += rows.GetInt32(1);
+                if (rows.GetString(0) is { Length: > 0 } volume)
+                    volumeCoverage.Add(volume, new(rows.GetInt32(2), rows.IsDBNull(3) ? null : rows.GetInt64(3)));
+            }
+        }
         command.CommandText = "SELECT volume, title FROM series_release_metadata WHERE series_id = $work AND chapter = '' AND title IS NOT NULL;";
         var volumeTitles = new Dictionary<string, string>();
         using (var rows = command.ExecuteReader())
@@ -183,7 +213,7 @@ internal sealed partial class LibraryStore
         }
         return new(metadata, chapters.Count, readChapters, listedVolumes,
             chapters.OrderBy(chapter => Numeric(chapter.Volume)).ThenBy(chapter => Numeric(chapter.Chapter)).Take(500).ToArray(),
-            ReadSeriesReading(command, visible), indexedVolumes, volumeReading.Select(volume => volume.Volume).ToArray(), volumeReading, catalogRead, volumeTitles,
+            ReadSeriesReading(command, visible), indexedVolumes, volumeReading.Select(volume => volume.Volume).ToArray(), volumeReading, catalogRead, volumeTitles, volumeCoverage,
             published ? ReadDefaultInventoryView(command, metadata) : null);
     }
 

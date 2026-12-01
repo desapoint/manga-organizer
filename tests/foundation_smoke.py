@@ -228,6 +228,7 @@ def verify_web_setup(executable, fixture, media):
             ALTER TABLE library_file DROP COLUMN scan_stamp;
             ALTER TABLE library_file DROP COLUMN scan_chapters;
             ALTER TABLE library_file DROP COLUMN scan_chapter_source;
+            ALTER TABLE library_file DROP COLUMN indexed_at;
             ALTER TABLE library_root DROP COLUMN last_scan;
             DROP TABLE series_cover_preference;
             DROP TABLE series_release_metadata;
@@ -1099,6 +1100,7 @@ def verify_same_provider_group(browser, root, path):
     assert picker["total"] == 1 and picker["items"][0]["title"] == customized["title"]
     (card,) = browser.series(root, "?view=library&search=Shared+work+fixture")["items"]
     assert card["fileCount"] == 2 and card["key"] in keys and card["hasCover"]
+    assert browser.series(root, "?view=library&search=Shared+work+fixture&reading=started")["items"] == [card]
     browser.request(f"{LIBRARY_ROOTS}/{root}/series/{card['coverSeriesKey']}/cover", 200)
     for alias in ("Eastern", "Western"):
         assert browser.series(root, "?view=library&search=" + alias)["items"] == [card]
@@ -1118,6 +1120,7 @@ def verify_same_provider_group(browser, root, path):
                     token=browser.csrf(), body={**progress, "completed": False})
     details = json.loads(browser.request(urls[1] + "/details?published=true", 200))
     assert details["readCatalogChapters"] == 0 and details["readChapters"] == 0
+    assert browser.series(root, "?view=library&search=Shared+work+fixture&reading=not-started")["items"] == [card]
 
     other_file = next(file for file in indexed.values() if file["seriesKey"] != card["key"])
     canonical = f"{LIBRARY_ROOTS}/{root}/series/{card['key']}"
@@ -1443,6 +1446,8 @@ def verify_volume_chapters(owner, root_id, path):
     assert details["availableChapters"] == 5
     assert details["indexedVolumes"] == len(details["volumes"])
     assert "2" in details["readableVolumes"] and "5" in details["readableVolumes"]
+    volume_progress = next(item for item in details["volumeReading"] if item["volume"] == "5")
+    assert (volume_progress["pagesRead"], volume_progress["pageCount"]) == (0, 2)
     volume_query = "?seriesKey=" + group["key"] + "&volume=02&limit=1"
     first_volume_page = owner.files(root_id, volume_query)
     second_volume_page = owner.files(root_id, volume_query + "&offset=1")
@@ -1477,7 +1482,12 @@ def verify_volume_chapters(owner, root_id, path):
     assert len(candidates) == 1 and candidates[0]["unresolvedVolume"]
     volume_five = owner.files(root_id, "?seriesKey=" + group["key"] + "&volume=5")
     assert volume_five["total"] == 1 and volume_five["items"][0]["contentId"] == candidates[0]["contentId"]
-    assert json.loads(owner.request(f"/api/reader/{candidates[0]['contentId']}", 200))["pageCount"] == 2
+    reader_url = f"/api/reader/{candidates[0]['contentId']}"
+    assert json.loads(owner.request(reader_url, 200))["pageCount"] == 2
+    owner.request(reader_url + "/progress", 200, method="PUT", token=owner.csrf(),
+                  body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 0})
+    volume_progress = next(item for item in json.loads(owner.request(f"{group_url}/details", 200))["volumeReading"] if item["volume"] == "5")
+    assert (volume_progress["pagesRead"], volume_progress["pageCount"]) == (1, 2)
     manifest = {"edition": "Fixture digital edition", "volume": "5", "chapters": ["21-22"],
                 "contentIds": [files[unnamed_file.name]["contentId"]]}
     for invalid in (["21.5-22"], ["22-21"], ["1-501"]):
@@ -1563,7 +1573,10 @@ def verify_series_inventory_defaults(owner, root, path):
 
     birch = details("Birch Shelf", 6, 2)
     assert birch["availableChapters"] == 3 and birch["defaultInventoryView"] == "volumes"
-    assert details("Cedar Shelf", 2, 1)["defaultInventoryView"] == "chapters"
+    assert birch["volumeCoverage"]["1"] == {"chapterCount": 3}
+    cedar = details("Cedar Shelf", 2, 1)
+    assert cedar["defaultInventoryView"] == "chapters"
+    assert cedar["volumeCoverage"]["1"] == {"chapterCount": 2, "pageCount": 2}
     assert details("Elm Shelf", 5, 2)["defaultInventoryView"] == "volumes"
     assert details("Elm Shelf", 5, 12)["defaultInventoryView"] == "chapters"
     assert details("Elm Shelf", 5, 5)["defaultInventoryView"] == "chapters"
@@ -1621,7 +1634,7 @@ def verify_catalog_visibility(owner, root, path):
     time.sleep(0.02)
     no_cover_url = f"{LIBRARY_ROOTS}/{root}/series/{group('Unillustrated+Periodical')}"
     owner.request(no_cover_url + "/metadata", 200, method="PUT", token=owner.csrf(),
-                  body={"title": "Unillustrated Periodical", "kind": "manga"})
+                  body={"title": "Unillustrated Periodical", "kind": "manga", "status": "HIATUS"})
     added = "?view=library&sort=added"
     owner.request(f"{LIBRARY_ROOTS}/{root}/files?view=all&sort=added", 400)
     owner.request(f"{LIBRARY_ROOTS}/{root}/series?view=all&sort=added", 400)
@@ -1644,13 +1657,36 @@ def verify_catalog_visibility(owner, root, path):
     assert owner.series(root, f"?view=library&seriesKey={parchment}&availability=complete")["total"] == 0
     assert owner.series(root, "?view=library&search=Unillustrated+Periodical&availability=unknown")["total"] == 1
     assert owner.series(root, "?view=library&search=Unillustrated+Periodical&maxPagesPerChapter=500")["total"] == 0
+    assert owner.series(root, "?view=library&publicationStatus=hiatus")["items"][0]["title"] == "Unillustrated Periodical"
+    assert owner.files(root, "?view=library&publicationStatus=HIATUS")["items"][0]["relativePath"] == no_cover
     assert [item["relativePath"] for item in owner.files(root, filtered + "&minPagesPerChapter=0.11")["items"]] == [first]
     owner.request(f"{LIBRARY_ROOTS}/{root}/series?view=library&minTotalChapters=12&maxTotalChapters=2", 400)
     owner.request(f"{LIBRARY_ROOTS}/{root}/files?view=all&availability=complete", 400)
+    owner.request(f"{LIBRARY_ROOTS}/{root}/series?view=library&publicationStatus=invalid", 400)
+    owner.request(f"{LIBRARY_ROOTS}/{root}/files?view=all&reading=started", 400)
+    published_series = f"?view=library&seriesKey={parchment}"
+    assert owner.series(root, published_series + "&reading=not-started")["total"] == 1
+    assert owner.series(root, published_series + "&reading=started")["total"] == 0
     assert owner.files(root, f"?view=library&seriesKey={parchment}")["items"][0]["pageCount"] == 1
     chapter_list = json.loads(owner.request(url + "/chapters?published=true", 200))["items"]
-    assert chapter_list[0]["pageCount"] == 1 and not chapter_list[0].get("fromVolumeArchive", False)
+    chapter = chapter_list[0]
+    assert (chapter["pagesRead"], chapter["pageCount"]) == (0, 1) and not chapter.get("fromVolumeArchive", False)
+    progress = {"volume": chapter.get("volume"), "chapter": chapter["chapter"], "completed": True}
+    owner.request(url + "/chapter-progress?published=true", 204, method="PUT", token=owner.csrf(), body=progress)
+    completed = json.loads(owner.request(url + "/chapters?published=true", 200))["items"][0]
+    assert (completed["pagesRead"], completed["pageCount"]) == (1, 1)
+    assert owner.series(root, published_series + "&reading=started")["total"] == 1
+    assert owner.files(root, published_series + "&reading=started")["items"][0]["relativePath"] == first
+    owner.request(url + "/chapter-progress?published=true", 204, method="PUT", token=owner.csrf(),
+                  body={**progress, "completed": False})
+    assert owner.series(root, published_series + "&reading=not-started")["total"] == 1
+    owner.request(f"/api/reader/{chapter['contentId']}/progress", 200, method="PUT", token=owner.csrf(),
+                  body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 0})
+    assert owner.series(root, published_series + "&reading=started")["total"] == 1
+    assert owner.series(root, published_series + "&reading=not-started")["total"] == 0
     assert first not in files("attention", "search=Published+Parchment")[1]
+    assert first not in files("pending", "search=Published+Parchment")[1]
+    assert pending in files("pending", "search=Pending+Signal")[1]
     assert no_cover in files("library", "search=Unillustrated+Periodical")[1]
     assert no_cover in files("cover", "search=Unillustrated+Periodical")[1]
     assert no_cover in files("attention", "search=Unillustrated+Periodical")[1]
@@ -1659,6 +1695,11 @@ def verify_catalog_visibility(owner, root, path):
     comic(later, (91, 120, 150))
     os.utime(path / later, (1_600_000_000, 1_600_000_000))
     owner.scan(root)
+    pending_by_date = "?view=pending&sort=indexed&limit=1"
+    assert owner.files(root, pending_by_date)["items"][0]["relativePath"] == later
+    assert owner.series(root, pending_by_date)["items"][0]["key"] == parchment
+    owner.scan(root)
+    assert owner.files(root, pending_by_date)["items"][0]["relativePath"] == later
     owner.request(url + "/metadata?published=true", 200, method="PUT", token=owner.csrf(), body={**metadata, "totalChapters": 10})
     assert owner.series(root, added + "&limit=1")["items"][0]["title"] == "Unillustrated Periodical"
     assert files("library", f"seriesKey={parchment}", "limit=1")[0] == 1
@@ -2168,6 +2209,7 @@ def verify_routed_intake(owner, media, source, target):
     assert owner.files(source_id, "?view=transfer-blocked&search=Routed+Release")["total"] == 1
     preview(ready_plan, 409)
     set_target(target_id)
+    assert owner.files(source_id, "?view=pending&sort=indexed&search=Routed+Release")["total"] == 1
     selected = owner.files(source_id, f"?view=ready&fileIds={ready_plan['fileId']}&fileIds={pending_plan['fileId']}")
     assert [item["id"] for item in selected["items"]] == [ready_plan["fileId"]]
     assert owner.files(source_id, "?view=transfer-blocked&search=Waiting+Release")["total"] == 1

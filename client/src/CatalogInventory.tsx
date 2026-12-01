@@ -1,4 +1,7 @@
-import { ArrowLeft, BookOpen, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, ImagePlus, Info, Library, ListOrdered, Split, X } from 'lucide-react';
+import {
+  ArrowDown, ArrowDownAZ, ArrowDownWideNarrow, ArrowDownZA, ArrowLeft, ArrowUp, ArrowUpNarrowWide, BookOpen, ChevronLeft,
+  ChevronRight, ChevronsLeft, ChevronsRight, Group, ImagePlus, Info, Library, ListOrdered, Split, X,
+} from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { ReactNode } from 'react';
 import { getCsrfToken } from './api';
@@ -7,15 +10,15 @@ import { BulkCoverageRow, useBulkFileCoverage } from './BulkFileCoverage';
 import type { FileCoverageState } from './BulkFileCoverage';
 import { ChapterCoverage } from './ChapterCoverage';
 import { ChapterMappingEditor } from './ChapterMappingEditor';
-import { CatalogFilters, catalogFilterQuery, defaultCatalogFilters, filterCounts } from './CatalogFilters';
-import type { CatalogFilterValues } from './CatalogFilters';
+import { CatalogFilters, catalogFilterQuery, defaultCatalogFilters, filterCounts, readingOptions } from './CatalogFilters';
+import type { CatalogFilterValues, ReadingStatus } from './CatalogFilters';
 import { CollectionForm, SeriesCollectionMembership, useTagNames } from './CollectionControls';
 import { FileAssociationEditor } from './FileAssociationEditor';
 import { FileMove } from './FileOperations';
 import { IntakeGroupingDialog } from './IntakeGrouping';
-import { IntakeSeriesMatch, ReviewIntakeMatches } from './IntakeSeriesMatch';
+import { hasIntakeSuggestion, IntakeCoverActions, IntakeSeriesMatch, LinkIntakeMatches } from './IntakeSeriesMatch';
 import { useToast } from './Toast';
-import type { IntakeAniListMatch } from './IntakeSeriesMatch';
+import type { IntakeAniListMatch, IntakeCoverSource } from './IntakeSeriesMatch';
 import { EditReleaseTags, ReleaseSelectionActions, SelectReleaseCheckbox, useReleaseSelection } from './ReleaseTagsEditor';
 import type { LibraryRoot } from './library';
 import type { ReviewedFile } from './SeriesInfo';
@@ -71,6 +74,7 @@ type Inspection = { kind: 'series'; series: Series } | { kind: 'file'; file: Cat
 type Inspect = (item: Inspection) => void;
 type InventoryView = 'covers' | 'series' | 'files';
 const intakeViews = [
+  { value: 'pending', label: 'Pending import' },
   { value: 'all', label: 'All scanned files' },
   { value: 'ready', label: 'Ready to transfer' },
   { value: 'transfer-blocked', label: 'Transfer blocked' },
@@ -83,32 +87,39 @@ const intakeViews = [
 ] as const;
 type CatalogView = typeof intakeViews[number]['value'] | 'library' | 'unassociated';
 
-const sortOptions = [
+const indexedSort = { value: 'indexed', label: 'Date indexed', icon: ArrowDown, labelDetail: 'newest first' } as const;
+const intakeSortOptions = [
+  indexedSort,
   { value: 'title', label: 'Title' },
   { value: 'recent', label: 'Recently modified' },
   { value: 'files', label: 'Most files' },
 ] as const;
+const modifiedSortOptions = [
+  { value: 'recent', label: 'Date modified', icon: ArrowDown, labelDetail: 'newest first' },
+  { value: 'oldest-modified', label: 'Date modified', icon: ArrowUp, labelDetail: 'oldest first' },
+] as const;
 const timeSortOptions = [
-  { value: 'added', label: 'Recently added' },
-  { value: 'oldest-added', label: 'Oldest additions first' },
-  { value: 'recent', label: 'Recently modified' },
-  { value: 'oldest-modified', label: 'Oldest modifications first' },
+  { value: 'added', label: 'Date added', icon: ArrowDown, labelDetail: 'newest first' },
+  { value: 'oldest-added', label: 'Date added', icon: ArrowUp, labelDetail: 'oldest first' },
+  ...modifiedSortOptions,
 ] as const;
 const librarySortOptions = [
-  { value: 'title', label: 'Title (A–Z)' },
-  { value: 'title-desc', label: 'Title (Z–A)' },
+  { value: 'title', label: 'Title (A–Z)', icon: ArrowDownAZ },
+  { value: 'title-desc', label: 'Title (Z–A)', icon: ArrowDownZA },
   ...timeSortOptions,
-  { value: 'files', label: 'Most files' },
-  { value: 'fewest', label: 'Fewest files' },
+  { value: 'files', label: 'Most files', icon: ArrowDownWideNarrow },
+  { value: 'fewest', label: 'Fewest files', icon: ArrowUpNarrowWide },
 ] as const;
-const fileSortOptions = [
-  { value: 'path', label: 'File path (A–Z)' },
-  { value: 'path-desc', label: 'File path (Z–A)' },
-  ...timeSortOptions,
+const filePathSortOptions = [
+  { value: 'path', label: 'File path (A–Z)', icon: ArrowDownAZ },
+  { value: 'path-desc', label: 'File path (Z–A)', icon: ArrowDownZA },
 ] as const;
-type IntakeSort = typeof sortOptions[number]['value'];
+const fileSortOptions = [...filePathSortOptions, ...timeSortOptions] as const;
+const intakeFileSortOptions = [indexedSort, ...filePathSortOptions, ...modifiedSortOptions] as const;
+type IntakeSort = typeof intakeSortOptions[number]['value'];
 type SeriesSort = typeof librarySortOptions[number]['value'];
 type FileSort = typeof fileSortOptions[number]['value'];
+type IntakeFileSort = typeof intakeFileSortOptions[number]['value'];
 
 export function useInventoryPage<T>(url: string, version: string, onSignedOut: () => void, query?: Record<string, string> | URLSearchParams) {
   const [offset, setOffset] = useState(0);
@@ -429,12 +440,13 @@ function useReleaseFolders(url: string, version: string, onSignedOut: () => void
 }
 
 export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut, management, onInspect, search = '', catalogView = 'all',
-  onAssociationChanged, importGroupSize, onCoverageChanged, seriesToolbar, sort, filters }: InventoryProps & {
+  onAssociationChanged, importGroupSize, onCoverageChanged, seriesToolbar, sort, filters, reading }: InventoryProps & {
   seriesKey?: string; volume?: string; management?: FileManagement; onInspect?: Inspect; search?: string; catalogView?: CatalogView;
   onAssociationChanged?: () => void; importGroupSize?: number; onCoverageChanged?: () => void;
   seriesToolbar?: (actions: ReactNode) => ReactNode;
-  sort?: FileSort;
+  sort?: FileSort | IntakeFileSort;
   filters?: CatalogFilterValues;
+  reading?: ReadingStatus;
 }) {
   const bulkCoverage = useBulkFileCoverage(rootId, catalogView === 'library', onSignedOut, () => {
     selection.stop();
@@ -442,10 +454,10 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   });
   const editingCoverage = bulkCoverage.drafts !== null;
   const canEditCoverage = !!onCoverageChanged || !!onInspect && !!management;
-  const params = filters && catalogView === 'library' ? catalogFilterQuery(filters, true) : new URLSearchParams();
+  const params = filters && catalogView === 'library' ? catalogFilterQuery(filters, true, reading) : new URLSearchParams();
   params.set('search', search);
   params.set('view', catalogView);
-  if (sort && catalogView === 'library') params.set('sort', sort);
+  if (sort) params.set('sort', sort);
   if (seriesKey) params.set('seriesKey', seriesKey);
   if (volume) params.set('volume', volume);
   if (canEditCoverage) params.set('includeCoverage', 'true');
@@ -508,7 +520,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
       {!page && !error && <p className="px-4" role="status">Loading files…</p>}
       {folderResult && !folders && <p role="alert" className="m-0 px-4 py-2 text-sm text-danger">Could not load folder selection. Individual files remain selectable.</p>}
       {page?.total === 0 && <p className="px-4">{search ? 'No files match this search.' : catalogView === 'all' ?
-        'No files in the current inventory.' : 'No files match this view.'}</p>}
+        'No files in the current inventory.' : catalogView === 'pending' ? 'No files awaiting import.' : 'No files match this view.'}</p>}
       {page && page.total > 0 && (
         <div className={`${seriesKey ? 'min-w-0 rounded-b-xl border-t border-line bg-inset' : 'surface'}${showNumbering ? ' @container/numbered-files' : ''}`}>
           {editingCoverage ? <ul className="@container m-0 list-none p-0" role="list" aria-label={`${label} coverage editor`}>
@@ -557,9 +569,10 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   );
 }
 
-function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, initiallyOpen, coverDraft, onCoverDraftChange, ...inventory }: InventoryActions & CoverDraftProps & {
+function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, actionsDisabled, initiallyOpen, coverDraft, onCoverDraftChange, ...inventory }: InventoryActions & CoverDraftProps & {
   series: Series; onInspect?: Inspect; coverVersion: string; catalogView: CatalogView;
   selection?: { checked: boolean; disabled: boolean; toggle: () => void };
+  actionsDisabled?: boolean;
   initiallyOpen?: boolean;
 }) {
   const [open, setOpen] = useState(!!initiallyOpen);
@@ -568,10 +581,10 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, in
   const draft = { coverDraft, onCoverDraftChange };
   if (onInspect) return <li className="surface">
     <div className="intake-series-header" data-selecting={!!selection}>
-      {selection && <label className="intake-series-selection grid min-h-11 place-items-center">
-        <input type="checkbox" aria-label={"Select " + series.title} checked={selection.checked}
+      {selection && <div className="intake-series-selection">
+        <SelectReleaseCheckbox label={`Select ${series.title}`} checked={selection.checked}
           disabled={selection.disabled} onChange={selection.toggle} />
-      </label>}
+      </div>}
       <div className="intake-series-primary flex min-w-0 items-center gap-2">
         <SeriesCoverPreview title={series.title} rootId={inventory.rootId} seriesKey={series.key} available={!!series.hasLocalCover} localOnly
           revision={coverVersion} className="intake-series-thumbnail" />
@@ -587,7 +600,7 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, in
           <ChevronRight aria-hidden="true" className={`size-4 shrink-0 text-muted ${open ? 'rotate-90' : ''}`} />
         </button>
       </div>
-      <IntakeSeriesMatch {...draft} series={series} onSignedOut={inventory.onSignedOut} onSaved={inventory.onDataChanged} />
+      <IntakeSeriesMatch {...draft} series={series} disabled={actionsDisabled} onSignedOut={inventory.onSignedOut} onSaved={inventory.onDataChanged} />
       <Button variant="ghost" icon={Info} className="intake-series-info size-11 px-0 py-0" aria-label={`Intake details for ${series.title}`}
         title="Intake details" onClick={() => onInspect({ kind: 'series', series })} />
     </div>
@@ -602,13 +615,17 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, in
   </li>;
 
   return (
-    <li className="surface min-w-0">
-      <a className="group grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 rounded-xl
-        p-3 text-ink no-underline hover:bg-nav-hover sm:gap-3 sm:px-4"
+    <li className="surface relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2
+      p-3 hover:bg-nav-hover sm:gap-3 sm:px-4">
+      {series.hasCover ? <div className="relative z-10">
+        <SeriesCoverPreview title={series.title} rootId={inventory.rootId} seriesKey={series.coverSeriesKey ?? series.key}
+          available revision={coverVersion} className="h-14 w-10 rounded-md" />
+      </div> : <span className="grid size-8 place-items-center rounded-lg bg-nav-active text-nav-icon">
+        <Library className="size-4" aria-hidden="true" />
+      </span>}
+      <a className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-xl text-ink no-underline
+        after:absolute after:inset-0 after:rounded-xl sm:gap-3"
         href={seriesHref(inventory.rootId, series.key)}>
-        {series.hasCover ? <SeriesCover rootId={inventory.rootId} seriesKey={series.coverSeriesKey ?? series.key}
-          available revision={coverVersion} className="h-14 w-10 rounded-md" /> :
-          <span className="grid size-8 place-items-center rounded-lg bg-nav-active text-nav-icon"><Library className="size-4" aria-hidden="true" /></span>}
         <span className="min-w-0 wrap-anywhere">
           <span className="block font-semibold">{series.title}</span>
           <span className="block text-sm text-muted">{series.fileCount.toLocaleString()} {series.fileCount === 1 ? 'file' : 'files'}</span>
@@ -623,11 +640,12 @@ export function CoverGrid({ series, coverVersion }: { series: Series[]; coverVer
   return (
     <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(min(100%,8rem),1fr))] gap-4 p-0 sm:gap-5" role="list" aria-label="Series covers">
       {series.map(item => (
-        <li key={item.rootId + item.key} className="grid min-w-0 gap-1 rounded-xl border border-transparent p-1">
-          <SeriesCoverPreview title={item.title} rootId={item.rootId} seriesKey={item.coverSeriesKey ?? item.key} available={item.hasCover}
-            revision={coverVersion} className="aspect-[2/3] rounded-lg" />
-          <a href={seriesHref(item.rootId, item.key)} className="grid gap-1 rounded-lg py-1 text-start text-ink no-underline hover:bg-panel">
-            <span className="line-clamp-2 min-h-10 px-1 text-sm font-semibold wrap-anywhere" title={item.title}>{item.title}</span>
+        <li key={item.rootId + item.key} className="min-w-0">
+          <a href={seriesHref(item.rootId, item.key)} className="group grid h-full content-start gap-1 rounded-xl border border-transparent
+            p-1 text-ink no-underline hover:border-line hover:bg-panel">
+            <SeriesCover rootId={item.rootId} seriesKey={item.coverSeriesKey ?? item.key} available={item.hasCover}
+              revision={coverVersion} className="aspect-[2/3] rounded-lg" />
+            <span className="line-clamp-2 min-h-10 px-1 pt-1 text-sm font-semibold wrap-anywhere" title={item.title}>{item.title}</span>
             <span className="px-1 pb-1 text-xs text-muted">{item.fileCount.toLocaleString()} {item.fileCount === 1 ? 'file' : 'files'}</span>
           </a>
         </li>
@@ -752,18 +770,17 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   );
 }
 
-function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, search, sort, filters, catalogView, focusSeriesKey,
+function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, search, sort, filters, catalogView, focusSeriesKey, reading = 'all',
   ...inventory }: InventoryActions & {
-  scanComplete: boolean; onInspect?: Inspect; coverVersion: string; coverGrid: boolean; search: string; sort: SeriesSort;
-  filters: CatalogFilterValues; catalogView: CatalogView; focusSeriesKey?: string;
+  scanComplete: boolean; onInspect?: Inspect; coverVersion: string; coverGrid: boolean; search: string; sort: SeriesSort | IntakeSort;
+  filters: CatalogFilterValues; catalogView: CatalogView; focusSeriesKey?: string; reading?: ReadingStatus;
 }) {
   const { rootId, version, onSignedOut } = inventory;
   const [lookupRevision, setLookupRevision] = useState(0);
   const [coverDrafts, setCoverDrafts] = useState<Record<string, CoverChoice>>({});
-  const [matchReview, setMatchReview] = useState<Series[] | null>(null);
-  const [selected, setSelected] = useState<Series[] | null>(null);
-  const [grouping, setGrouping] = useState(false);
-  const params = catalogFilterQuery(filters, catalogView === 'library');
+  const [batchAction, setBatchAction] = useState<'link' | IntakeCoverSource | null>(null);
+  const [grouping, setGrouping] = useState<Series[] | null>(null);
+  const params = catalogFilterQuery(filters, catalogView === 'library', reading);
   params.set('search', search);
   params.set('sort', sort);
   params.set('view', catalogView);
@@ -776,7 +793,13 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, se
     const timer = window.setInterval(() => setLookupRevision(value => value + 1), 3000);
     return () => window.clearInterval(timer);
   }, [queued]);
-  const closeMatches = onInspect ? page?.items.filter(item => item.aniList?.close && item.aniList.revision) ?? [] : [];
+  const canSelect = !!onInspect && !focusSeriesKey;
+  const pageKeys = canSelect ? page?.items.map(item => item.key) ?? [] : [];
+  const selection = useReleaseSelection(String(offset), pageKeys, canSelect);
+  const selected = page?.items.filter(item => selection.selected.has(item.key)) ?? [];
+  const suggestionKeys = canSelect ? page?.items.filter(hasIntakeSuggestion).map(item => item.key) ?? [] : [];
+  const allSuggestionsSelected = suggestionKeys.every(key => selection.selected.has(key));
+  const batchBusy = batchAction !== null;
 
   function setCoverDraft(key: string, choice: CoverChoice | undefined) {
     setCoverDrafts(current => {
@@ -791,37 +814,50 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, se
     <>
       {error && <InventoryError retry={retry}>Could not load the inventory.</InventoryError>}
       {!page && !error && <p role="status">Loading inventory…</p>}
-      {onInspect && !focusSeriesKey && page && (page.items.length > 0 || selected) && <div className="action-row">
-        <Button variant="secondary" onClick={() => setSelected(current => current ? null : [])}>
-          {selected ? 'Cancel selection' : 'Select series to group'}
-        </Button>
-        {selected && <Button disabled={selected.length < 2} onClick={() => setGrouping(true)}>
-          Group selected ({selected.length})
-        </Button>}
+      {canSelect && pageKeys.length > 0 && <div role="group" aria-label="Import series actions"
+        className="surface sticky top-[env(safe-area-inset-top)] z-10 flex flex-wrap items-center justify-between gap-2 p-2 shadow-sm">
+        <div className="action-row">
+          <LinkIntakeMatches series={selected} coverDrafts={coverDrafts} onCoverDraftChange={setCoverDraft}
+            busy={batchAction === 'link'} disabled={batchBusy} onBusyChange={busy => setBatchAction(busy ? 'link' : null)}
+            onSignedOut={onSignedOut} onSaved={inventory.onDataChanged} onFinished={selection.stop} />
+          <Button icon={Group} variant="secondary" disabled={batchBusy || selected.length < 2} onClick={() => setGrouping(selected)}>
+            Group selected
+          </Button>
+          <IntakeCoverActions series={selected} active={batchAction === 'link' ? null : batchAction}
+            disabled={batchBusy} onChangeActive={setBatchAction} onCoverDraftChange={setCoverDraft}
+            onSignedOut={onSignedOut} onSaved={inventory.onDataChanged} />
+        </div>
+        <div className="action-row ms-auto justify-end">
+          <span role="status" className="text-sm text-muted tabular-nums">{selected.length.toLocaleString()} selected</span>
+          <Button variant="ghost" disabled={batchBusy || !suggestionKeys.length} onClick={() => selection.toggle(suggestionKeys)}
+            title="Toggle series with AniList suggestions on this page">
+            {suggestionKeys.length > 0 && allSuggestionsSelected ? 'Deselect suggestions' : 'Select suggestions'}
+          </Button>
+          <Button variant="ghost" disabled={batchBusy || selected.length === pageKeys.length} onClick={() => selection.select(pageKeys)}>
+            Select this page
+          </Button>
+          <Button variant="ghost" disabled={batchBusy || !selected.length} onClick={selection.stop}>Clear selection</Button>
+        </div>
       </div>}
-      {grouping && selected && <IntakeGroupingDialog rootId={rootId} series={selected} onSignedOut={onSignedOut}
-        onClose={() => setGrouping(false)} onSaved={() => { setGrouping(false); setSelected(null); inventory.onDataChanged(); }} />}
-      {closeMatches.length > 0 && <Button variant="secondary" className="justify-self-start"
-        onClick={() => setMatchReview(closeMatches)}>Review close matches ({closeMatches.length})</Button>}
-      {matchReview && <ReviewIntakeMatches series={matchReview} coverDrafts={coverDrafts} onCoverDraftChange={setCoverDraft} onSignedOut={onSignedOut}
-        onSaved={inventory.onDataChanged} onClose={() => setMatchReview(null)} />}
+      {grouping && <IntakeGroupingDialog rootId={rootId} series={grouping} onSignedOut={onSignedOut}
+        onClose={() => setGrouping(null)} onSaved={() => { setGrouping(null); selection.stop(); inventory.onDataChanged(); }} />}
       {page?.total === 0 && (focusSeriesKey ? <p>This series is no longer in this Import folder.</p> :
-        search || filterCounts(filters).total ?
+        search || reading !== 'all' || filterCounts(filters).total ?
         <p>No series match these filters.</p> : scanComplete && (catalogView === 'library' ?
           <div className="action-row"><p className="m-0">No confirmed series are published in this folder.</p>
             <ActionLink variant="secondary" href="#tools/metadata">Review associations and metadata</ActionLink></div> :
-          <p>{queued ? 'Waiting for queued AniList suggestions…' : catalogView === 'all' ? 'No supported files found.' : 'No series match this view.'}</p>))}
+          <p>{queued ? 'Waiting for queued AniList suggestions…' : catalogView === 'all' ? 'No supported files found.' :
+            catalogView === 'pending' ? 'No files awaiting import.' : 'No series match this view.'}</p>))}
       {page && page.total > 0 && (
         <>
           {coverGrid ? <CoverGrid series={page.items} coverVersion={coverVersion} /> : (
             <ul className={`m-0 grid min-w-0 list-none gap-2 p-0 ${onInspect ? 'intake-series-list' : ''}`} role="list" aria-label="Series groups">
               {page.items.map(series => <SeriesRow key={series.key} series={series} catalogView={catalogView} initiallyOpen={!!focusSeriesKey}
                 coverDraft={coverDrafts[series.key]} onCoverDraftChange={choice => setCoverDraft(series.key, choice)}
-                onInspect={onInspect} coverVersion={coverVersion} {...inventory} selection={selected ? {
-                  checked: selected.some(item => item.key === series.key),
-                  disabled: selected.length >= 50 && !selected.some(item => item.key === series.key),
-                  toggle: () => setSelected(current => current?.some(item => item.key === series.key)
-                    ? current.filter(item => item.key !== series.key) : [...(current ?? []), series]),
+                onInspect={onInspect} coverVersion={coverVersion} {...inventory} actionsDisabled={batchBusy} selection={canSelect ? {
+                  checked: selection.selected.has(series.key),
+                  disabled: batchBusy,
+                  toggle: () => selection.toggle([series.key]),
                 } : undefined} />)}
             </ul>
           )}
@@ -900,13 +936,15 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
     managedFolders: LibraryRoot[]; intakeDestinations?: LibraryRoot[]; onInventoryChanged: () => void; focusSeriesKey?: string;
     onQuickScan?: () => void }) {
   const [selectedView, setView] = useState<InventoryView | null>(null);
-  const [intakeView, setIntakeView] = useState<typeof intakeViews[number]['value']>('all');
+  const [intakeView, setIntakeView] = useState<typeof intakeViews[number]['value']>('pending');
   const [item, setItem] = useState<Inspection | null>(null);
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [seriesSort, setSeriesSort] = useState<SeriesSort>('title');
-  const [intakeSort, setIntakeSort] = useState<IntakeSort>('title');
+  const [intakeSort, setIntakeSort] = useState<IntakeSort>('indexed');
   const [fileSort, setFileSort] = useState<FileSort>('path');
+  const [intakeFileSort, setIntakeFileSort] = useState<IntakeFileSort>('indexed');
+  const [reading, setReading] = useState<ReadingStatus>('all');
   const [filters, setFilters] = useState(defaultCatalogFilters);
   const [saveFilters, setSaveFilters] = useState(false);
   const { tags } = useTagNames(saveFilters ? `${ROOTS_URL}/${inventory.rootId}/tags` : '', inventory.version, inventory.onSignedOut);
@@ -928,6 +966,7 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
   const coverView = hasCovers && !intake;
   const view = selectedView && (selectedView !== 'covers' || coverView) ? selectedView : coverView ? 'covers' : 'series';
   const groupSort = intake ? intakeSort : seriesSort;
+  const fileOrder = intake ? intakeFileSort : fileSort;
   const options: { value: InventoryView; label: string }[] = [];
   if (coverView) options.push({ value: 'covers', label: 'Covers' });
   options.push({ value: 'series', label: 'Series' }, { value: 'files', label: 'Files' });
@@ -967,27 +1006,27 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
         <SearchField className="flex-[1_1_13rem]" placeholder={view === 'files' ? 'Search files' : 'Search series'}
           aria-label={view === 'files' ? 'Search files' : 'Search series'} maxLength={160}
           value={search} onChange={event => setSearch(event.target.value)} />
-        {!intake && view === 'files' && <Select label="Sort files" value={fileSort} options={fileSortOptions}
-          onChange={setFileSort} className="w-58 max-w-full" />}
-        {view !== 'files' && <>
-          {intake ? <Select label="Sort series" value={intakeSort} options={sortOptions} onChange={setIntakeSort} className="w-50 max-w-full" />
-            : <Select label="Sort series" value={seriesSort} options={librarySortOptions} onChange={setSeriesSort} className="w-58 max-w-full" />}
-        </>}
+        {view === 'files' ? (intake ?
+          <Select label="Sort files" value={intakeFileSort} options={intakeFileSortOptions} onChange={setIntakeFileSort} className="w-58 max-w-full" /> :
+          <Select label="Sort files" value={fileSort} options={fileSortOptions} onChange={setFileSort} className="w-58 max-w-full" />) :
+          (intake ? <Select label="Sort series" value={intakeSort} options={intakeSortOptions} onChange={setIntakeSort} className="w-50 max-w-full" /> :
+            <Select label="Sort series" value={seriesSort} options={librarySortOptions} onChange={setSeriesSort} className="w-58 max-w-full" />)}
+        {!intake && <Select label="Reading status" value={reading} options={readingOptions} onChange={setReading} className="w-40 max-w-full" />}
         {(!intake || view !== 'files') && <CatalogFilters rootId={inventory.rootId} version={inventory.version} library={!intake}
           onSignedOut={inventory.onSignedOut} filters={filters} onChange={setFilters} />}
       </div>
-      {!intake && view !== 'files' && activeFilters.coverage === 0 && (activeFilters.total > 0 || query) &&
+      {!intake && view !== 'files' && reading === 'all' && activeFilters.advanced === 0 && (activeFilters.total > 0 || query) &&
         <Button variant="secondary" className="justify-self-start" onClick={() => setSaveFilters(true)}>Save filters as collection</Button>}
       {saveFilters && <Modal title="Save filters as collection" onClose={() => setSaveFilters(false)}>
         <CollectionForm preset={{ search: query, coverOnly: filters.coverOnly, includeTags: filters.includeTags, excludeTags: filters.excludeTags }} tags={tags} onSignedOut={inventory.onSignedOut}
           onCancel={() => setSaveFilters(false)} onSaved={collection => { setSaveFilters(false); notify('success', `Created collection “${collection.name}”.`); }} />
       </Modal>}
-      {view === 'files' ? <FileInventory key={JSON.stringify([catalogView, query, fileSort, intake ? null : filters])} {...catalog} onInspect={onInspect}
-        management={intake ? catalog : undefined} search={query} catalogView={catalogView} sort={intake ? undefined : fileSort} filters={intake ? undefined : filters}
-        onCoverageChanged={intake ? undefined : catalog.onDataChanged} /> :
-        <GroupedInventory key={JSON.stringify([view, catalogView, query, groupSort, filters])}
+      {view === 'files' ? <FileInventory key={JSON.stringify([catalogView, query, fileOrder, reading, intake ? null : filters])} {...catalog} onInspect={onInspect}
+        management={intake ? catalog : undefined} search={query} catalogView={catalogView} sort={fileOrder} filters={intake ? undefined : filters}
+        reading={reading} onCoverageChanged={intake ? undefined : catalog.onDataChanged} /> :
+        <GroupedInventory key={JSON.stringify([view, catalogView, query, groupSort, reading, filters])}
           {...catalog} scanComplete={scanComplete} onInspect={onInspect} catalogView={catalogView}
-          coverVersion={coverVersion} coverGrid={view === 'covers'} search={query} sort={groupSort} filters={filters} />}
+          coverVersion={coverVersion} coverGrid={view === 'covers'} search={query} sort={groupSort} filters={filters} reading={intake ? undefined : reading} />}
       {intakeDetails}
     </section>
   );

@@ -5,10 +5,11 @@ using Microsoft.Data.Sqlite;
 namespace MangaOrganizer.Server;
 
 internal sealed record LibraryFilters(int? MinTotalChapters, int? MaxTotalChapters, int? MinAvailableChapters, int? MaxAvailableChapters,
-    double? MinPagesPerChapter, double? MaxPagesPerChapter, string? Availability)
+    double? MinPagesPerChapter, double? MaxPagesPerChapter, string? Availability, string? PublicationStatus, string? Reading)
 {
     public bool Active => MinTotalChapters.HasValue || MaxTotalChapters.HasValue || MinAvailableChapters.HasValue ||
-        MaxAvailableChapters.HasValue || MinPagesPerChapter.HasValue || MaxPagesPerChapter.HasValue || Availability is not null;
+        MaxAvailableChapters.HasValue || MinPagesPerChapter.HasValue || MaxPagesPerChapter.HasValue ||
+        Availability is not null || PublicationStatus is not null || Reading is not null;
     public bool NeedsCoverage => MinAvailableChapters.HasValue || MaxAvailableChapters.HasValue || Availability is not null || NeedsPages;
     public bool NeedsPages => MinPagesPerChapter.HasValue || MaxPagesPerChapter.HasValue;
 
@@ -34,10 +35,15 @@ internal sealed record LibraryFilters(int? MinTotalChapters, int? MaxTotalChapte
             return null;
         }
 
-        var availability = query.TryGetValue("availability", out var status) ? status.ToString() : null;
+        string? Value(string name) => query.TryGetValue(name, out var value) ? value.ToString() : null;
+        var availability = Value("availability");
+        var publicationStatus = Value("publicationStatus")?.ToUpperInvariant();
+        var reading = Value("reading");
         filter = new(Integer("minTotalChapters"), Integer("maxTotalChapters"), Integer("minAvailableChapters"),
-            Integer("maxAvailableChapters"), Number("minPagesPerChapter"), Number("maxPagesPerChapter"), availability);
+            Integer("maxAvailableChapters"), Number("minPagesPerChapter"), Number("maxPagesPerChapter"), availability, publicationStatus, reading);
         return valid && (availability is null or "complete" or "missing" or "unknown")
+            && (publicationStatus is null or "FINISHED" or "RELEASING" or "NOT_YET_RELEASED" or "CANCELLED" or "HIATUS")
+            && (reading is null or "started" or "not-started")
             && !(filter.MinTotalChapters > filter.MaxTotalChapters || filter.MinAvailableChapters > filter.MaxAvailableChapters ||
                 filter.MinPagesPerChapter > filter.MaxPagesPerChapter);
     }
@@ -64,7 +70,7 @@ internal sealed partial class LibraryStore
     private static void RegisterTagMatch(SqliteConnection database) => database.CreateFunction<string?, string, bool>("tag_equals",
         (left, right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase), isDeterministic: true);
 
-    private static string BindAdvancedFilter(SqliteCommand command, LibraryFilters? filter)
+    private static string BindAdvancedFilter(SqliteCommand command, LibraryFilters? filter, Guid? owner)
     {
         if (filter is not { Active: true }) return "";
         void Add(string key, object? value) => command.Parameters.AddWithValue(key, value ?? DBNull.Value);
@@ -75,9 +81,11 @@ internal sealed partial class LibraryStore
         Add("$minPagesPerChapter", filter.MinPagesPerChapter);
         Add("$maxPagesPerChapter", filter.MaxPagesPerChapter);
         Add("$availability", filter.Availability);
+        Add("$publicationStatus", filter.PublicationStatus);
         return """
              AND ($minTotalChapters IS NULL OR candidate.total_chapters >= $minTotalChapters)
              AND ($maxTotalChapters IS NULL OR candidate.total_chapters <= $maxTotalChapters)
+             AND ($publicationStatus IS NULL OR replace(trim(candidate.status), ' ', '_') = $publicationStatus COLLATE NOCASE)
             """ + (filter.NeedsCoverage ? """
              AND ($minAvailableChapters IS NULL OR candidate.available_chapters >= $minAvailableChapters)
              AND ($maxAvailableChapters IS NULL OR candidate.available_chapters <= $maxAvailableChapters)
@@ -85,7 +93,37 @@ internal sealed partial class LibraryStore
             """ : "") + (filter.NeedsPages ? """
              AND ($minPagesPerChapter IS NULL OR candidate.pages_per_chapter >= $minPagesPerChapter)
              AND ($maxPagesPerChapter IS NULL OR candidate.pages_per_chapter <= $maxPagesPerChapter)
-            """ : "");
+            """ : "") + BindReadingFilter(command, filter.Reading, owner);
+    }
+
+    private static string BindReadingFilter(SqliteCommand command, string? reading, Guid? owner)
+    {
+        if (reading is null) return "";
+        command.Parameters.AddWithValue("$readingOwner", owner ?? throw new ArgumentNullException(nameof(owner)));
+        command.Parameters.AddWithValue("$started", reading == "started");
+        return """
+             AND EXISTS (
+                SELECT 1 FROM published_members member
+                WHERE member.root_id = candidate.root_id AND member.library_key = candidate.series_key
+                    AND (EXISTS (
+                        SELECT 1 FROM library_file f JOIN reading_progress progress ON progress.content_id = f.content_id
+                        WHERE f.root_id = member.root_id AND f.series_key = member.series_key AND progress.owner_id = $readingOwner
+            """ + LibraryVisibility + """
+                    ) OR EXISTS (
+                        SELECT 1 FROM chapter_completion chapter
+                        WHERE chapter.owner_id = $readingOwner AND chapter.completed AND chapter.work_key IN (
+                            SELECT member.work_key
+                            UNION ALL SELECT lower(member.root_id) || '/' || member.series_key
+                            UNION ALL SELECT alias.previous_id FROM series_identity_alias alias WHERE alias.series_id = member.work_key
+                        )
+                        AND NOT EXISTS (
+                            SELECT 1 FROM chapter_completion current
+                            WHERE current.owner_id = chapter.owner_id AND current.work_key = member.work_key
+                                AND current.volume = chapter.volume AND current.chapter = chapter.chapter AND NOT current.completed
+                        )
+                    ))
+             ) = $started
+            """;
     }
 
     private static string SeriesFilterCandidates(LibraryFilters? filter) => filter is not { NeedsCoverage: true } ? "folder_series" : "filter_metrics";

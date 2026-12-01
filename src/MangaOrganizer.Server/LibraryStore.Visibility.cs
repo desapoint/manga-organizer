@@ -52,6 +52,9 @@ internal sealed partial class LibraryStore
                 WHERE json_type(candidate.value, '$.MatchingTitle') = 'text') = 1)
         """;
 
+    internal static bool IsIntakeView(string? view) =>
+        view is "all" or "pending" or "attention" or "association" or "series" or "metadata" or "cover" or "close" or "ready" or "transfer-blocked";
+
     private static string CatalogVisibility(string? view) => view switch
     {
         "library" => " " + LibraryVisibility,
@@ -62,6 +65,7 @@ internal sealed partial class LibraryStore
         "metadata" => " AND (" + MissingMetadata + ")",
         "cover" => " AND (" + MissingCover + ")",
         "close" => " AND (" + CanConfirmIntakeProposal + ") AND (" + CloseAniListProposal + ")",
+        "pending" => " AND NOT (1" + LibraryVisibility + " AND COALESCE(" + IntakeDestination + " = f.root_id, 1))",
         "ready" => " AND " + ReadyIntakeTransfer,
         "transfer-blocked" => " AND NOT " + ReadyIntakeTransfer + " AND COALESCE(" + IntakeDestination + " <> f.root_id, 1)",
         _ => "",

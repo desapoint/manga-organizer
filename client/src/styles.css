@@ -276,7 +276,7 @@
                          ". match match match"
                          ". confirm search info";
   }
-  .intake-series-header[data-selecting=true] { --selection-width: 2.25rem; }
+  .intake-series-header[data-selecting=true] { --selection-width: 2.75rem; }
   .intake-series-selection { grid-area: selection; }
   .intake-series-primary { grid-area: primary; }
   .intake-series-thumbnail { @apply h-16.5 w-11 shrink-0 rounded-md; }

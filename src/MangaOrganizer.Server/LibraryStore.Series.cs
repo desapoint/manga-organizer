@@ -61,9 +61,15 @@ internal sealed partial class LibraryStore
         command.ExecuteNonQuery();
     }
 
-    private static string SeriesQuery(string? view = null, bool review = false, bool sortByAdded = false)
+    private static string SeriesQuery(string? view = null, bool review = false, string? sort = null)
     {
         var published = view == "library";
+        var additionDate = sort switch
+        {
+            "added" or "oldest-added" => "MAX(" + LibraryAddedAt + ")",
+            "indexed" => "MAX(f.indexed_at)",
+            _ => "NULL",
+        };
         var files = review ? """
             , json_group_array(json_object('FileId', f.id, 'ContentId', f.content_id) ORDER BY f.id)
                   FILTER (WHERE f.content_id IS NOT NULL) AS review_files
@@ -74,7 +80,7 @@ internal sealed partial class LibraryStore
                 MAX(f.series_title IS NOT NULL) AS suggested, MAX(f.modified_at) AS latest,
                 EXISTS(SELECT 1 FROM library_series_cover cover WHERE cover.root_id = f.root_id AND cover.series_key = f.series_key) AS has_cover,
         """ + " " + SharedSeriesId + " AS linked_metadata"
-            + (sortByAdded ? ", MAX(" + LibraryAddedAt + ")" : ", NULL") + " AS latest_addition" + files + """
+            + ", " + additionDate + " AS latest_addition" + files + """
 
             FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
             LEFT JOIN content_metadata cm ON cm.content_id = f.content_id
@@ -92,6 +98,7 @@ internal sealed partial class LibraryStore
                     WHERE pref.series_id = m.id
                 ) AS has_cover, m.id IS NOT NULL AS has_metadata,
                 m.kind, m.summary, m.summary_markup, m.status, m.total_chapters, m.total_volumes, m.provider_id, g.linked_metadata AS shared_work,
+                m.id AS work_key,
                 binding.metadata_id IS NULL AND NOT EXISTS (
                     SELECT 1 FROM library_file peer JOIN content_metadata linked ON linked.content_id = peer.content_id
                     WHERE peer.root_id = g.root_id AND peer.series_key = g.series_key) AS can_confirm_match
@@ -112,7 +119,7 @@ internal sealed partial class LibraryStore
             ), folder_series AS (
                 SELECT root_id, series_key, tags, title, library_count AS file_count,
                     suggested, library_latest AS latest, library_latest_addition AS latest_addition,
-                    cover_key IS NOT NULL AS has_cover, has_metadata, cover_key, total_chapters, total_volumes
+                    cover_key IS NOT NULL AS has_cover, has_metadata, cover_key, total_chapters, total_volumes, status
                 FROM published_members WHERE series_key = library_key AND ($seriesKey IS NULL OR EXISTS(
                     SELECT 1 FROM published_members member WHERE member.root_id = published_members.root_id
                         AND member.library_key = published_members.library_key AND member.series_key = $seriesKey))
@@ -121,7 +128,7 @@ internal sealed partial class LibraryStore
     }
 
     public CatalogPage<CatalogSeries> ReadSeries(Guid? id, int offset, int limit, SeriesFilters filters, string? sort = null,
-        string? seriesKey = null, Guid? manualCollection = null, string? view = null, LibraryFilters? advanced = null)
+        string? seriesKey = null, Guid? manualCollection = null, string? view = null, LibraryFilters? advanced = null, Guid? owner = null)
     {
         using var database = view is "cover" or "attention" ? OpenCoverDatabase() : OpenDatabase();
         RegisterTitleSearch(database);
@@ -139,7 +146,7 @@ internal sealed partial class LibraryStore
                 WHERE i.collection_id = $collection AND i.root_id = candidate.root_id AND i.series_key = candidate.series_key))
             """;
         var filter = " FROM " + SeriesFilterCandidates(advanced) + " candidate WHERE " + SeriesTagFilter +
-            BindAdvancedFilter(command, advanced) + (published ? """
+            BindAdvancedFilter(command, advanced, owner) + (published ? """
                  AND ($search = '' OR EXISTS(SELECT 1 FROM published_members candidate_member
                     WHERE candidate_member.root_id = candidate.root_id AND candidate_member.library_key = candidate.series_key AND
                 """ + " " + TitleMatch("candidate_member") + """
@@ -148,8 +155,8 @@ internal sealed partial class LibraryStore
                     ON member.root_id = i.root_id AND member.series_key = i.series_key
                     WHERE i.collection_id = $collection AND member.root_id = candidate.root_id AND member.library_key = candidate.series_key))
                 """ : " AND " + TitleMatch("candidate") + " AND " + collectionMatch);
-        var includeMatches = view is "all" or "attention" or "association" or "series" or "metadata" or "cover" or "close" or "ready" or "transfer-blocked";
-        var query = SeriesQuery(view, review: includeMatches, sortByAdded: sort is "added" or "oldest-added") + SeriesCoverageFilter(advanced);
+        var includeMatches = IsIntakeView(view);
+        var query = SeriesQuery(view, review: includeMatches, sort: sort) + SeriesCoverageFilter(advanced);
         command.CommandText = query + " SELECT COUNT(*)" + filter;
         command.Parameters.AddWithValue("$id", (object?)id ?? DBNull.Value);
         command.Parameters.AddWithValue("$seriesKey", (object?)seriesKey ?? DBNull.Value);
@@ -174,6 +181,7 @@ internal sealed partial class LibraryStore
             "fewest" => "file_count, ",
             "added" => "latest_addition DESC, ",
             "oldest-added" => "latest_addition IS NULL, latest_addition, ",
+            "indexed" => "latest_addition DESC, latest DESC, ",
             _ => ""
         };
         const string matchFields = """

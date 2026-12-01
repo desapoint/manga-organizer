@@ -54,7 +54,8 @@ internal sealed partial class LibraryStore
                     WHERE ref.source = '' AND ref.volume = label.volume AND ref.label = label.chapter
                         AND ref.work_key IN ({{GroupWorkKeys}})) AS mapped,
                 CASE WHEN COUNT(readable.content_id) = 1 THEN MAX(COALESCE(p.page_count, content.archive_page_count)) END AS page_count,
-                COUNT(readable.content_id) = 1 AND MAX(volume_archives.content_id IS NOT NULL) AS from_volume_archive
+                COUNT(readable.content_id) = 1 AND MAX(volume_archives.content_id IS NOT NULL) AS from_volume_archive,
+                MAX(p.page_index) AS page_index
             FROM labels label JOIN numbering n ON n.chapter = label.chapter
             LEFT JOIN coverage c ON c.volume = label.volume AND c.chapter = label.chapter
             LEFT JOIN readable ON readable.content_id = c.content_id
@@ -103,7 +104,7 @@ internal sealed partial class LibraryStore
         var catalog = ChapterCatalog(published);
         command.CommandText = catalog + " SELECT COUNT(*) FROM catalog" + filter;
         var total = (long)command.ExecuteScalar()!;
-        command.CommandText = catalog + " SELECT volume, chapter, readable_count, content_id, missing, completed, preferred, title, mapped, page_count, from_volume_archive FROM catalog"
+        command.CommandText = catalog + " SELECT volume, chapter, readable_count, content_id, missing, completed, preferred, title, mapped, page_count, from_volume_archive, page_index FROM catalog"
             + filter + " ORDER BY chapter NOT GLOB '[0-9]*', CAST(chapter AS REAL), CAST(volume AS REAL), volume, chapter LIMIT $limit OFFSET $offset;";
         var items = new List<LibraryChapter>(limit);
         using var rows = command.ExecuteReader();
@@ -111,8 +112,13 @@ internal sealed partial class LibraryStore
         {
             var label = rows.GetString(0);
             var readableCount = rows.GetInt32(2);
+            var completed = rows.GetBoolean(5);
+            var mapped = rows.GetBoolean(8);
+            var pageCount = ReadInt(rows, 9);
+            var fromVolumeArchive = rows.GetBoolean(10);
+            var pagesRead = readableCount == 1 && !mapped && !fromVolumeArchive ? ReadPages(pageCount, ReadInt(rows, 11), completed) : null;
             items.Add(new(label.Length == 0 ? null : label, rows.GetString(1), readableCount == 1 ? rows.GetString(3) : null,
-                readableCount, rows.GetBoolean(5), ReadText(rows, 6), rows.GetBoolean(4), ReadText(rows, 7), rows.GetBoolean(8), ReadInt(rows, 9), rows.GetBoolean(10)));
+                readableCount, completed, ReadText(rows, 6), rows.GetBoolean(4), ReadText(rows, 7), mapped, pageCount, fromVolumeArchive, pagesRead));
         }
         return new(total, items);
     }
