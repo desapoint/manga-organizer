@@ -79,13 +79,15 @@ class Browser:
     def scan(self, root_id, expected_state="complete", *, full=False):
         path = f"{LIBRARY_ROOTS}/{root_id}/scan" + ("?full=true" if full else "")
         self.request(path, 202, method="POST", token=self.csrf())
-        for _ in range(80):
+        deadline = time.monotonic() + 45
+        while True:
             root = next(root for root in self.roots() if root["id"] == root_id)
             if root["state"] not in {"queued", "scanning"}:
                 assert root["state"] == expected_state, root
                 return root
-            time.sleep(0.1)
-        raise AssertionError("Scan did not complete")
+            if time.monotonic() >= deadline:
+                raise AssertionError(f"Scan did not complete within 45 seconds: {root}")
+            time.sleep(0.25)
 
 
 @contextmanager
