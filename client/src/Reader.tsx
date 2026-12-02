@@ -2,6 +2,9 @@ import { ArrowLeft, BookOpen, Eye, EyeOff, Info, Settings2, ZoomIn, ZoomOut } fr
 import { useEffect, useRef, useState } from 'react';
 import { getCsrfToken } from './api';
 import { formatSize, pageCountLabel } from './library';
+import type { ReaderReleaseContext } from './library';
+import { ReaderReleaseMenu } from './ReaderReleaseMenu';
+import { EditReleaseTags } from './ReleaseTagsEditor';
 import { ReaderPagination } from './ReaderPagination';
 import type { ReadingDirection } from './ReaderPagination';
 import { MetadataDescription, MetadataStatus } from './SeriesInfo';
@@ -11,7 +14,7 @@ import { ActionLink, Button, Modal, SegmentedControl } from './ui';
 type Progress = { pageIndex: number; revision: number; completed: boolean };
 type Book = { title: string; pageCount: number; progress: Progress;
   series: { title: string | null; releaseTitle: string | null; volume: string | null; chapters: string[]; metadata: Metadata | null } | null;
-  file: { relativePath: string; rootPath: string; format: string; size: number; modifiedAt: string; sha256: string };
+  file: { id: string; rootId: string; relativePath: string; rootPath: string; format: string; size: number; modifiedAt: string; sha256: string };
 };
 type Update = { updateId: string; baseRevision: number; pageIndex: number; completed?: boolean };
 type Fit = 'page' | 'width' | 'original';
@@ -73,8 +76,8 @@ function updateId() {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
-export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId, seriesKey, preview }: {
-  contentId: string; back: string; backLabel: string; onSignedOut: () => void; fileId?: string; rootId?: string; seriesKey?: string; preview: boolean;
+export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId, seriesKey, preview, releaseContext }: {
+  contentId: string; back: string; backLabel: string; onSignedOut: () => void; fileId?: string; rootId?: string; seriesKey?: string; preview: boolean; releaseContext: ReaderReleaseContext;
 }) {
   const url = '/api/reader/' + contentId;
   const source = new URLSearchParams();
@@ -82,6 +85,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   if (rootId) source.set('root', rootId);
   if (seriesKey) source.set('series', seriesKey);
   const bookUrl = source.size ? url + '?' + source.toString() : url;
+  const [releaseRevision, setReleaseRevision] = useState(0);
   const [book, setBook] = useState<Book | null>(null);
   const [page, setPage] = useState(0);
   const [loaded, setLoaded] = useState<number | null>(null);
@@ -179,7 +183,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     if (!book) return;
     function key(event: KeyboardEvent) {
       if (event.defaultPrevented || dialog || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-        (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable], dialog'))) return;
+        (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable], dialog, [popover]'))) return;
       if (event.key === 'Escape' && !showControls) {
         restoreControlsFocus.current = true;
         setShowControls(true);
@@ -263,17 +267,21 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     <main className="reader-shell flex h-dvh flex-col overflow-hidden bg-reader-canvas text-reader-ink
       ps-[env(safe-area-inset-left)] pe-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       {(showControls || !book) && <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-line
-        bg-reader-panel px-3 py-2 md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)]">
+        bg-reader-panel px-3 py-2 lg:grid lg:grid-cols-[minmax(17.25rem,1fr)_minmax(0,2fr)_minmax(17.25rem,1fr)]">
         <ActionLink variant="ghost" icon={ArrowLeft} href={back} className="justify-self-start">{backLabel}</ActionLink>
-        <div className="order-last w-full min-w-0 text-center md:order-0">
+        <div className="order-last w-full min-w-0 text-center lg:order-0">
           {preview && <p className="m-0 text-xs text-reader-muted">Import preview</p>}
           <h1 className="m-0 line-clamp-2 text-lg leading-tight font-semibold wrap-anywhere" title={heading}>{heading}</h1>
           {book && <p className="m-0 truncate text-sm text-reader-muted" title={book.title}>{book.title}</p>}
         </div>
-        {book && <div className="flex gap-0.5 justify-self-end">
+        {book && <div className="ms-auto flex gap-0.5 justify-self-end">
           <Button className={headerButton} variant="ghost" icon={Settings2} aria-label="Reader settings" title="Reader settings" onClick={() => setDialog('settings')} />
           <Button className={headerButton} ref={visibilityButton} variant="ghost" icon={EyeOff} aria-label="Hide controls" title="Hide controls" onClick={toggleControls} />
           <Button className={headerButton} variant="ghost" icon={BookOpen} aria-label="Series metadata" title="Series metadata" onClick={() => setDialog('series')} />
+          <ReaderReleaseMenu url={url + '/releases'} source={source.toString()} contentId={contentId}
+            preview={preview} context={releaseContext} revision={releaseRevision} className={headerButton} onSignedOut={onSignedOut} />
+          <EditReleaseTags rootId={book.file.rootId} fileId={book.file.id} iconOnly className={headerButton}
+            onSignedOut={onSignedOut} onSaved={() => setReleaseRevision(value => value + 1)} />
           <Button className={headerButton} variant="ghost" icon={Info} aria-label="File details" title="File details" onClick={() => setDialog('file')} />
         </div>}
       </header>}

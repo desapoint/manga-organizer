@@ -126,17 +126,36 @@ internal sealed partial class LibraryStore
         return CanonicalChapterReleases(command, id, published);
     }
 
+    private const string CanonicalReleaseCoverage = """
+        SELECT reference.canonical_id, reference.work_key, reference.volume, reference.label, coverage.content_id
+        FROM references_for_chapter reference JOIN canonical_legacy_coverage coverage
+            ON coverage.volume = reference.volume AND coverage.chapter = reference.label
+        WHERE reference.source = '' AND coverage.work_key IN (
+        """ + GroupWorkKeys + """
+        )
+        UNION
+        SELECT reference.canonical_id, reference.work_key, reference.volume, reference.label, release.content_id
+        FROM references_for_chapter reference JOIN edition_volume_manifest edition
+            ON edition.work_key = reference.work_key AND edition.edition = reference.source AND edition.volume = reference.volume
+        JOIN edition_volume_release release ON release.manifest_id = edition.id
+        JOIN content_chapter coverage ON coverage.content_id = release.content_id
+            AND coverage.volume = reference.volume AND coverage.chapter = reference.label
+        """;
+
     private static string? FindChapterMapping(SqliteCommand command)
     {
         command.CommandText = """
             SELECT COALESCE(mapping.target_id, chapter.id) FROM canonical_chapter chapter
             LEFT JOIN canonical_chapter_mapping mapping ON mapping.source_id = chapter.id
-            WHERE chapter.source = '' AND chapter.volume = $volume AND chapter.label = $chapter
+            WHERE chapter.source = '' AND chapter.label = $chapter AND (chapter.volume = $volume OR
+                chapter.volume = '' AND EXISTS(SELECT 1 FROM (
+            """ + VolumeLinks + """
+                ) link WHERE link.chapter = $chapter AND link.volume = $volume))
                 AND chapter.work_key IN (
             """ + GroupWorkKeys + """
                 ) AND (mapping.target_id IS NOT NULL OR EXISTS(
                     SELECT 1 FROM canonical_chapter_mapping child WHERE child.target_id = chapter.id))
-            ORDER BY chapter.work_key = $work DESC, chapter.work_key LIMIT 1;
+            ORDER BY chapter.volume = $volume DESC, chapter.work_key = $work DESC, chapter.work_key LIMIT 1;
             """;
         return (string?)command.ExecuteScalar();
     }
@@ -152,26 +171,14 @@ internal sealed partial class LibraryStore
             """ + GroupWorkKeys + """
                 )
             ), references_for_chapter AS (
-                SELECT chapter.* FROM canonical_chapter chapter
+                SELECT chapter.*, requested.id AS canonical_id FROM canonical_chapter chapter
                 LEFT JOIN canonical_chapter_mapping mapping ON mapping.source_id = chapter.id
                 JOIN requested ON requested.id = COALESCE(mapping.target_id, chapter.id)
                 WHERE chapter.work_key IN (
             """ + GroupWorkKeys + """
                 )
             ), linked AS (
-                SELECT reference.work_key, reference.volume, reference.label, coverage.content_id
-                FROM references_for_chapter reference JOIN canonical_legacy_coverage coverage
-                   ON coverage.volume = reference.volume AND coverage.chapter = reference.label
-                WHERE reference.source = '' AND coverage.work_key IN (
-            """ + GroupWorkKeys + """
-                )
-                UNION
-                SELECT reference.work_key, reference.volume, reference.label, release.content_id
-                FROM references_for_chapter reference JOIN edition_volume_manifest edition
-                    ON edition.work_key = reference.work_key AND edition.edition = reference.source AND edition.volume = reference.volume
-                JOIN edition_volume_release release ON release.manifest_id = edition.id
-                JOIN content_chapter coverage ON coverage.content_id = release.content_id
-                    AND coverage.volume = reference.volume AND coverage.chapter = reference.label
+            """ + CanonicalReleaseCoverage + """
             ), readable AS (
             """ + ReadableGroupFiles + SeriesVisibility(published) + """
             )

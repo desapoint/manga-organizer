@@ -40,6 +40,8 @@ Use the shared file upload field above the submit action. Show an explicit empty
 
 Use the shared sticky action bar for Import series and files. Place actions on the left and quick selection controls on the right. Give icon-only controls hover titles and accessible names.
 
+The Library chapter and volume tabs offer independent availability and reading filters. Owned entries have an indexed local file, and Multiple versions uses distinct readable releases. From an unassigned chapter, use Assign to volume to place it on a numbered volume without leaving the chapter list. A missing chapter stays missing until a local release covers it.
+
 Place the AniList refresh action beside release totals for linked series. Refresh publication status and available chapter and volume totals while preserving local metadata and reading marks. Use the shared solid progress bar for reading and collection counts, and its striped, motion-aware variant for scans.
 
 Use shared React controls and accessibility primitives. Prefer named variants, visible focus, composable content, and Lucide icons with accessible names. Keep pagination, long Unicode titles and paths, narrow widths and unavailable states in acceptance checks. [WebUI requirements](ARCHITECTURE.md#webui-design-requirements) · [Reader roadmap](ROADMAP.md#webui-mvp)

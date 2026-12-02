@@ -375,21 +375,25 @@ function BulkReleaseTagsDialog({ rootId, fileIds, onSignedOut, onClose, onSaved 
   </Modal>;
 }
 
-export function EditReleaseTags({ iconOnly, ...props }: EditorProps & { iconOnly?: boolean }) {
+export function EditReleaseTags({ iconOnly, className, ...props }: EditorProps & { iconOnly?: boolean; className?: string }) {
   const [open, setOpen] = useState(false);
   return <>
-    <Button variant="ghost" icon={Tags} aria-label="Edit release tags" title="Edit release tags" onClick={() => setOpen(true)}>
+    <Button variant="ghost" icon={Tags} className={className} aria-label="Edit release tags" title="Edit release tags" onClick={() => setOpen(true)}>
       {!iconOnly && 'Edit release tags'}
     </Button>
     {open && <ReleaseTagsDialog {...props} onClose={() => setOpen(false)} />}
   </>;
 }
 
-export function ReleaseTagSummary({ tags }: { tags: ReleaseTags }) {
-  const text = [tags.language, tags.color !== 'unknown' && colorOptions.find(item => item.value === tags.color)?.label,
+export function releaseTagLabels(tags: ReleaseTags) {
+  return [tags.language, tags.color !== 'unknown' && colorOptions.find(item => item.value === tags.color)?.label,
     tags.censorship !== 'unknown' && censorshipOptions.find(item => item.value === tags.censorship)?.label,
     tags.sourceType !== 'unknown' && sourceTypeOptions.find(item => item.value === tags.sourceType)?.label,
     tags.edition, tags.group].filter(Boolean);
+}
+
+export function ReleaseTagSummary({ tags }: { tags: ReleaseTags }) {
+  const text = releaseTagLabels(tags);
   return <p className="m-0 text-sm text-muted wrap-anywhere">{text.length ? text.join(' · ') : tags.revision ? 'Reviewed · No tags set' : 'Awaiting tag review'}</p>;
 }
 

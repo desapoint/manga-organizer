@@ -111,8 +111,16 @@ export function linkedSeriesAction(rootId: string, seriesKey: string, label = 'O
   return { href: seriesHref(rootId, seriesKey) + '/linked', label };
 }
 
-export function seriesReaderHref(contentId: string, rootId: string, seriesKey: string, preview = false) {
-  return `#read/${contentId}/${preview ? 'intake' : 'series'}/${rootId}/${seriesKey}`;
+export type ReaderReleaseContext = { chapter?: string; volume?: string | null; fileId?: string };
+
+export function seriesReaderHref(contentId: string, rootId: string, seriesKey: string, preview = false,
+  context?: ReaderReleaseContext) {
+  const query = new URLSearchParams();
+  if (context?.chapter) query.set('chapter', context.chapter);
+  if (context?.volume) query.set('volume', context.volume);
+  if (context?.fileId) query.set('file', context.fileId);
+  const hash = `#read/${contentId}/${preview ? 'intake' : 'series'}/${rootId}/${seriesKey}`;
+  return query.size ? hash + '?' + query : hash;
 }
 
 export function seriesLocation(hash: string, view: 'series' | 'intake' = 'series'): (SeriesLocation & { linked?: boolean }) | null {

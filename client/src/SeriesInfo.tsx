@@ -60,11 +60,12 @@ export type Details = {
   indexedVolumes: number;
   volumeTitles: Record<string, string>;
   readableVolumes: string[];
-  volumeReading: { volume: string; contentId: string; releaseCount: number; pageCount?: number; pagesRead?: number }[];
-  volumeCoverage: Record<string, { chapterCount: number; pageCount?: number }>;
+  ownedVolumes: string[];
+  volumeReading: { volume: string; contentId: string; releaseCount: number; pageCount?: number; pagesRead?: number; completed?: boolean }[];
+  volumeCoverage: Record<string, { chapterCount: number; pageCount?: number; owned: boolean; completed: boolean }>;
   chapters: { volume: string | null; chapter: string; contentId: string | null; readableFiles: number; completed: boolean;
     preferredContentId?: string; missing?: boolean; title?: string; mapped?: boolean; pageCount?: number; pagesRead?: number;
-    fromVolumeArchive?: boolean }[];
+    fromVolumeArchive?: boolean; volumeLinked?: boolean }[];
   reading: { contentId: string; relativePath: string; pageIndex: number | null; pageCount: number | null; hasFinishedFile: boolean } | null;
 };
 

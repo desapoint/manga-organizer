@@ -56,6 +56,7 @@ internal static class DatabaseMigrations
         new("0042-reviewed-deletion"),
         new("0043-release-source-type"),
         new("0044-library-page-size"),
+        new("0045-chapter-volume-links"),
     ];
 
     public static int Apply(string dataDirectory)

@@ -25,6 +25,8 @@ Opening a chapter at a verified boundary starts there if no chapter-specific res
 
 ## Switching inside the reader
 
+The reader offers an explicit local release picker for a known chapter or volume. The picker opens on hover or activation and shows artwork, release tags, format, page count and the filename. The reader opens the chosen file at its own saved position. In Import preview it opens at page one. Edit release tags opens the same file-tag editor used in Library and Import.
+
 Keep two positions. Store logical chapter progress and the last logical anchor under the owner and canonical chapter. Keep per-content physical page index and revision in the existing progress path. A deliberate switch transfers the active logical position and records the chosen session release. Preserve unrelated physical resumes, explicit chapter completion and other chapters' state. Validate revisions and update IDs on the primary. Side-by-side preview and uncertain estimates do not persist a page or completion.
 
 1. Identify the current canonical chapter and source page in the versioned source manifest. Resolve the target asset and chapter boundaries. If either is unresolved, offer a labeled approximate or manual choice only where appropriate. Never present a guessed position as a match.
