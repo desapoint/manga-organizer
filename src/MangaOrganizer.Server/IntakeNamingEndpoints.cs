@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record IntakeNamingChange(string? Pattern);
+internal sealed record IntakeNamingChange(string? Pattern, IntakeNamingBlock?[]? Blocks);
 internal sealed record IntakeRulesChange(IntakeRule?[]? Rules);
 
 internal static class IntakeNamingEndpoints
@@ -29,29 +29,55 @@ internal static class IntakeNamingEndpoints
             catch (ArgumentException error) { return Results.BadRequest(new { message = error.Message }); }
             catch (LibraryFolderBusyException error) { return Results.Conflict(new { message = error.Message }); }
         }).WithMetadata(new RequestSizeLimitAttribute(32 * 1024));
-        naming.MapGet("", (Guid id, LibraryStore store) => store.ReadIntakeNaming(id) is { } pattern
-            ? Results.Ok(new { pattern, defaultPattern = IntakeNaming.DefaultPattern, example = IntakeNaming.Example(pattern) })
-            : Results.NotFound());
+        naming.MapGet("", (Guid id, LibraryStore store) =>
+        {
+            if (store.ReadIntakeNaming(id) is not { } pattern) return Results.NotFound();
+            var blocks = IntakeNaming.ReadBlocks(pattern);
+            var preview = IntakeNaming.Examples(blocks);
+            return Results.Ok(new
+            {
+                pattern = IntakeNaming.ValidPattern(pattern) ? pattern : null, defaultPattern = IntakeNaming.DefaultPattern,
+                blocks, defaultBlocks = IntakeNaming.DefaultBlocks, fields = IntakeNaming.Fields, preview.Example,
+                preview.ExampleWithoutOptionalFields
+            });
+        });
         naming.MapGet("/preview", (Guid id, string? pattern, LibraryStore store) =>
             store.ReadIntakeNaming(id) is null ? Results.NotFound()
-            : IntakeNaming.ValidPattern(pattern) ? Results.Ok(new { example = IntakeNaming.Example(pattern!) }) : InvalidPattern());
+            : IntakeNaming.ValidPattern(pattern) ? Results.Ok(IntakeNaming.Examples(IntakeNaming.ReadBlocks(pattern!))) : InvalidPattern());
+        naming.MapPost("/preview", (Guid id, IntakeNamingChange change, LibraryStore store) =>
+            store.ReadIntakeNaming(id) is null ? Results.NotFound() : CheckBlocks(change, out var preview) ?? Results.Ok(preview))
+            .WithMetadata(new RequestSizeLimitAttribute(64 * 1024));
         naming.MapPut("", async (Guid id, IntakeNamingChange change, LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
         {
             if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
-            if (!IntakeNaming.ValidPattern(change.Pattern)) return InvalidPattern();
+            if (change.Blocks is not null)
+            {
+                if (CheckBlocks(change, out _) is { } invalid) return invalid;
+            }
+            else if (!IntakeNaming.ValidPattern(change.Pattern)) return InvalidPattern();
+            var pattern = change.Blocks is { } blocks ? IntakeNaming.EncodeBlocks(blocks) : change.Pattern!;
             try
             {
-                return store.SaveIntakeNaming(id, change.Pattern!) ? Results.NoContent() : Results.NotFound();
+                return store.SaveIntakeNaming(id, pattern) ? Results.NoContent() : Results.NotFound();
             }
             catch (LibraryFolderBusyException error)
             {
                 return Results.Conflict(new { message = error.Message });
             }
-        }).WithMetadata(new RequestSizeLimitAttribute(4096));
+        }).WithMetadata(new RequestSizeLimitAttribute(64 * 1024));
+    }
+
+    private static IResult? CheckBlocks(IntakeNamingChange change, out IntakeNamingPreview? preview)
+    {
+        preview = null;
+        if (change.Pattern is not null || !IntakeNaming.ValidBlocks(change.Blocks)) return InvalidPattern();
+        preview = IntakeNaming.Examples(change.Blocks!.Select(block => block!).ToArray());
+        return preview.Example.Contains('/') && preview.ExampleWithoutOptionalFields.Contains('/') ? null
+            : Results.BadRequest(new { message = "The example filename is too long or empty. Shorten the text or remove a block." });
     }
 
     private static IResult InvalidPattern() => Results.BadRequest(new
     {
-        message = "Use available fields and include Series title or Original filename. Enter a filename without a folder or extension."
+        message = "Include Series title or Original filename and use filename-safe text in each block."
     });
 }
