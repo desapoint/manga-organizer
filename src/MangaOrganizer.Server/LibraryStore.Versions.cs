@@ -124,6 +124,15 @@ internal sealed partial class LibraryStore
         return true;
     }
 
+    public bool IsReviewedReleaseGroup(string name)
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.CommandText = "SELECT EXISTS(SELECT 1 FROM release_tag WHERE group_name = $name COLLATE NOCASE);";
+        command.Parameters.AddWithValue("$name", name);
+        return (long)command.ExecuteScalar()! != 0;
+    }
+
     public IReadOnlyList<IntakeReleaseFolder> ReadIntakeReleaseFolders(Guid root, string series, string? view)
     {
         using var database = OpenCoverDatabase();

@@ -351,6 +351,7 @@ def verify_folder_settings(owner, media):
     verify_coverage_suggestions(owner, shared["id"], media / "intake")
     verify_folder_chapters(owner, shared["id"], media / "intake")
     verify_numbered_archive_pages(owner, shared["id"], media / "intake")
+    verify_filename_release_evidence(owner, shared["id"], media / "intake")
     owner.request(f"{LIBRARY_ROOTS}/{archive['id']}", 204, method="DELETE", token=owner.csrf())
     assert (media / "archive" / "Volume.epub").exists()
     assert (media / "intake" / "Unmatched.cbz").exists()
@@ -604,6 +605,73 @@ def verify_numbered_archive_pages(owner, root, path):
         assert owner.request(reader + "/pages/1", 200) == page_one
         assert (path / (title + ".cbz")).read_bytes() == before
         (path / (title + ".cbz")).unlink()
+    owner.scan(root)
+
+
+def verify_filename_release_evidence(owner, root, path):
+    directory = path / "Release Evidence Fixture"
+    directory.mkdir()
+    patterns = {
+        "Harbor Sketch 2 (ENG) [Decensored].pdf": {("language", "en"), ("censorship", "uncensored")},
+        "Harbor Sketch 3 [English v1.1] [AI Decensored].pdf": {("language", "en"), ("censorship", "uncensored")},
+        "Harbor Sketch 4 (Digital Color) (FableTeam) [v02].pdf": {
+            ("edition", "Digital"), ("color", "full-color"),
+        },
+        "[Maker Circle (Artist Name)] Harbor Sketch 5 (x3200) [Example Comics].pdf": set(),
+        "Uncensored Diary Vol.01 [RAW].pdf": set(),
+        "Harbor Sketch Vol.06 - Censored.pdf": set(),
+        "Harbor Sketch 7 (Print Scan) (B&W) 【Français】.pdf": {
+            ("edition", "Print"), ("color", "black-and-white"), ("language", "fr"),
+        },
+        "Harbor Sketch 8 [English + FR] [Glasswork Scans] [Omnibus Edition].pdf": {
+            ("language", "en"), ("language", "fr"), ("group", "Glasswork Scans"), ("edition", "Omnibus"),
+        },
+        "Harbor Sketch 9 [pt_BR] [Partially Censored] [Scan FableTeam].pdf": {
+            ("language", "pt-br"), ("censorship", "mixed"), ("group", "FableTeam"),
+        },
+        "Harbor Sketch 10 [ENG MTL] [Group - FableTeam].pdf": {("language", "en"), ("group", "FableTeam")},
+        "[FableTeam] Harbor Sketch - Vol.11 (English).pdf": {("language", "en")},
+        "Harbor Sketch 12 (Digital) (x3200).pdf": {("edition", "Digital")},
+        "Harbor Sketch 13 (Digital) (Example Press).pdf": {("edition", "Digital")},
+        "Harbor Sketch 14 (Digital) (First Impression).pdf": {("edition", "Digital")},
+        "Harbor Sketch 15 [A Letter, Decensored].pdf": set(),
+        "Harbor Sketch 16 [Censored].pdf": {("censorship", "censored")},
+        "Harbor Sketch 17 [RAW+ENG].pdf": {("language", "en")},
+        "English/Harbor Sketch Ch.18.pdf": set(),
+        "Harbor Sketch [Uncensored]/Vol.03/Ch.19.pdf": set(),
+        "Language - French/[Uncensored]/Vol.02/Ch.20.pdf": {("language", "fr"), ("censorship", "uncensored")},
+        "[FR]/Release group - FableTeam/Harbor Sketch 21 [ENG].pdf": {
+            ("language", "en"), ("language", "fr"), ("group", "FableTeam"),
+        },
+    }
+    for name in patterns:
+        file = directory / name
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_bytes(name.encode())
+    owner.scan(root)
+    rows = owner.files(root, "?search=Release+Evidence+Fixture")["items"]
+    assert len(rows) == len(patterns)
+    locations = {}
+    for row in rows:
+        name = row["relativePath"].split("/", 1)[1]
+        url = f"/api/versions/{root}/files/{row['id']}"
+        locations[name] = url
+        before = json.loads(owner.request(url, 200))
+        observations = json.loads(owner.request(url + "/evidence", 200))
+        assert {(item["field"], item["value"]) for item in observations} == patterns[name], (name, observations)
+        assert all(item["source"] in {"Filename", "Folder"} and item["marker"] for item in observations)
+        if name.startswith("Language - French/"):
+            assert row["chapter"] == "20" and row["volume"] == "2"
+            assert {item["source"] for item in observations} == {"Folder"}
+        assert before["tags"]["revision"] == 0 and json.loads(owner.request(url, 200)) == before
+    known = locations["Harbor Sketch 10 [ENG MTL] [Group - FableTeam].pdf"]
+    release = json.loads(owner.request(known, 200))
+    owner.request(known, 204, method="PUT", token=owner.csrf(),
+                  body={"contentId": release["contentId"], "revision": 0, "group": "FableTeam"})
+    for name in ("Harbor Sketch 4 (Digital Color) (FableTeam) [v02].pdf", "[FableTeam] Harbor Sketch - Vol.11 (English).pdf"):
+        observed = json.loads(owner.request(locations[name] + "/evidence", 200))
+        assert {value["value"] for value in observed if value["field"] == "group"} == {"FableTeam"}
+    rmtree(directory)
     owner.scan(root)
 
 
