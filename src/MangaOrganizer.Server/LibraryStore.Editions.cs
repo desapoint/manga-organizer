@@ -78,11 +78,12 @@ internal sealed partial class LibraryStore
             )
             SELECT f.content_id, MIN(f.relative_path), f.extension, p.page_index, COALESCE(p.page_count, content.archive_page_count), 0,
                 f.content_id = COALESCE(preferred.content_id, local.content_id, (
-            """ + " " + RelatedPreference + """
+            """ + " " + RelatedPreference + $$"""
                 ), '') AS preferred_release
             FROM covered c JOIN library_file f ON f.content_id = c.content_id
             JOIN library_root r ON r.id = f.root_id JOIN library_content content ON content.id = f.content_id
             LEFT JOIN reading_progress p ON p.content_id = f.content_id AND p.owner_id = $owner
+                AND {{ReadingActivity("p")}}
             LEFT JOIN preferred_chapter_release preferred ON preferred.owner_id = $owner AND preferred.work_key = $work
                 AND preferred.volume = $volume AND preferred.chapter = $chapter
             LEFT JOIN preferred_chapter_release local ON local.owner_id = $owner AND local.work_key = $localWork
@@ -107,7 +108,7 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$volume", volume);
         command.Parameters.AddWithValue("$owner", owner);
         command.CommandText = "WITH covered AS (" + ScopedGroupCoverage(published) + "), volume_archive AS (" + GroupVolumeArchives
-            + "), readable AS (" + ReadableGroupFiles + SeriesVisibility(published) + """
+            + "), readable AS (" + ReadableGroupFiles + SeriesVisibility(published) + $$"""
             )
             SELECT f.content_id, MIN(f.relative_path), f.extension, p.page_index, COALESCE(p.page_count, content.archive_page_count),
                 NOT EXISTS(SELECT 1 FROM covered c WHERE c.content_id = f.content_id AND c.volume = $volume),
@@ -115,6 +116,7 @@ internal sealed partial class LibraryStore
             FROM volume_archive a JOIN readable f ON f.content_id = a.content_id
             JOIN library_content content ON content.id = f.content_id
             LEFT JOIN reading_progress p ON p.content_id = f.content_id AND p.owner_id = $owner
+                AND {{ReadingActivity("p")}}
             WHERE a.volume = $volume
             GROUP BY f.content_id ORDER BY MIN(f.relative_path);
             """;

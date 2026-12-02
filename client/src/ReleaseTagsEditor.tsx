@@ -1,4 +1,4 @@
-import { FileSearch, Tags } from 'lucide-react';
+import { FileSearch, RotateCcw, Tags } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
@@ -47,6 +47,7 @@ const valueLabel = (field: ReleaseField, value: string | null) =>
   fieldOptions[field]?.find(option => option.value === value)?.label ?? (value || 'Unset');
 
 const maxReleaseBatchFiles = 5000;
+const mixedValue = 'mixed-values';
 
 export function ReleaseSelectionActions({ selection, pageIds, rootId, onSignedOut, onSaved, persistent = false, showSelectionControls = true }: {
   selection: ReturnType<typeof useInventorySelection>; pageIds: string[]; rootId: string; onSignedOut: () => void;
@@ -80,19 +81,20 @@ function ReleaseTagFields({ values, changes, mixed, disabled, onChange, onReset 
     const options = fieldOptions[field];
     const changed = !!changes && field in changes;
     const hasMixedValues = mixed?.has(field) && !changed;
-    return <div className="grid min-w-0 gap-1">
-      {options ? <Select label={label} disabled={disabled} value={hasMixedValues ? '' : values[field] ?? 'unknown'}
-        options={hasMixedValues ? [{ value: '', label: 'Mixed values' }, ...options] : options}
-        onChange={value => { if (value) onChange(field, value); }} /> :
-        <label className="grid gap-1">{label}
+    const resetLabel = `Keep existing ${label.toLowerCase()}`;
+    return <div className="flex min-w-0 items-end gap-2">
+      {options ? <Select label={label} className="flex-1" disabled={disabled} value={hasMixedValues ? mixedValue : values[field] ?? 'unknown'}
+        options={hasMixedValues ? [{ value: mixedValue, label: 'Mixed values' }, ...options] : options}
+        onChange={value => { if (value !== mixedValue) onChange(field, value); }} /> :
+        <label className="grid min-w-0 flex-1 gap-1">{label}
           <input value={hasMixedValues ? '' : values[field] ?? ''} disabled={disabled}
             placeholder={hasMixedValues ? 'Mixed values' : field === 'language' ? 'en, ja, zh-Hant' :
               field === 'edition' ? 'e.g. Deluxe or Omnibus' : undefined}
             pattern={field === 'language' ? languagePattern : undefined} maxLength={field === 'language' ? 35 : 120}
             onChange={event => onChange(field, event.target.value || null)} />
         </label>}
-      {changed && onReset && <Button variant="ghost" size="compact" className="justify-self-start" disabled={disabled}
-        aria-label={`Keep existing ${label.toLowerCase()}`} onClick={() => onReset(field)}>Keep existing</Button>}
+      {onReset && <Button variant="secondary" size="compact" icon={RotateCcw} className="size-11 shrink-0"
+        disabled={disabled || !changed} aria-label={resetLabel} title={resetLabel} onClick={() => onReset(field)} />}
     </div>;
   }
   return <div className="grid gap-3">

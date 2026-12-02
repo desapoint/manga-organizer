@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
 
@@ -6,6 +7,8 @@ namespace MangaOrganizer.Server;
 
 internal static class ReaderEndpoints
 {
+    internal sealed record SeriesPreferenceChange([property: JsonRequired] ReaderSettings? Settings);
+
     public static void MapReader(this RouteGroupBuilder api)
     {
         var reader = api.MapGroup("/reader").RequireAuthorization();
@@ -18,6 +21,17 @@ internal static class ReaderEndpoints
 
         reader.MapGet("/recent", (HttpContext context, LibraryStore store) =>
             TryOwner(context, out var owner) ? Results.Ok(store.ReadRecentReads(owner)) : Results.Unauthorized());
+
+        reader.MapGet("/preferences", (HttpContext context, LibraryStore store) => TryOwner(context, out var owner)
+            ? Results.Ok(new { Defaults = store.ReadReaderDefaults(owner) }) : Results.Unauthorized());
+
+        reader.MapPut("/preferences", async (ReaderSettings settings, HttpContext context, IAntiforgery antiforgery, LibraryStore store) =>
+        {
+            if (!TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !settings.IsValid()) return Results.BadRequest();
+            store.SaveReaderDefaults(owner, settings);
+            return Results.NoContent();
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
 
         reader.MapGet("/{contentId}", (string contentId, string? file, Guid? root, string? series, HttpContext context, LibraryStore store, BookReader books,
             CancellationToken cancellationToken) =>
@@ -32,10 +46,12 @@ internal static class ReaderEndpoints
                 PageCount = book.Pages.Count,
                 Progress = store.ReadProgress(owner, content),
                 Series = store.ReadReaderSeries(book.Source, content),
+                Preferences = store.ReadReaderPreferences(owner, book.Source),
                 File = new
                 {
                     Id = book.Source.FileId,
                     book.Source.RootId,
+                    book.Source.SeriesKey,
                     book.Source.RootPath,
                     book.Source.RelativePath,
                     book.Source.Size,
@@ -45,6 +61,21 @@ internal static class ReaderEndpoints
                 },
             });
         });
+
+        reader.MapPut("/{contentId}/preferences", async (string contentId, string? file, Guid? root, string? series,
+            SeriesPreferenceChange change, HttpContext context, IAntiforgery antiforgery, LibraryStore store, BookReader books,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || change.Settings is { } settings && !settings.IsValid())
+                return Results.BadRequest();
+            if (!TryContentId(contentId, out var content)) return Results.NotFound();
+            if (books.Open(content, cancellationToken, file, root, series) is not { } book) return Unavailable();
+            if (file is not null && !string.Equals(file, book.Source.FileId, StringComparison.OrdinalIgnoreCase)
+                || root is not null && root != book.Source.RootId
+                || series is not null && !string.Equals(series, book.Source.SeriesKey, StringComparison.OrdinalIgnoreCase)) return Unavailable();
+            return Results.Ok(store.SaveSeriesReaderPreferences(owner, book.Source, change.Settings));
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
 
         reader.MapGet("/{contentId}/releases", (string contentId, string? file, Guid? root, string? series, string? volume,
             string? chapter, bool? preview, HttpContext context, LibraryStore store, BookReader books, CancellationToken cancellationToken) =>

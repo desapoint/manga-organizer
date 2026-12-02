@@ -6,6 +6,7 @@ import { Catalog } from './Catalog';
 import type { CatalogView } from './Catalog';
 import { PageSizeSetting } from './PageSize';
 import { Reader } from './Reader';
+import { ReaderDefaultsSetting } from './ReaderPreferences';
 import { seriesHref, seriesLocation, toolsLocation } from './library';
 import { toolsNavigation } from './toolsNavigation';
 import { Brand, Button, SectionHeader, SegmentedControl } from './ui';
@@ -125,8 +126,8 @@ function MobileNavigation({ view, tools, signingOut, onSignOut }: {
   );
 }
 
-function SettingsDetails({ appearance, onAppearanceChange, serverId }: {
-  appearance: Appearance; onAppearanceChange: (appearance: Appearance) => void; serverId: string;
+function SettingsDetails({ appearance, onAppearanceChange, serverId, onSignedOut }: {
+  appearance: Appearance; onAppearanceChange: (appearance: Appearance) => void; serverId: string; onSignedOut: () => void;
 }) {
   return (
     <>
@@ -149,6 +150,7 @@ function SettingsDetails({ appearance, onAppearanceChange, serverId }: {
         <SectionHeader id="pagination-heading" title="Lists" />
         <div className="max-w-56"><PageSizeSetting /></div>
       </section>
+      <ReaderDefaultsSetting onSignedOut={onSignedOut} />
       <section className="surface grid gap-3 p-4 sm:p-5" aria-labelledby="server-details">
         <SectionHeader id="server-details" title="Primary server" />
         <dl className="m-0">
@@ -188,16 +190,18 @@ export function Workspace({ serverId, signingOut, error, onSignOut, onSignedOut,
   const [readerPath, readerQuery] = hash.split('?', 2);
   const [, contentId, readerView, rootId, seriesKey] =
     /^#read\/([a-f0-9]{32})(?:\/(series|intake)(?:\/([a-f0-9-]{36})\/([a-f0-9]{64}))?)?$/i.exec(readerPath ?? '') ?? [];
-  const preview = readerView?.toLowerCase() === 'intake';
+  const intake = readerView?.toLowerCase() === 'intake';
   const scoped = !!(rootId && seriesKey);
-  if (contentId && (scoped || preview || !readerView)) {
+  if (contentId && (scoped || intake || !readerView)) {
     const query = new URLSearchParams(readerQuery);
     const file = query.get('file');
-    const back = preview ? scoped ? `#intake/${rootId}/${seriesKey}` : '#intake'
+    const doNotTrack = intake || query.get('doNotTrack') === 'true';
+    const back = intake ? scoped ? `#intake/${rootId}/${seriesKey}` : '#intake'
       : scoped ? seriesHref(rootId, seriesKey) : '#library';
     return <Reader key={hash} contentId={contentId} onSignedOut={onSignedOut} rootId={rootId} seriesKey={seriesKey}
       fileId={file && /^[a-f0-9]{32}$/i.test(file) ? file : undefined}
-      preview={preview} releaseContext={{ chapter: query.get('chapter') ?? undefined, volume: query.get('volume') }} back={back} backLabel={preview ? 'Back to intake' : scoped ? 'Back to series' : 'Back to library'} />;
+      intake={intake} doNotTrack={doNotTrack} releaseContext={{ chapter: query.get('chapter') ?? undefined, volume: query.get('volume') }}
+      back={back} backLabel={intake ? 'Back to intake' : scoped ? 'Back to series' : 'Back to library'} />;
   }
 
   return (
@@ -235,7 +239,7 @@ export function Workspace({ serverId, signingOut, error, onSignOut, onSignedOut,
         {error && <p role="alert" className="error">{error}</p>}
         <Catalog view={view.id} title={view.title} section={view.section} onSignedOut={onSignedOut} series={series}
           intakeSeries={intakeSeries} tools={tools}>
-          {view.id === 'settings' && <SettingsDetails appearance={appearance} onAppearanceChange={onAppearanceChange} serverId={serverId} />}
+          {view.id === 'settings' && <SettingsDetails appearance={appearance} onAppearanceChange={onAppearanceChange} serverId={serverId} onSignedOut={onSignedOut} />}
         </Catalog>
       </main>
       <MobileNavigation view={view.id} tools={tools?.module} signingOut={signingOut} onSignOut={onSignOut} />

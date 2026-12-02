@@ -49,6 +49,13 @@ Track the responsive series layout, More info dialog, library coverage and chapt
 
 The backlog defines dependencies, PR boundaries, tests and existing implementation per task. Gather hosted and real-platform evidence as each slice lands. [Implementation backlog](EXPANDED-BACKLOG.md) · [Qualification requirements](EXPANDED-ACCEPTANCE.md)
 
+### Planned reader types
+
+- [ ] Detect and save a series' media type on first open using available metadata and reliable page-layout evidence. Load its **Webtoon**, **Western comics**, or **Manga** reader profile automatically. Use the **Default** profile when the evidence is inconclusive. Let the owner correct the detected type.
+- [ ] Make all four profiles configurable separately. Start the Webtoon profile in Vertical scroll and the Manga and Western comics profiles in Paged mode. A customized profile can choose its own viewer mode, direction, page layout, fit, starting zoom and page-turn zones. **Use defaults** keeps the initial mode selected for the media type and inherits the other settings from the Default profile. A saved series override takes precedence over its profile, and reader changes can still be tried for the current session.
+- [ ] Add a **Viewer mode** dropdown with **Paged**, **Vertical scroll**, and **Horizontal scroll** so the reader can override the profile's mode. Paged mode offers single pages and two-page spreads. Vertical scroll stitches consecutive pages into one strip that can be scrolled up or down. Horizontal scroll stitches pages side by side in the selected reading direction. Both scrolling modes load nearby images as needed to keep long chapters responsive.
+- [ ] Evaluate a configurable reading width for vertical scroll that caps the strip on wide displays and fits within narrow screens. A narrower setting should let readers see more of a tall strip at once while keeping text readable.
+
 The Tools follow-up starts with playable volume actions and filtered file navigation, followed by the Duplicates and Versions modules, intake eligibility and per-folder target routing, and guarded maintenance actions. The confirmed Library admission and reset rules are documented separately. [Tools and intake](TOOLS-AND-INTAKE.md)
 
 ## Decisions

@@ -111,7 +111,7 @@ internal sealed partial class LibraryStore
                     AND (EXISTS (
                         SELECT 1 FROM library_file f JOIN reading_progress progress ON progress.content_id = f.content_id
                         WHERE f.root_id = member.root_id AND f.series_key = member.series_key AND progress.owner_id = $readingOwner
-            """ + LibraryVisibility + """
+            """ + " AND " + ReadingActivity("progress") + LibraryVisibility + """
                     ) OR EXISTS (
                         SELECT 1 FROM chapter_completion chapter
                         WHERE chapter.owner_id = $readingOwner AND chapter.completed AND chapter.work_key IN (

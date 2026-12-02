@@ -18,7 +18,11 @@ internal sealed record ResumeReading(string ContentId, string Title, Guid RootId
 internal sealed partial class LibraryStore
 {
     private static int? ReadPages(int? pageCount, int? pageIndex, bool completed) =>
-        pageCount is { } count ? completed ? count : Math.Clamp((pageIndex ?? -1) + 1, 0, count) : null;
+        pageCount is { } count ? completed ? count : pageIndex is > 0 ? Math.Min(pageIndex.Value + 1, count) : 0 : null;
+
+    // Old readers recorded a first revision on the cover. Later revisions can represent a return after reading.
+    private static string ReadingActivity(string alias) =>
+        $"({alias}.completed OR {alias}.page_index > 0 OR ({alias}.page_count > 1 AND {alias}.revision > 1))";
 
     public IReadOnlyList<ReaderSource> ReadSources(string contentId)
     {
@@ -159,6 +163,7 @@ internal sealed partial class LibraryStore
             """;
         if (command.ExecuteScalar() is not null) return new(progress, false);
         if (change.BaseRevision != progress.Revision) return new(progress, true);
+        if (change.PageIndex == 0 && progress.PageIndex == 0 && change.Completed is null) return new(progress, false);
 
         var next = new ReadingProgress(change.PageIndex, checked(progress.Revision + 1), change.Completed ?? progress.Completed);
         command.Parameters.AddWithValue("$position", next.PageIndex);
@@ -183,7 +188,7 @@ internal sealed partial class LibraryStore
     {
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
-        command.CommandText = """
+        command.CommandText = $$"""
             WITH reading_locations AS (
                 SELECT p.content_id, COALESCE(m.title, f.series_title, f.relative_path) AS title, f.root_id, f.series_key,
                     r.last_scanned_at, p.page_index, p.page_count, p.updated_at,
@@ -191,7 +196,8 @@ internal sealed partial class LibraryStore
                 FROM reading_progress p JOIN library_file f ON f.content_id = p.content_id
                 JOIN library_folder folder ON folder.root_id = f.root_id JOIN library_root r ON r.id = f.root_id
                 LEFT JOIN content_metadata cm ON cm.content_id = f.content_id LEFT JOIN series_metadata m ON m.id = cm.metadata_id
-                WHERE p.owner_id = $owner AND p.completed = 0 AND f.extension IN ('cbz', 'zip', 'cbr', 'rar') AND r.state <> 'unavailable'
+                WHERE p.owner_id = $owner AND p.completed = 0 AND {{ReadingActivity("p")}}
+                    AND f.extension IN ('cbz', 'zip', 'cbr', 'rar') AND r.state <> 'unavailable'
             )
             SELECT read.content_id, read.title, read.root_id, read.series_key,
                 EXISTS(SELECT 1 FROM library_series_cover cover WHERE cover.root_id = read.root_id AND cover.series_key = read.series_key),

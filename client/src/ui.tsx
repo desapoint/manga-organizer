@@ -118,8 +118,9 @@ export function ModalFooter({ children }: { children: ReactNode }) {
   return footer ? createPortal(children, footer) : null;
 }
 
-export function Modal({ title, onClose, children, className = '', headerClassName = '', wide = false, dismissOnBackdrop = false }: {
-  title: string; onClose: () => void; children: ReactNode; className?: string; headerClassName?: string; wide?: boolean; dismissOnBackdrop?: boolean;
+export function Modal({ title, onClose, children, className = '', headerClassName = '', bodyClassName = '', wide = false, dismissOnBackdrop = false }: {
+  title: string; onClose: () => void; children: ReactNode; className?: string; headerClassName?: string; bodyClassName?: string;
+  wide?: boolean; dismissOnBackdrop?: boolean;
 }) {
   const id = useId();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -163,7 +164,7 @@ export function Modal({ title, onClose, children, className = '', headerClassNam
         <Button variant="ghost" icon={X} className="shrink-0" aria-label="Close dialog" onClick={onClose} autoFocus />
       </div>
     </header>
-    <div className="relative min-h-0 min-w-0 overflow-y-auto overscroll-contain px-4 pt-2 pb-4 sm:px-5 sm:pb-5">
+    <div className={`relative min-h-0 min-w-0 overflow-y-auto overscroll-contain px-4 pt-2 pb-4 sm:px-5 sm:pb-5 ${bodyClassName}`}>
       <ModalPortalContext.Provider value={portal}>
         <ModalFooterContext.Provider value={footer}>{children}</ModalFooterContext.Provider>
       </ModalPortalContext.Provider>
