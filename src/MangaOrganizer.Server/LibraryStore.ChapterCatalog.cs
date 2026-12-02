@@ -8,7 +8,7 @@ internal sealed partial class LibraryStore
         SELECT DISTINCT manifest.volume, chapter.value AS chapter
         FROM edition_volume_manifest manifest, json_each(manifest.chapters) chapter
         WHERE manifest.work_key IN (
-        """ + " " + GroupWorkKeys + ")";
+        """ + " " + GroupWorkKeys + ") UNION SELECT volume, chapter FROM (" + VolumeLinks + ")";
 
     private const string CompletedChapterNumbers = """
         SELECT DISTINCT CAST(chapter AS INTEGER) FROM chapter_completion
@@ -96,8 +96,36 @@ internal sealed partial class LibraryStore
         )
         """;
 
+    private static string ListedChapterCatalog(bool published) => ChapterCatalog(published) + $$"""
+        , references_for_chapter AS MATERIALIZED (
+            SELECT ref.*, COALESCE(mapping.target_id, ref.id) AS canonical_id
+            FROM canonical_chapter ref LEFT JOIN canonical_chapter_mapping mapping ON mapping.source_id = ref.id
+            WHERE ref.work_key IN ({{GroupWorkKeys}}) AND (mapping.target_id IS NOT NULL OR EXISTS(
+                SELECT 1 FROM canonical_chapter_mapping child WHERE child.target_id = ref.id))
+        ), linked AS (
+            {{CanonicalReleaseCoverage}}
+        ), volume_links AS (
+            {{VolumeLinks}}
+        ), choices AS (
+            SELECT COALESCE(link.volume, ref.volume) AS volume, ref.label AS chapter, COUNT(DISTINCT readable.content_id) AS count
+            FROM references_for_chapter ref JOIN linked USING(canonical_id)
+            JOIN readable USING(content_id)
+            LEFT JOIN volume_links link ON ref.volume = '' AND link.chapter = ref.label
+            WHERE ref.source = ''
+            GROUP BY COALESCE(link.volume, ref.volume), ref.label
+        ), listed AS (
+            SELECT catalog.volume, catalog.chapter, COALESCE(choices.count, catalog.readable_count) AS readable_count,
+                catalog.content_id, catalog.missing AND choices.count IS NULL AS missing,
+                catalog.completed, catalog.preferred, catalog.title, catalog.mapped OR choices.count IS NOT NULL AS mapped,
+                catalog.page_count, catalog.from_volume_archive, catalog.page_index,
+                volume_links.chapter IS NOT NULL AS volume_linked
+            FROM catalog LEFT JOIN choices USING(volume, chapter)
+            LEFT JOIN volume_links USING(volume, chapter)
+        )
+        """;
+
     public CatalogPage<LibraryChapter>? ReadChapterCatalog(Guid root, string series, Guid owner, bool published, string? volume,
-        string search, int offset, int limit)
+        string search, int offset, int limit, string? availability = null, string? reading = null)
     {
         using var database = OpenDatabase();
         RegisterTitleSearch(database);
@@ -111,16 +139,21 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$released", metadata?.TotalChapters ?? 0);
         command.Parameters.AddWithValue("$filterVolume", (object?)volume ?? DBNull.Value);
         command.Parameters.AddWithValue("$search", search);
+        command.Parameters.AddWithValue("$availability", (object?)availability ?? DBNull.Value);
+        command.Parameters.AddWithValue("$reading", (object?)reading ?? DBNull.Value);
         command.Parameters.AddWithValue("$offset", offset);
         command.Parameters.AddWithValue("$limit", limit);
         const string filter = """
              WHERE ($filterVolume IS NULL OR volume = $filterVolume)
                 AND ($search = '' OR instr(chapter, $search) > 0 OR instr(volume, $search) > 0 OR title_contains(COALESCE(title, ''), $search))
+                AND ($availability IS NULL OR $availability = 'owned' AND NOT missing
+                    OR $availability = 'missing' AND missing OR $availability = 'multiple' AND readable_count > 1)
+                AND ($reading IS NULL OR completed = ($reading = 'read'))
             """;
-        var catalog = ChapterCatalog(published);
-        command.CommandText = catalog + " SELECT COUNT(*) FROM catalog" + filter;
+        var catalog = ListedChapterCatalog(published);
+        command.CommandText = catalog + " SELECT COUNT(*) FROM listed" + filter;
         var total = (long)command.ExecuteScalar()!;
-        command.CommandText = catalog + " SELECT volume, chapter, readable_count, content_id, missing, completed, preferred, title, mapped, page_count, from_volume_archive, page_index FROM catalog"
+        command.CommandText = catalog + " SELECT volume, chapter, readable_count, content_id, missing, completed, preferred, title, mapped, page_count, from_volume_archive, page_index, volume_linked FROM listed"
             + filter + " ORDER BY chapter NOT GLOB '[0-9]*', CAST(chapter AS REAL), CAST(volume AS REAL), volume, chapter LIMIT $limit OFFSET $offset;";
         var items = new List<LibraryChapter>(limit);
         using var rows = command.ExecuteReader();
@@ -133,9 +166,71 @@ internal sealed partial class LibraryStore
             var pageCount = ReadInt(rows, 9);
             var fromVolumeArchive = rows.GetBoolean(10);
             var pagesRead = readableCount == 1 && !mapped && !fromVolumeArchive ? ReadPages(pageCount, ReadInt(rows, 11), completed) : null;
-            items.Add(new(label.Length == 0 ? null : label, rows.GetString(1), readableCount == 1 ? rows.GetString(3) : null,
-                readableCount, completed, ReadText(rows, 6), rows.GetBoolean(4), ReadText(rows, 7), mapped, pageCount, fromVolumeArchive, pagesRead));
+            items.Add(new(label.Length == 0 ? null : label, rows.GetString(1), readableCount == 1 && !rows.IsDBNull(3) ? rows.GetString(3) : null,
+                readableCount, completed, ReadText(rows, 6), rows.GetBoolean(4), ReadText(rows, 7), mapped, pageCount, fromVolumeArchive, pagesRead, rows.GetBoolean(12)));
         }
         return new(total, items);
+    }
+
+    public bool AssignChapterVolume(Guid root, string series, string chapter, string volume, string? expected, Guid owner)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: false);
+        using var command = GroupCommand(database, transaction, root, series, published: true);
+        if (!GroupExists(command, published: true)) return false;
+
+        command.Parameters.AddWithValue("$chapter", chapter);
+        command.Parameters.AddWithValue("$volume", volume);
+        command.CommandText = """
+            SELECT DISTINCT f.volume FROM chapter_volume_link f WHERE f.root_id = $root AND f.chapter = $chapter AND
+            """ + " " + GroupSeriesKeys + ";";
+        string? current = null;
+        using (var rows = command.ExecuteReader())
+        {
+            if (rows.Read()) current = rows.GetString(0);
+            if (rows.Read()) return false;
+        }
+        if (current == volume) return true;
+        if (current != expected) return false;
+
+        var metadata = ReadMetadata(command);
+        AddWorkKey(command, root);
+        if (current is null)
+        {
+            command.Parameters.AddWithValue("$owner", owner);
+            command.Parameters.AddWithValue("$released", metadata?.TotalChapters ?? 0);
+            command.CommandText = ChapterCatalog(true) + " SELECT 1 FROM catalog WHERE volume = '' AND chapter = $chapter;";
+            if (command.ExecuteScalar() is null) return false;
+            command.CommandText = """
+                INSERT INTO chapter_volume_link(root_id, series_key, chapter, volume)
+                VALUES($root, $series, $chapter, $volume);
+                """;
+        }
+        else
+        {
+            command.CommandText = """
+                UPDATE chapter_volume_link AS f SET volume = $volume WHERE f.root_id = $root AND f.chapter = $chapter AND
+                """ + " " + GroupSeriesKeys + ";";
+        }
+        command.ExecuteNonQuery();
+        command.Parameters.AddWithValue("$previous", current ?? "");
+        command.CommandText = """
+            INSERT OR IGNORE INTO chapter_completion(owner_id, work_key, volume, chapter, completed)
+            SELECT owner_id, work_key, $volume, chapter, completed
+            FROM chapter_completion WHERE volume = $previous AND chapter = $chapter AND work_key IN (
+            """ + GroupWorkKeys + """
+            );
+            INSERT OR IGNORE INTO preferred_chapter_release(owner_id, work_key, volume, chapter, content_id)
+            SELECT owner_id, work_key, $volume, chapter, content_id
+            FROM preferred_chapter_release WHERE volume = $previous AND chapter = $chapter AND work_key IN (
+            """ + GroupWorkKeys + """
+            );
+            INSERT OR IGNORE INTO series_release_metadata(series_id, volume, chapter, title, summary)
+            SELECT series_id, $volume, chapter, title, summary
+            FROM series_release_metadata WHERE volume = $previous AND chapter = $chapter AND series_id = $work;
+            """;
+        command.ExecuteNonQuery();
+        transaction.Commit();
+        return true;
     }
 }

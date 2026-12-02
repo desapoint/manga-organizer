@@ -191,12 +191,13 @@ export function Workspace({ serverId, signingOut, error, onSignOut, onSignedOut,
   const preview = readerView?.toLowerCase() === 'intake';
   const scoped = !!(rootId && seriesKey);
   if (contentId && (scoped || preview || !readerView)) {
-    const file = new URLSearchParams(readerQuery).get('file');
+    const query = new URLSearchParams(readerQuery);
+    const file = query.get('file');
     const back = preview ? scoped ? `#intake/${rootId}/${seriesKey}` : '#intake'
       : scoped ? seriesHref(rootId, seriesKey) : '#library';
     return <Reader key={hash} contentId={contentId} onSignedOut={onSignedOut} rootId={rootId} seriesKey={seriesKey}
       fileId={file && /^[a-f0-9]{32}$/i.test(file) ? file : undefined}
-      preview={preview} back={back} backLabel={preview ? 'Back to intake' : scoped ? 'Back to series' : 'Back to library'} />;
+      preview={preview} releaseContext={{ chapter: query.get('chapter') ?? undefined, volume: query.get('volume') }} back={back} backLabel={preview ? 'Back to intake' : scoped ? 'Back to series' : 'Back to library'} />;
   }
 
   return (

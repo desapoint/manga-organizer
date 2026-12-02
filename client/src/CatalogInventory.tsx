@@ -867,7 +867,10 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
           {view === 'chapters' && <>
             {volume && <div className="action-row p-3"><span>Volume {volume}{selectedVolumePages != null && ` (${pageCountLabel(selectedVolumePages)})`}</span><Button variant="ghost" onClick={() => setVolume(null)}>Show all chapters</Button></div>}
             <SeriesChapterList key={volume ?? 'all-chapters'} {...seriesTools} rootId={rootId} seriesKey={seriesKey} volume={volume}
-              canEditDetails={!!details?.metadata} />
+              canEditDetails={!!details?.metadata}
+              volumes={[...new Set([...(details?.volumes ?? []),
+                ...Array.from({ length: details?.metadata?.totalVolumes ?? 0 }, (_, index) => String(index + 1))])]
+                .sort((a, b) => Number(a) - Number(b))} />
           </>}
           {view === 'volumes' && details && <SeriesVolumeList {...seriesTools} details={details} rootId={rootId} seriesKey={seriesKey}
             onBrowse={(kind, number) => { setVolume(number); setView(kind); }} />}

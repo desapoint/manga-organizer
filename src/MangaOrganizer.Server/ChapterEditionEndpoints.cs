@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace MangaOrganizer.Server;
 
+internal sealed record ChapterVolumeAssignment(string? Chapter, string? Volume, string? ExpectedVolume);
+
 internal sealed record ChapterCompletion(string? Volume, string? Chapter, bool Completed);
 
 internal sealed record ChapterPreference(string? Volume, string? Chapter, string? ContentId);
@@ -38,15 +40,29 @@ internal static class ChapterEditionEndpoints
             && store.ReadCanonicalChapterReleases(root, seriesKey.ToLowerInvariant(), chapterId.ToLowerInvariant(), owner, published == true) is { } list
                 ? Results.Ok(list) : Results.NotFound());
         series.MapGet("/chapters", (Guid root, string seriesKey, string? volume, string? search, int? offset, int? limit, bool? published,
-            LibraryStore store, HttpContext context) =>
+            string? availability, string? reading, LibraryStore store, HttpContext context) =>
         {
             if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
             if (!LibraryEndpoints.IsSeriesKey(seriesKey) || volume is not null && !BookNumbers.IsNumber(volume)
-                || search is { Length: > 25 } || !LibraryEndpoints.IsValidPage(offset, limit)) return Results.BadRequest();
+                || search is { Length: > 25 } || !LibraryEndpoints.IsValidPage(offset, limit)
+                || availability is not (null or "owned" or "missing" or "multiple")
+                || reading is not (null or "read" or "unread")) return Results.BadRequest();
             var catalog = store.ReadChapterCatalog(root, seriesKey.ToLowerInvariant(), owner, published == true,
-                volume is null ? null : BookNumbers.Canonical(volume), search?.Trim() ?? "", offset ?? 0, limit ?? 50);
+                volume is null ? null : BookNumbers.Canonical(volume), search?.Trim() ?? "", offset ?? 0, limit ?? 50, availability, reading);
             return catalog is not null ? Results.Ok(catalog) : Results.NotFound();
         });
+        series.MapPut("/chapter-volume", async (Guid root, string seriesKey, ChapterVolumeAssignment change, LibraryStore store,
+            HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !IsChapter(seriesKey, change.Volume, change.Chapter)
+                || string.IsNullOrEmpty(change.Volume) || change.ExpectedVolume is not null && !BookNumbers.IsNumber(change.ExpectedVolume))
+                return Results.BadRequest();
+            return store.AssignChapterVolume(root, seriesKey.ToLowerInvariant(), NormalizeChapter(change.Chapter),
+                NormalizeVolume(change.Volume), change.ExpectedVolume is null ? null : NormalizeVolume(change.ExpectedVolume), owner) ? Results.NoContent()
+                : Results.Conflict(new { message = "The chapter or its volume link changed. Refresh the chapter list." });
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
+
         series.MapGet("/chapter-releases", (Guid root, string seriesKey, string? volume, string? chapter, bool? published, LibraryStore store, HttpContext context) =>
             ReaderEndpoints.TryOwner(context, out var owner) && IsChapter(seriesKey, volume, chapter)
             && store.ReadChapterReleases(root, seriesKey.ToLowerInvariant(), NormalizeVolume(volume), NormalizeChapter(chapter), owner, published == true) is { } list

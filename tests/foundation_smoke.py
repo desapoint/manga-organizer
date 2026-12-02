@@ -213,6 +213,7 @@ def verify_web_setup(executable, fixture, media):
     with closing(sqlite3.connect(appdata / "organizer.sqlite")) as database:
         database.executescript("""
             DROP TABLE schema_migration;
+            DROP TABLE chapter_volume_link;
             DROP VIEW existing_chapter_labels;
             DROP VIEW canonical_legacy_coverage;
             DROP VIEW chapter_location_work;
@@ -2027,10 +2028,10 @@ def verify_series_inventory_defaults(owner, root, path):
 
     birch = details("Birch Shelf", 6, 2)
     assert birch["availableChapters"] == 3 and birch["defaultInventoryView"] == "volumes"
-    assert birch["volumeCoverage"]["1"] == {"chapterCount": 3}
+    assert birch["volumeCoverage"]["1"] == {"chapterCount": 3, "owned": True, "completed": False}
     cedar = details("Cedar Shelf", 2, 1)
     assert cedar["defaultInventoryView"] == "chapters"
-    assert cedar["volumeCoverage"]["1"] == {"chapterCount": 2, "pageCount": 2}
+    assert cedar["volumeCoverage"]["1"] == {"chapterCount": 2, "pageCount": 2, "owned": True, "completed": False}
     assert details("Elm Shelf", 5, 2)["defaultInventoryView"] == "volumes"
     assert details("Elm Shelf", 5, 12)["defaultInventoryView"] == "chapters"
     assert details("Elm Shelf", 5, 5)["defaultInventoryView"] == "chapters"
@@ -2115,6 +2116,92 @@ def verify_series_inventory_defaults(owner, root, path):
     for file in folder.iterdir():
         file.unlink()
     folder.rmdir()
+    owner.scan(root)
+
+
+def verify_library_releases(owner, root, path):
+    directory = path / "Reader Release Fixture"
+    directory.mkdir()
+    names = ["Reader Release Fixture Ch.01 [English].cbz", "Reader Release Fixture Ch.01 [Other].cbz",
+             "Reader Release Fixture Vol.01 [English].cbz", "Reader Release Fixture Vol.01 [Other].cbz",
+             "Reader Release Fixture Ch.02.cbz"]
+    for index, filename in enumerate(names):
+        with ZipFile(directory / filename, "w") as archive:
+            for page in range(3):
+                archive.writestr(f"{page:03}.png", synthetic_png(12 + index, 45 + page, 82))
+    (directory / (names[1] + ".cbz")).write_bytes((directory / names[1]).read_bytes())
+    owner.scan(root)
+    (series,) = owner.series(root, "?search=Reader+Release+Fixture")["items"]
+    url = f"{LIBRARY_ROOTS}/{root}/series/{series['key']}"
+    token = owner.csrf()
+    owner.request(url + "/metadata", 200, method="PUT", token=token,
+                  body={"title": "Reader Release Fixture", "kind": "manga", "totalChapters": 3, "totalVolumes": 3})
+    rows = owner.files(root, "?view=library&search=Reader+Release+Fixture")["items"]
+    locations = {Path(file["relativePath"]).name: file for file in rows}
+    owner.request(url + "/chapters?published=true&availability=unknown", 400)
+
+    def chapters(query=""):
+        return json.loads(owner.request(url + "/chapters?published=true" + query, 200))
+
+    multiple = chapters("&availability=multiple&limit=1")
+    assert multiple["total"] == 1 and multiple["items"][0]["chapter"] == "1"
+    assert multiple["items"][0]["readableFiles"] == 2
+    assert chapters("&availability=owned&limit=1")["total"] == 2
+    assert [item["chapter"] for item in chapters("&availability=missing&reading=unread")["items"]] == ["3"]
+    owner.request(url + "/chapter-progress?published=true", 204, method="PUT", token=token,
+                  body={"volume": None, "chapter": "1", "completed": True})
+    assert chapters("&availability=multiple&reading=read")["total"] == 1
+    assert chapters("&availability=multiple&reading=unread")["total"] == 0
+
+    first = locations[names[0]]
+    other = locations[names[1]]
+    release_url = f"/api/versions/{root}/files/{other['id']}"
+    owner.request(release_url, 204, method="PUT", token=token,
+                  body={"contentId": other["contentId"], "revision": 0, "language": "fr", "edition": "Fixture edition"})
+    reader = f"/api/reader/{first['contentId']}"
+    assert json.loads(owner.request(reader, 200))["file"]["id"] == first["id"]
+    Browser(owner.url).request(reader + "/releases", 401)
+    matches = json.loads(owner.request(reader + "/releases?chapter=1", 200))["items"]
+    assert len(matches) == 2 and matches[0]["fileId"] == first["id"]
+    assert matches[1]["tags"]["language"] == "fr" and matches[1]["tags"]["edition"] == "Fixture edition"
+    assert all(item["hasCover"] and item["pageCount"] == 3 for item in matches)
+    assert json.loads(owner.request(reader + "/releases?chapter=2", 200))["items"] == []
+    assert json.loads(owner.request(reader + "/releases?volume=1", 200))["items"] == []
+    volume = locations[names[2]]
+    volume_reader = f"/api/reader/{volume['contentId']}"
+    matches = json.loads(owner.request(volume_reader + "/releases", 200))["items"]
+    assert len(matches) == 2 and matches[0]["fileId"] == volume["id"]
+
+    change = {"chapter": "1", "volume": "02"}
+    owner.request(url + "/chapter-volume", 400, method="PUT", body=change)
+    owner.request(url + "/chapter-volume", 204, method="PUT", token=token, body=change)
+    owner.request(url + "/chapter-volume", 204, method="PUT", token=token, body=change)
+    owner.request(url + "/chapter-volume", 409, method="PUT", token=token, body={"chapter": "50", "volume": "2"})
+    owner.request(url + "/chapter-volume", 409, method="PUT", token=token, body={"chapter": "1", "volume": "3"})
+    owner.request(url + "/chapter-volume", 204, method="PUT", token=token, body={"chapter": "3", "volume": "3"})
+    assert chapters()["total"] == 3
+    (linked,) = chapters("&volume=2&availability=multiple&reading=read")["items"]
+    assert linked["chapter"] == "1" and linked["volume"] == "2"
+    (missing,) = chapters("&volume=3&availability=missing&reading=unread")["items"]
+    assert missing["chapter"] == "3" and missing["missing"]
+    matches = json.loads(owner.request(reader + "/releases", 200))
+    assert matches["volume"] == "2" and matches["chapter"] == "1" and len(matches["items"]) == 2
+    details = json.loads(owner.request(url + "/details?published=true", 200))
+    assert details["volumeCoverage"]["2"]["owned"] and details["volumeCoverage"]["2"]["completed"]
+    assert not details["volumeCoverage"]["3"]["owned"] and not details["volumeCoverage"]["3"]["completed"]
+    assert next(item for item in details["volumeReading"] if item["volume"] == "1")["releaseCount"] == 2
+
+    owner.request(url + "/chapter-volume", 409, method="PUT", token=token,
+                  body={"chapter": "1", "volume": "3", "expectedVolume": "1"})
+    owner.request(url + "/chapter-volume", 204, method="PUT", token=token,
+                  body={"chapter": "1", "volume": "3", "expectedVolume": "2"})
+    (moved,) = chapters("&volume=3&availability=multiple&reading=read")["items"]
+    assert moved["chapter"] == "1" and moved["volumeLinked"]
+    assert chapters("&volume=2")["total"] == 0
+
+    for file in directory.iterdir():
+        file.unlink()
+    directory.rmdir()
     owner.scan(root)
 
 
@@ -2335,6 +2422,8 @@ def verify_catalog_visibility(owner, root, path):
                   body={"referenceId": earlier["id"], "expectedId": earlier["id"], "canonicalId": extra["id"]})
     mapped_releases = json.loads(owner.request(url + "/chapter-releases?published=true&volume=1&chapter=1", 200))
     assert {row["relativePath"] for row in mapped_releases} == {first, later}
+    mapped_chapters = json.loads(owner.request(catalog_url + "&availability=multiple", 200))["items"]
+    assert any(chapter["chapter"] == "1" and chapter["readableFiles"] == 2 for chapter in mapped_chapters)
     owner.request(url + "/chapter-progress?published=true", 204, method="PUT", token=owner.csrf(),
                   body={"volume": "1", "chapter": "1", "completed": True})
     assert next(row for row in json.loads(owner.request(model, 200))["items"] if row["id"] == extra["id"])["completed"]
@@ -2670,6 +2759,7 @@ def smoke(start, media):
         verify_reader(first, second, roots[-1]["id"], media / "intake")
         verify_volume_chapters(first, roots[-1]["id"], media / "intake")
         verify_catalog_visibility(first, roots[-1]["id"], media / "intake")
+        verify_library_releases(first, roots[-1]["id"], media / "intake")
         verify_series_inventory_defaults(first, roots[-1]["id"], media / "intake")
         verify_intake_file_split(first, roots[-1]["id"], media / "intake")
         verify_numbered_and_manual_intake_groups(first, roots[-1]["id"], media / "intake")

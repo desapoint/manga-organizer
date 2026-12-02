@@ -34,6 +34,8 @@ internal static class ReaderEndpoints
                 Series = store.ReadReaderSeries(book.Source, content),
                 File = new
                 {
+                    Id = book.Source.FileId,
+                    book.Source.RootId,
                     book.Source.RootPath,
                     book.Source.RelativePath,
                     book.Source.Size,
@@ -42,6 +44,18 @@ internal static class ReaderEndpoints
                     Sha256 = Convert.ToHexStringLower(book.Source.Hash),
                 },
             });
+        });
+
+        reader.MapGet("/{contentId}/releases", (string contentId, string? file, Guid? root, string? series, string? volume,
+            string? chapter, bool? preview, HttpContext context, LibraryStore store, BookReader books, CancellationToken cancellationToken) =>
+        {
+            if (!TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!TryContentId(contentId, out var content)) return Results.NotFound();
+            if (volume is not null && !BookNumbers.IsNumber(volume) || chapter is not null && !BookNumbers.IsChapter(chapter))
+                return Results.BadRequest();
+            if (books.Open(content, cancellationToken, file, root, series) is not { } book) return Unavailable();
+            return Results.Ok(store.ReadReaderReleases(book.Source, content, owner,
+                volume is null ? null : BookNumbers.Canonical(volume), chapter is null ? null : BookNumbers.ChapterLabel(chapter), preview != true));
         });
 
         reader.MapGet("/{contentId}/pages/{index:int}", (string contentId, int index, HttpContext context, BookReader books,

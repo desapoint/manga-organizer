@@ -5,7 +5,10 @@ namespace MangaOrganizer.Server;
 
 internal sealed record ReaderSource(string FileId, Guid RootId, string SeriesKey, string RootPath, string RelativePath, long Size,
     DateTimeOffset ModifiedAt, byte[] Hash);
-internal sealed record ReaderSeries(string? Title, string? ReleaseTitle, string? Volume, string[] Chapters, SeriesMetadata? Metadata);
+internal sealed record ReaderSeries(string? Title, string? ReleaseTitle, string? Volume, string[] Chapters, SeriesMetadata? Metadata, bool VolumeArchive);
+internal sealed record ReaderReleaseChoice(string ContentId, string FileId, string RelativePath, string Format, int? PageCount,
+    bool HasCover, string? CoverSeriesKey, ReleaseTags Tags);
+internal sealed record ReaderReleases(Guid RootId, string SeriesKey, string? Volume, string? Chapter, IReadOnlyList<ReaderReleaseChoice> Items);
 internal sealed record ReadingProgress(int PageIndex, int Revision, bool Completed);
 internal sealed record ReadingChange(Guid UpdateId, int BaseRevision, int PageIndex, bool? Completed);
 internal sealed record ReadingResult(ReadingProgress Progress, bool Conflict);
@@ -43,7 +46,7 @@ internal sealed partial class LibraryStore
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
-        using var command = GroupCommand(database, transaction, source.RootId, source.SeriesKey);
+        using var command = GroupCommand(database, transaction, source.RootId, source.SeriesKey, published: true);
         command.Parameters.AddWithValue("$file", source.FileId);
         command.Parameters.AddWithValue("$content", contentId);
         command.CommandText = $$"""
@@ -54,12 +57,20 @@ internal sealed partial class LibraryStore
             """;
         FileCoverageState coverage;
         string? title;
+        bool volumeArchive;
         using (var rows = command.ExecuteReader())
         {
             if (!rows.Read()) return null;
             title = ReadText(rows, 0);
+            volumeArchive = !rows.IsDBNull(1) && rows.IsDBNull(2);
             coverage = FileCoverage(ReadText(rows, 1), ReadText(rows, 2), rows.GetBoolean(3), ReadText(rows, 4),
                 JsonSerializer.Deserialize<string[][]>(rows.GetString(5)) ?? [], ReadText(rows, 6), ReadText(rows, 7));
+        }
+        if (coverage.Volume is null && !coverage.MultipleVolumes && coverage.Chapters is [var unnumbered])
+        {
+            command.Parameters.AddWithValue("$unnumbered", unnumbered);
+            command.CommandText = "SELECT volume FROM (" + VolumeLinks + ") WHERE chapter = $unnumbered;";
+            if (command.ExecuteScalar() is string volume) coverage = coverage with { Volume = volume };
         }
         var metadata = ReadMetadata(command);
         string? releaseTitle = null;
@@ -74,7 +85,53 @@ internal sealed partial class LibraryStore
                 """ + " " + MetadataIdForGroup + " ORDER BY chapter = $chapter DESC LIMIT 1;";
             releaseTitle = command.ExecuteScalar() as string;
         }
-        return new(metadata?.Title ?? title, releaseTitle, coverage.Volume, coverage.Chapters, metadata);
+        return new(metadata?.Title ?? title, releaseTitle, coverage.Volume, coverage.Chapters, metadata, volumeArchive || coverage.Chapters.Length > 1);
+    }
+
+    public ReaderReleases ReadReaderReleases(ReaderSource source, string contentId, Guid owner, string? volume, string? chapter, bool published)
+    {
+        if (volume is null && chapter is null && ReadReaderSeries(source, contentId) is { } reading)
+        {
+            volume = reading.Volume;
+            if (!reading.VolumeArchive && reading.Chapters is [var single]) chapter = single;
+        }
+        var releases = chapter is not null
+            ? ReadChapterReleases(source.RootId, source.SeriesKey, volume ?? "", chapter, owner, published)
+            : volume is not null ? ReadVolumeReleases(source.RootId, source.SeriesKey, volume, owner, published) : null;
+        var empty = new ReaderReleases(source.RootId, source.SeriesKey, volume, chapter, []);
+        if (releases is not { Count: > 1 } || !releases.Any(item => item.ContentId == contentId)) return empty;
+
+        using var database = OpenCoverDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, source.RootId, source.SeriesKey, published);
+        command.Parameters.AddWithValue("$contentIds", JsonSerializer.Serialize(releases.Select(item => item.ContentId)));
+        command.Parameters.AddWithValue("$file", source.FileId);
+        command.Parameters.AddWithValue("$owner", owner);
+        command.CommandText = $$"""
+            WITH candidates AS (
+                SELECT f.id, f.content_id, f.relative_path, f.extension, f.series_key,
+                    ROW_NUMBER() OVER (PARTITION BY f.content_id ORDER BY f.id = $file DESC, f.relative_path, f.id) AS representative
+                FROM library_file f WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND
+                    f.extension IN ('cbz', 'zip', 'cbr', 'rar') AND f.content_id IN (SELECT value FROM json_each($contentIds))
+                {{SeriesVisibility(published)}}
+            )
+            SELECT f.content_id, f.id, f.relative_path, f.extension, COALESCE(progress.page_count, content.archive_page_count),
+                EXISTS(SELECT 1 FROM artwork.archive_cover art JOIN artwork.image image ON image.sha256 = art.image_sha
+                    WHERE art.archive_sha = content.sha256),
+                (SELECT cover.series_key FROM library_series_cover cover
+                    WHERE cover.root_id = $root AND cover.series_key = f.series_key),
+                {{ReleaseTagColumns}}
+            FROM candidates f JOIN library_content content ON content.id = f.content_id
+            LEFT JOIN reading_progress progress ON progress.content_id = f.content_id AND progress.owner_id = $owner
+            LEFT JOIN release_tag tag ON tag.content_id = f.content_id
+            WHERE f.representative = 1 ORDER BY f.id = $file DESC, f.relative_path, f.id;
+            """;
+        using var rows = command.ExecuteReader();
+        var choices = new List<ReaderReleaseChoice>();
+        while (rows.Read())
+            choices.Add(new(rows.GetString(0), rows.GetString(1), rows.GetString(2), rows.GetString(3),
+                ReadInt(rows, 4), rows.GetBoolean(5), ReadText(rows, 6), ReadTags(rows, 7)));
+        return empty with { Items = choices.Any(item => item.ContentId == contentId) ? choices : [] };
     }
 
     public ReadingProgress ReadProgress(Guid owner, string content)
