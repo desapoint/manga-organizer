@@ -3,7 +3,7 @@ import {
   ChevronRight, ChevronsLeft, ChevronsRight, Copy, Folders, Group, ImagePlus, Info, Library, ListChecks, ListMinus,
   ListOrdered, ListPlus, ListTree, ListX, Pencil, RefreshCw, Search, Split, Tags, Trash2, X,
 } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { getCsrfToken } from './api';
 import { BatchOrganizer } from './BatchOrganizer';
@@ -20,6 +20,7 @@ import { FileMove } from './FileOperations';
 import { IntakeGroupingDialog } from './IntakeGrouping';
 import { hasIntakeSuggestion, IntakeCoverActions, IntakeSeriesMatch, LinkIntakeMatches } from './IntakeSeriesMatch';
 import { useToast } from './Toast';
+import { usePageOffset, usePageSize } from './PageSize';
 import { CoverDensity, CoverReadingBadge, CoverReadingOverlay, defaultCoverColumns, readingBadges } from './LibraryCoverSettings';
 import type { CoverReading } from './LibraryCoverSettings';
 import type { IntakeAniListMatch, IntakeCoverSource } from './IntakeSeriesMatch';
@@ -39,8 +40,6 @@ import { duplicateCoverageHref, duplicateFoldersHref, duplicateToolsHref, format
 import { Select } from './Select';
 import { MoreOptions } from './MoreOptions';
 import { ActionLink, Button, Modal, ModalFooter, PageHeader, ProgressBar, SearchField, SectionHeader, SegmentedControl, StickyActionBar } from './ui';
-
-const PAGE_SIZE = 50;
 
 type CatalogEntry = {
   id: string;
@@ -128,13 +127,13 @@ type FileSort = typeof fileSortOptions[number]['value'];
 type IntakeFileSort = typeof intakeFileSortOptions[number]['value'];
 
 export function useInventoryPage<T>(url: string, version: string, onSignedOut: () => void, query?: Record<string, string> | URLSearchParams) {
-  const [offset, setOffset] = useState(0);
+  const { offset, setOffset, pageSize } = usePageOffset();
   const [stored, setStored] = useState<{ url: string; page: Page<T> } | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const params = new URLSearchParams(query);
   params.set('offset', String(offset));
-  params.set('limit', String(PAGE_SIZE));
+  params.set('limit', String(pageSize));
   const pageUrl = url ? `${url}?${params}` : '';
 
   useEffect(() => {
@@ -149,7 +148,7 @@ export function useInventoryPage<T>(url: string, version: string, onSignedOut: (
       const page = await response.json() as Page<T>;
       if (request.signal.aborted) return;
       if (offset > 0 && offset >= page.total) {
-        setOffset(Math.max(0, Math.floor((page.total - 1) / PAGE_SIZE) * PAGE_SIZE));
+        setOffset(Math.max(0, Math.floor((page.total - 1) / pageSize) * pageSize));
       } else {
         setStored({ url: pageUrl, page });
       }
@@ -159,23 +158,24 @@ export function useInventoryPage<T>(url: string, version: string, onSignedOut: (
       if (!request.signal.aborted) setError(true);
     });
     return () => request.abort();
-  }, [pageUrl, version, offset, attempt, onSignedOut]);
+  }, [pageUrl, version, offset, pageSize, setOffset, attempt, onSignedOut]);
 
   const page = stored?.url === pageUrl ? stored.page : null;
-  return { page, error, offset, setOffset, retry: () => setAttempt(value => value + 1) };
+  return { page, error, offset, setOffset, pageSize, retry: () => setAttempt(value => value + 1) };
 }
 
 export function PageControls({ label, offset, count, total, onChange }: {
   label: string; offset: number; count: number; total: number; onChange: (offset: number) => void;
 }) {
-  if (total <= PAGE_SIZE) return null;
+  const pageSize = usePageSize();
+  if (total <= pageSize) return null;
 
-  const currentPage = Math.floor(offset / PAGE_SIZE) + 1;
-  const lastPage = Math.ceil(total / PAGE_SIZE);
+  const currentPage = Math.floor(offset / pageSize) + 1;
+  const lastPage = Math.ceil(total / pageSize);
   const visibleCount = Math.min(5, lastPage);
   const firstVisiblePage = Math.max(1, Math.min(currentPage - 2, lastPage - visibleCount + 1));
   const pages = Array.from({ length: visibleCount }, (_, index) => firstVisiblePage + index);
-  const goToPage = (page: number) => onChange((page - 1) * PAGE_SIZE);
+  const goToPage = (page: number) => onChange((page - 1) * pageSize);
 
   return (
     <nav className="@container" aria-label={label}>
@@ -489,8 +489,27 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   if (seriesKey) params.set('seriesKey', seriesKey);
   if (volume) params.set('volume', volume);
   if (canEditCoverage) params.set('includeCoverage', 'true');
-  const { page, offset, setOffset, error, retry } = useInventoryPage<CatalogEntry>(`${ROOTS_URL}/${rootId}/files`, version, onSignedOut, params);
+  const { page, offset, setOffset, pageSize, error, retry } = useInventoryPage<CatalogEntry>(
+    `${ROOTS_URL}/${rootId}/files`, version, onSignedOut, params);
   const persistent = !!onInspect && !!management;
+  const fileList = useRef<HTMLUListElement>(null);
+  const scrollAfterPageChange = useRef(false);
+  useLayoutEffect(() => {
+    if (!page || !scrollAfterPageChange.current) return;
+    scrollAfterPageChange.current = false;
+    const firstFile = fileList.current?.querySelector<HTMLLIElement>(':scope > li:not(.catalog-folder-heading)');
+    if (!firstFile) return;
+    firstFile.tabIndex = -1;
+    firstFile.focus({ preventScroll: true });
+    firstFile.scrollIntoView({ block: 'center', inline: 'nearest' });
+  }, [page]);
+
+  function changePage(next: number) {
+    if (next === offset) return;
+    scrollAfterPageChange.current = persistent && !!seriesKey;
+    setOffset(next);
+  }
+
   const stickyFileActions = persistent && !seriesKey;
   const onReleaseTagsChanged = management?.onDataChanged ?? (catalogView === 'library' ? onCoverageChanged : undefined);
   const foldersUrl = (persistent || catalogView === 'library') && seriesKey ? `${ROOTS_URL}/${rootId}/series/${seriesKey}/release-folders?${new URLSearchParams({
@@ -564,7 +583,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
         'No files in the current inventory.' : catalogView === 'pending' ? 'No files awaiting import.' : 'No files match this view.'}</p>}
       {page && page.total > 0 && (
         <div className={`${seriesKey ? 'min-w-0 rounded-b-xl border-t border-line bg-inset' : 'surface'}${showNumbering ? ' @container/numbered-files' : ''}`}>
-          {editingCoverage ? <ul className="@container m-0 list-none p-0" role="list" aria-label={`${label} coverage editor`}>
+          {editingCoverage ? <ul ref={fileList} className="@container m-0 list-none p-0" role="list" aria-label={`${label} coverage editor`}>
             {page.items.map(file => <BulkCoverageRow key={file.id} file={file} editor={bulkCoverage} />)}
           </ul> : <>
           <div className={`catalog-columns ${rowLayout}${foldersUrl ? ' with-series-selection' : ''}`}>
@@ -577,7 +596,8 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
             <span aria-hidden="true">Type</span><span aria-hidden="true">Size</span><span aria-hidden="true">Modified</span>
             {onInspect && <span aria-hidden="true" className="text-center">Actions</span>}
           </div>
-          <ul className={`catalog-files ${rowLayout}`} role="list" aria-label={label}>
+          <ul ref={fileList} className={`catalog-files ${rowLayout} [&>li:focus]:outline-2 [&>li:focus]:-outline-offset-2 [&>li:focus]:outline-accent`}
+            role="list" aria-label={label}>
             {[...visibleFolders].flatMap(([directory, entries]) => {
               const folderIds = idsByFolder.get(directory) ?? [];
               const folderLabel = folderName(directory);
@@ -601,9 +621,9 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
             })}
           </ul>
           </>}
-          {page.total > PAGE_SIZE && (
+          {page.total > pageSize && (
             <div className="border-t border-line p-3">
-              <PageControls label={`${label} pages`} offset={offset} count={page.items.length} total={page.total} onChange={setOffset} />
+              <PageControls label={`${label} pages`} offset={offset} count={page.items.length} total={page.total} onChange={changePage} />
             </div>
           )}
         </div>

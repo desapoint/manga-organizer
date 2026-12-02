@@ -47,6 +47,7 @@ def drop_admission_and_chapter_schema(database):
         ALTER TABLE library_folder DROP COLUMN allow_deletion;
         ALTER TABLE file_operation DROP COLUMN deletion_kind;
         ALTER TABLE library_settings DROP COLUMN cover_columns;
+        ALTER TABLE library_settings DROP COLUMN page_size;
         ALTER TABLE library_file DROP COLUMN indexed_at;
         ALTER TABLE library_content DROP COLUMN archive_page_count;
         DROP VIEW existing_chapter_labels;
@@ -91,6 +92,7 @@ def verify_canonical_upgrade(app, fresh, data, target_version):
             DROP INDEX content_metadata_series;
             ALTER TABLE series_metadata DROP COLUMN manual_tags;
             DELETE FROM schema_migration WHERE version > 23;
+            INSERT INTO library_settings(singleton) VALUES (1);
             INSERT INTO series_metadata(id, series_key, title, kind, provider_id, updated_at)
               VALUES ('first', 'alpha', 'Saved custom title', 'manga', 321, '2026-01-01'),
                      ('second', 'beta', 'Older duplicate title', 'manga', 321, '2026-01-01'),
@@ -118,6 +120,7 @@ def verify_canonical_upgrade(app, fresh, data, target_version):
     with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
         assert database.execute("PRAGMA foreign_key_check").fetchall() == []
         assert database.execute("SELECT allow_deletion FROM library_folder").fetchall() == [(0,)]
+        assert database.execute("SELECT page_size FROM library_settings").fetchone() == (50,)
         assert database.execute("SELECT edition_name, group_name, source_type FROM release_tag").fetchall() == [
             ("Digital edition", "Confirmed group", "unknown")
         ]

@@ -8,6 +8,7 @@ import { byteGroups, chapterCoverage, coverageTitle, fileColors, fileName } from
 import type { CoverageFile } from './duplicateCoverage';
 import { duplicateCoverageHref, duplicateToolsHref } from './library';
 import type { SeriesLocation } from './library';
+import { usePageOffset } from './PageSize';
 import { ActionLink, Button, SectionHeader } from './ui';
 
 export const duplicatesUrl = '/api/file-operations/duplicates';
@@ -15,7 +16,6 @@ type GroupFile = CoverageFile;
 type Compared = { candidate: GroupFile; canQuarantineCandidate: boolean; candidateQuarantineReason: string };
 type FileReview = { source: GroupFile; comparisons: Compared[] };
 type ReviewProps = SeriesLocation & { version: string; onChanged: () => void; onSignedOut: () => void };
-const pageSize = 50;
 
 function groupBy<Item, Key>(items: Item[], key: (item: Item) => Key) {
   const groups = new Map<Key, Item[]>();
@@ -69,7 +69,7 @@ export function DuplicateGroup({ rootId, seriesKey, fileId, kind, status, versio
   const [files, setFiles] = useState<GroupFile[] | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [comparison, setComparison] = useState<string[] | null>(null);
-  const [offset, setOffset] = useState(0);
+  const { offset, setOffset, pageSize } = usePageOffset();
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState('');
   const query = new URLSearchParams({ ...(kind && { kind }), ...(status && { status }) }).toString();
@@ -88,7 +88,7 @@ export function DuplicateGroup({ rootId, seriesKey, fileId, kind, status, versio
       setOffset(current => Math.min(current, Math.max(0, Math.floor((loaded.length - 1) / pageSize) * pageSize)));
     })().catch(reason => { if (!request.signal.aborted) setError(reason.message); });
     return () => request.abort();
-  }, [url, retry, version, onSignedOut]);
+  }, [url, retry, version, onSignedOut, pageSize, setOffset]);
 
   const labels = useMemo(() => relationships(files ?? []), [files]);
 

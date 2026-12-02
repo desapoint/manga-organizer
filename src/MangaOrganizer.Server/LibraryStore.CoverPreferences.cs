@@ -175,11 +175,29 @@ internal sealed partial class LibraryStore
         if (candidate is not null && picture is null) return false;
 
         WriteCoverPreference(command, seriesId, picture);
+        if (picture is null) RefreshAutomaticCovers(command, root);
         transaction.Commit();
         return true;
     }
 
-    private static bool WriteReviewedCover(SqliteCommand command, PreparedSeriesCover? choice,
+    public bool RefreshSeriesAutomaticCover(Guid root, string seriesKey, bool published)
+    {
+        using var database = OpenCoverDatabase();
+        using var transaction = database.BeginTransaction(deferred: false);
+        using var command = GroupCommand(database, transaction, root, seriesKey, published);
+        if (!GroupExists(command, published)) return false;
+        RefreshAutomaticCovers(command, root);
+        transaction.Commit();
+        return true;
+    }
+
+    private static void RefreshAutomaticCovers(SqliteCommand group, Guid root)
+    {
+        foreach (var series in ReadSeriesGroup(group))
+            RefreshManagedArchiveCover(group.Connection!, group.Transaction!, root, series);
+    }
+
+    private static bool WriteReviewedCover(SqliteCommand command, Guid root, PreparedSeriesCover? choice,
         SeriesCoverPicture? picture, SeriesMetadata saved)
     {
         if (choice is null) return true;
@@ -189,6 +207,7 @@ internal sealed partial class LibraryStore
             return false;
 
         WriteCoverPreference(command, (string)command.Parameters["$id"].Value!, picture);
+        if (picture is null) RefreshAutomaticCovers(command, root);
         return true;
     }
 

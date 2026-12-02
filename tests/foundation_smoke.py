@@ -232,6 +232,7 @@ def verify_web_setup(executable, fixture, media):
             ALTER TABLE library_file DROP COLUMN scan_chapter_source;
             ALTER TABLE library_file DROP COLUMN indexed_at;
             ALTER TABLE library_settings DROP COLUMN cover_columns;
+            ALTER TABLE library_settings DROP COLUMN page_size;
             ALTER TABLE library_root DROP COLUMN last_scan;
             DROP TABLE series_cover_preference;
             DROP TABLE series_release_metadata;
@@ -920,7 +921,8 @@ def verify_lowest_owned_cover(owner, root_id, path):
     book("Volume order/Tome 2/Chapter 3.cbz", early)
     book("Bare order/Bare order 10 (2022) (Digital).cbz", late)
     book("Bare order/Bare order 2 (2022) (Digital).cbz", early)
-    book("Mixed opening/Vol.00000001.cbz", early)
+    book("Mixed opening/Mixed opening v00000001 (2022) (Digital) (Fixture Credit).cbz", early)
+    book("Mixed opening/Mixed opening 026 (2021) (Digital) (Fixture Credit).cbz", synthetic_png(60, 70, 35, 23, 38))
     book("Mixed opening/Chapter 0.cbz", late)
     book("Unknown volume opening/Vol.02.cbz", late)
     book("Unknown volume opening/Chapter 10.cbz", early)
@@ -960,7 +962,19 @@ def verify_lowest_owned_cover(owner, root_id, path):
         files = owner.files(root_id, "?" + urlencode({"seriesKey": series["key"]}))["items"]
         assert all(item["seriesCoverKey"] == series["key"] for item in files)
         if name == "Mixed opening":
-            assert next(file for file in files if "/Vol." in file["relativePath"])["volume"] == "1"
+            assert next(file for file in files if " v00000001 " in file["relativePath"])["volume"] == "1"
+            group_url = series_url.removesuffix("/cover")
+            refresh = group_url + "/refresh-automatic-cover"
+            owner.request(refresh, 400, method="POST")
+            owner.request(refresh, 204, method="POST", token=owner.csrf())
+            options = json.loads(owner.request(group_url + "/cover-options", 200))
+            assert " v00000001 " in options["guessedCover"]["label"]
+            owner.request(group_url + "/metadata", 200, method="PUT", token=owner.csrf(), body={"title": name, "kind": "manga"})
+            chapter = next(candidate for candidate in options["items"] if " 026 " in candidate["label"])
+            owner.request(group_url + "/cover-preference", 204, method="PUT", token=owner.csrf(), body={"candidateId": chapter["id"]})
+            assert webp_dimensions(owner.request(series_url, 200)) == (23, 38)
+            owner.request(group_url + "/cover-preference", 204, method="DELETE", token=owner.csrf())
+            assert webp_dimensions(owner.request(series_url, 200)) == (19, 33)
         if name == "Mapped volume opening":
             assert next(file for file in files if "/Chapter" in file["relativePath"])["chapter"] == "10"
         if name.startswith("Archive coverage"):
@@ -1703,7 +1717,20 @@ def scan_library(owner, media):
     assert owner.files(root_id) == {"total": 0, "items": []}
     owner.request(f"{LIBRARY_ROOTS}/{root_id}/scan", 400, method="POST")
     owner.request(f"{LIBRARY_ROOTS}/{uuid4()}/scan", 404, method="POST", token=owner.csrf())
-    owner.request(f"{LIBRARY_ROOTS}/{root_id}/files?limit=101", 400)
+    owner.request(f"{LIBRARY_ROOTS}/{root_id}/files?limit=501", 400)
+    assert owner.files(root_id, "?limit=500") == {"total": 0, "items": []}
+
+    preferences = "/api/library/preferences"
+    assert json.loads(owner.request(preferences, 200)) == {"coverColumns": 10, "pageSize": 50}
+    owner.request(preferences, 400, method="PUT", body={"pageSize": 500})
+    owner.request(preferences, 400, method="PUT", token=owner.csrf(), body={"pageSize": 150})
+    for page_size in (100, 200, 500, 50):
+        owner.request(preferences, 204, method="PUT", token=owner.csrf(), body={"pageSize": page_size})
+        assert json.loads(owner.request(preferences, 200)) == {"coverColumns": 10, "pageSize": page_size}
+    owner.request(preferences, 204, method="PUT", token=owner.csrf(), body={"pageSize": 200})
+    owner.request(preferences, 204, method="PUT", token=owner.csrf(), body={"coverColumns": 8})
+    assert json.loads(owner.request(preferences, 200)) == {"coverColumns": 8, "pageSize": 200}
+    owner.request(preferences, 204, method="PUT", token=owner.csrf(), body={"pageSize": 50, "coverColumns": 10})
 
     primary_path = media / "primary"
     chapter = primary_path / "nested" / "Chapter 12.5.CBZ"

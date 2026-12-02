@@ -21,9 +21,10 @@ internal static class LibraryEndpoints
         api.MapCollections();
         var preferences = api.MapGroup("/library/preferences").RequireAuthorization();
         preferences.MapGet("", (LibraryStore store) => Results.Ok(store.ReadLibraryPreferences()));
-        preferences.MapPut("", async (LibraryPreferences change, LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        preferences.MapPut("", async (LibraryPreferenceChange change, LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
         {
-            if (!await antiforgery.IsRequestValidAsync(context) || change.CoverColumns is < 2 or > 14)
+            if (!await antiforgery.IsRequestValidAsync(context) || change.CoverColumns is < 2 or > 14 ||
+                change.PageSize is not (null or 50 or 100 or 200 or 500) || change is { CoverColumns: null, PageSize: null })
                 return Results.BadRequest();
             store.SaveLibraryPreferences(change);
             return Results.NoContent();
@@ -197,7 +198,7 @@ internal static class LibraryEndpoints
         });
     }
 
-    internal static bool IsValidPage(int? offset, int? limit) => offset is not < 0 && limit is not (< 1 or > 100);
+    internal static bool IsValidPage(int? offset, int? limit) => offset is not < 0 && limit is not (< 1 or > 500);
     internal static bool IsSeriesKey(string value) => value.Length == 64 && value.All(char.IsAsciiHexDigit);
     internal static bool IsFileId(string value) => value.Length == 32 && value.All(char.IsAsciiHexDigit);
     private static bool IsCatalogView(string? view) => view is null or "library" or "unassociated" || LibraryStore.IsIntakeView(view);

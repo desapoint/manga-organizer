@@ -106,5 +106,13 @@ internal static class SeriesCoverEndpoints
             if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.BadRequest();
             return store.SetSeriesCover(root, seriesKey.ToLowerInvariant(), published == true) ? Results.NoContent() : Results.NotFound();
         });
+
+        series.MapPost("/refresh-automatic-cover", async (Guid root, string seriesKey, bool? published, LibraryStore store,
+            HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.BadRequest();
+            return store.RefreshSeriesAutomaticCover(root, seriesKey.ToLowerInvariant(), published == true)
+                ? Results.NoContent() : Results.NotFound();
+        });
     }
 }

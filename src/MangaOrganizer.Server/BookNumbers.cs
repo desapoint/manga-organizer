@@ -139,7 +139,7 @@ internal readonly record struct ArchiveCoverOrder(decimal? Volume, decimal? Chap
         var volume = CoverOrder.Parse(manualVolume ?? volumeHint ?? filename.Volume);
         if (assigned.Length > 0)
         {
-            return new(assigned.Select(pair => CoverOrder.Parse(pair[0])).Min(),
+            return new(assigned.Select(pair => CoverOrder.Parse(pair[0])).Min() ?? volume,
                 assigned.Select(pair => CoverOrder.Parse(pair[1])).Min(),
                 assigned.Length > 1 || volume.HasValue && filename.Chapter is null && chapterHint is null);
         }
