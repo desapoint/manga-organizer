@@ -1,6 +1,5 @@
 using System.Drawing;
 using PhotoSauce.MagicScaler;
-using PhotoSauce.MagicScaler.Transforms;
 using PhotoSauce.NativeCodecs.Libjxl;
 using SkiaSharp;
 
@@ -38,16 +37,37 @@ internal static class JpegXl
                 MatteColor = Color.White,
             };
             using var pipeline = MagicImageProcessor.BuildPipeline(stream, settings);
-            pipeline.AddTransform(new FormatConversionTransform(PixelFormats.Bgra32bpp));
             var pixels = pipeline.PixelSource;
-            using var bitmap = new SKBitmap(new SKImageInfo(pixels.Width, pixels.Height, SKColorType.Bgra8888, SKAlphaType.Opaque));
-            pixels.CopyPixels(new Rectangle(0, 0, pixels.Width, pixels.Height), bitmap.RowBytes, bitmap.GetPixelSpan());
+            var colorType = pixels.Format == PixelFormats.Grey8bpp ? SKColorType.Gray8 : SKColorType.Bgra8888;
+            if (colorType != SKColorType.Gray8 && pixels.Format != PixelFormats.Bgr24bpp && pixels.Format != PixelFormats.Bgra32bpp)
+                return null;
+            using var bitmap = new SKBitmap(new SKImageInfo(pixels.Width, pixels.Height, colorType, SKAlphaType.Opaque));
+            var buffer = bitmap.GetPixelSpan();
+            pixels.CopyPixels(new Rectangle(0, 0, pixels.Width, pixels.Height), bitmap.RowBytes, buffer);
+            if (pixels.Format == PixelFormats.Bgr24bpp)
+                ExpandBgrRows(buffer, bitmap.Width, bitmap.Height, bitmap.RowBytes);
             using var encoded = bitmap.Encode(SKEncodedImageFormat.Jpeg, 88);
             return encoded?.ToArray();
         }
         catch (Exception error) when (InvalidImage(error))
         {
             return null;
+        }
+    }
+
+    private static void ExpandBgrRows(Span<byte> buffer, int width, int height, int stride)
+    {
+        // A BGR24 source writes three bytes per pixel at the start of each bitmap row.
+        // Expand from the end so each pixel is read before its original bytes are overwritten.
+        for (var y = 0; y < height; y++)
+        {
+            var row = buffer.Slice(y * stride, stride);
+            for (var x = width - 1; x >= 0; x--)
+            {
+                var offset = x * 4;
+                row.Slice(x * 3, 3).CopyTo(row.Slice(offset, 3));
+                row[offset + 3] = 255;
+            }
         }
     }
 

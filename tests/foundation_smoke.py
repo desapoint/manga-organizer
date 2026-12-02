@@ -573,6 +573,9 @@ def verify_folder_chapters(owner, root, path):
 
 
 def verify_numbered_archive_pages(owner, root, path):
+    from io import BytesIO
+    from PIL import Image
+
     # A synthetic solid blue 16 x 24 JPEG XL codestream.
     jpeg_xl = b64decode("/woFwgATiAIAzAC1nyAAABUqo4wbvJzr+fJDh8W0jesMbbVtYQljs70wSEg4YoyLH24ODwBnADIUcQCoJAE=")
     zero_png = synthetic_png(3, 24, 72, 23, 37)
@@ -606,6 +609,10 @@ def verify_numbered_archive_pages(owner, root, path):
         if cover_name.endswith(".jxl"):
             assert first_type == cover_type == "image/jpeg"
             assert first == cover and first.startswith(b"\xff\xd8") and first.endswith(b"\xff\xd9")
+            with Image.open(BytesIO(first)) as decoded:
+                assert decoded.size == (16, 24)
+                colors = decoded.convert("RGB").get_flattened_data()
+                assert all(blue > 200 and red < 30 and green < 30 for red, green, blue in colors), "JPEG XL pixel colors changed"
         else:
             assert first == cover_image and cover_type == "image/webp" and webp_dimensions(cover) == (23, 37)
         assert owner.request(reader + "/pages/1", 200) == page_one

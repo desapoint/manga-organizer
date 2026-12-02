@@ -7,6 +7,9 @@ namespace MangaOrganizer.Server;
 internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? transaction = null)
 {
     public const int ArchiveCodecVersion = 3;
+    public const int ImageEncoderVersion = 1;
+    // Older entries have no version. Only JPEG previews were encoded through the affected JPEG XL path.
+    public const string CurrentImageEncoding = "(image.encoder_version = $imageEncoderVersion OR substr(image.data, 1, 2) <> X'FFD8')";
     public static string MediaType(byte[] bytes) =>
         bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8 ? "image/jpeg" : "image/webp";
     private const int MaxEdge = 2048;
@@ -29,7 +32,8 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
             PRAGMA artwork.journal_mode = WAL;
             CREATE TABLE IF NOT EXISTS artwork.image (
                 sha256 BLOB PRIMARY KEY CHECK (length(sha256) = 32),
-                data BLOB NOT NULL
+                data BLOB NOT NULL,
+                encoder_version INTEGER NOT NULL DEFAULT 0
             ) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS artwork.archive_cover (
                 archive_sha BLOB PRIMARY KEY CHECK (length(archive_sha) = 32),
@@ -48,6 +52,12 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
             ) WITHOUT ROWID;
             """;
         command.ExecuteNonQuery();
+        command.CommandText = "SELECT COUNT(*) FROM pragma_table_info('image', 'artwork') WHERE name = 'encoder_version';";
+        if ((long)command.ExecuteScalar()! == 0)
+        {
+            command.CommandText = "ALTER TABLE artwork.image ADD COLUMN encoder_version INTEGER NOT NULL DEFAULT 0;";
+            command.ExecuteNonQuery();
+        }
         foreach (var table in new[] { "archive_cover", "archive_without_pages" })
         {
             command.CommandText = $"SELECT COUNT(*) FROM pragma_table_info('{table}', 'artwork') WHERE name = 'codec_version';";
@@ -62,13 +72,18 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
         var digest = SHA256.HashData(image.Bytes);
         using var command = database.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "SELECT 1 FROM artwork.image WHERE sha256 = $digest;";
+        command.CommandText = "SELECT 1 FROM artwork.image image WHERE sha256 = $digest AND " + CurrentImageEncoding + ";";
         command.Parameters.AddWithValue("$digest", digest);
+        command.Parameters.AddWithValue("$imageEncoderVersion", ImageEncoderVersion);
         if (command.ExecuteScalar() is not null) return digest;
 
         var encoded = Encode(image);
         if (encoded is null) return null;
-        command.CommandText = "INSERT OR IGNORE INTO artwork.image(sha256, data) VALUES ($digest, $data);";
+        command.CommandText = """
+            INSERT INTO artwork.image(sha256, data, encoder_version) VALUES ($digest, $data, $imageEncoderVersion)
+            ON CONFLICT(sha256) DO UPDATE SET data = excluded.data, encoder_version = excluded.encoder_version
+            WHERE excluded.encoder_version > image.encoder_version;
+            """;
         command.Parameters.AddWithValue("$data", encoded);
         command.ExecuteNonQuery();
         return digest;
@@ -121,12 +136,13 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
     {
         using var command = database.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = """
-            SELECT c.entry, c.image_sha FROM artwork.archive_cover c JOIN artwork.image i ON i.sha256 = c.image_sha
-            WHERE c.archive_sha = $archive AND c.codec_version = $codec;
+        command.CommandText = $$"""
+            SELECT c.entry, c.image_sha FROM artwork.archive_cover c JOIN artwork.image image ON image.sha256 = c.image_sha
+            WHERE c.archive_sha = $archive AND c.codec_version = $codec AND {{CurrentImageEncoding}};
             """;
         command.Parameters.AddWithValue("$archive", archiveDigest);
         command.Parameters.AddWithValue("$codec", ArchiveCodecVersion);
+        command.Parameters.AddWithValue("$imageEncoderVersion", ImageEncoderVersion);
         using var rows = command.ExecuteReader();
         return rows.Read() ? new(path, size, modified, rows.GetString(0), rows.GetFieldValue<byte[]>(1)) : null;
     }
