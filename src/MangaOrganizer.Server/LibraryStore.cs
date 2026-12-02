@@ -169,7 +169,7 @@ internal sealed partial class LibraryStore
 
             LEFT JOIN series_metadata m ON m.id = COALESCE(linked.id, binding.metadata_id)
             """;
-        var namingPattern = view == "library" ? null : ReadIntakeNaming(command) ?? IntakeNaming.DefaultPattern;
+        var namingBlocks = view == "library" ? null : IntakeNaming.ReadBlocks(ReadIntakeNaming(command) ?? IntakeNaming.DefaultPattern);
         var searchFilter = $"""
              AND ($search = '' OR title_contains(f.relative_path, $search) OR title_contains(COALESCE(f.series_title, ''), $search)
                 OR title_contains(COALESCE(m.title, ''), $search) OR {AlternateTitleSearch("m")})
@@ -204,7 +204,7 @@ internal sealed partial class LibraryStore
             + ", " + FinishedOneShot + ", json_extract(m.provider_details, '$.StartYear'), " + InferredFileVolume + ", " + AssignedFileChapters
             + (includeCoverage ? ", c.manual_volume, " + InferredFileChapters : "")
             + (suggestCoverage ? ", m.title, m.alternate_titles, f.series_title" : "")
-            + (namingPattern is null ? "" : """
+            + (namingBlocks is null ? "" : """
                 ,
                 (SELECT json_array(tag.language, tag.color, tag.censorship, tag.edition_name, tag.group_name)
                     FROM release_tag tag WHERE tag.content_id = f.content_id) AS intake_release_tags,
@@ -214,8 +214,8 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$offset", offset);
         var items = new List<CatalogEntry>(limit);
         using var rows = command.ExecuteReader();
-        var releaseTagsColumn = namingPattern is null ? -1 : rows.GetOrdinal("intake_release_tags");
-        var destinationColumn = namingPattern is null ? -1 : rows.GetOrdinal("intake_destination");
+        var releaseTagsColumn = namingBlocks is null ? -1 : rows.GetOrdinal("intake_release_tags");
+        var destinationColumn = namingBlocks is null ? -1 : rows.GetOrdinal("intake_destination");
         var pageCountColumn = rows.GetOrdinal("archive_page_count");
         while (rows.Read())
         {
@@ -234,11 +234,11 @@ internal sealed partial class LibraryStore
                     ReadText(rows, 24), ReadAlternateTitles(rows, 25), ReadText(rows, 26)) };
             }
             string? intakePath = null;
-            if (namingPattern is not null && confirmed && rows.GetBoolean(17) && title is not null)
+            if (namingBlocks is not null && confirmed && rows.GetBoolean(17) && title is not null)
             {
                 var fields = ReadText(rows, releaseTagsColumn) is { } json ? JsonSerializer.Deserialize<string?[]>(json)! : new string?[5];
                 intakePath = IntakeNaming.PathFor(path, title, ReadInt(rows, 19), volumeHint ?? ReadText(rows, 20),
-                    chapterHint, assigned, rows.GetBoolean(18), namingPattern,
+                    chapterHint, assigned, rows.GetBoolean(18), namingBlocks,
                     new(fields[0], fields[1] ?? "unknown", fields[2] ?? "unknown", fields[3], fields[4], 0));
             }
 

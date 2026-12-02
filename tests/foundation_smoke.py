@@ -3019,8 +3019,12 @@ def verify_routed_intake(owner, media, source, target):
     assert ready_item["intakePath"] == "Routed Release/Routed Release - Vol.1.pdf"
     naming = f"{LIBRARY_ROOTS}/{source_id}/intake-naming"
     routing = f"{LIBRARY_ROOTS}/{source_id}/intake-rules"
-    default_pattern = json.loads(owner.request(naming, 200))["pattern"]
+    naming_settings = json.loads(owner.request(naming, 200))
+    default_pattern = naming_settings["pattern"]
     assert default_pattern == "{group}{title}{numbering}{language}"
+    assert naming_settings["example"] == "Northbound (2024)/[Blue Harbor] Northbound - Vol.3 Ch.24 (English).cbz"
+    assert naming_settings["exampleWithoutOptionalFields"] == "Northbound/Northbound.cbz"
+    assert naming_settings["blocks"] == naming_settings["defaultBlocks"]
     owner.request(naming, 400, method="PUT", token=owner.csrf(), body={"pattern": "../{title}"})
     pattern = "{group}{title}{numbering}{edition}{language}"
     sample = json.loads(owner.request(f"{naming}/preview?" + urlencode({"pattern": pattern}), 200))
@@ -3032,6 +3036,27 @@ def verify_routed_intake(owner, media, source, target):
     })
     ready_item = owner.files(source_id, "?search=Routed+Release")["items"][0]
     assert ready_item["intakePath"] == "Routed Release/[Blue Harbor] Routed Release - Vol.1 (Digital) (French).pdf"
+    legacy_settings = json.loads(owner.request(naming, 200))
+    assert [block["field"] for block in legacy_settings["blocks"]] == ["group", "title", "numbering", "edition", "language"]
+    visual_blocks = [
+        {"field": "group", "prefix": "{", "suffix": "} "},
+        {"field": "title"},
+        {"field": "numbering", "prefix": " - ", "volumeLabel": "v", "volumePadding": 2,
+         "chapterLabel": "c", "chapterPadding": 3},
+        {"field": "language", "prefix": " [", "suffix": "]"},
+        {"text": " {reviewed}"},
+    ]
+    custom_sample = json.loads(owner.request(f"{naming}/preview", 200, method="POST", body={"blocks": visual_blocks}))
+    assert custom_sample["example"] == "Northbound (2024)/{Blue Harbor} Northbound - v03 c024 [English] {reviewed}.cbz"
+    assert custom_sample["exampleWithoutOptionalFields"] == "Northbound/Northbound {reviewed}.cbz"
+    owner.request(f"{naming}/preview", 400, method="POST", body={"blocks": [{"field": "language"}]})
+    owner.request(naming, 400, method="PUT", token=owner.csrf(), body={"blocks": [{"field": "title", "prefix": "../"}]})
+    owner.request(naming, 204, method="PUT", token=owner.csrf(), body={"blocks": visual_blocks})
+    visual_settings = json.loads(owner.request(naming, 200))
+    assert visual_settings["example"] == custom_sample["example"]
+    assert visual_settings["blocks"][0]["prefix"] == "{"
+    ready_item = owner.files(source_id, "?search=Routed+Release")["items"][0]
+    assert ready_item["intakePath"] == "Routed Release/{Blue Harbor} Routed Release - v01 [French] {reviewed}.pdf"
     saved_routes = [{"field": "language", "value": "fr", "destination": source_id},
                     {"field": "series", "value": "Routed Release", "destination": target_id}]
     owner.request(routing, 204, method="PUT", token=owner.csrf(), body={"rules": saved_routes})
@@ -3044,7 +3069,7 @@ def verify_routed_intake(owner, media, source, target):
     owner.request(routing, 204, method="PUT", token=owner.csrf(), body={"rules": saved_routes})
     owner.request(f"{operations}/{routed_plan['id']}/apply", 409, method="POST", token=owner.csrf())
     owner.request(routing, 204, method="PUT", token=owner.csrf(), body={"rules": []})
-    owner.request(naming, 204, method="PUT", token=owner.csrf(), body={"pattern": default_pattern})
+    owner.request(naming, 204, method="PUT", token=owner.csrf(), body={"blocks": naming_settings["defaultBlocks"]})
     no_number = indexed[unnumbered.name]
     volume_url = f"{LIBRARY_ROOTS}/{source_id}/series/{no_number['seriesKey']}"
     owner.request(volume_url + "/metadata", 200, method="PUT", token=owner.csrf(),
