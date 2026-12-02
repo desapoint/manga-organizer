@@ -168,9 +168,12 @@
     paint-order: stroke fill;
   }
 
-  .reader-page-turn-preview {
-    background-image: repeating-linear-gradient(135deg, #fff6 0 1px, #0006 1px 2px, transparent 2px 10px);
-    box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 4px #111;
+  .reader-page-turn-zone {
+    appearance: none;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    padding: 0;
   }
 
   .reader-shell {
@@ -277,6 +280,14 @@
 }
 
 @layer components {
+  .progress-bar-striped, .reader-page-turn-preview {
+    --diagonal-stripes: repeating-linear-gradient(135deg, transparent 0 8px, var(--stripe-color, rgb(0 0 0 / 13%)) 8px 16px);
+  }
+  .reader-page-turn-preview {
+    --stripe-color: rgb(0 0 0 / 22%);
+    background-color: color-mix(in srgb, var(--color-accent) 36%, transparent);
+    background-image: var(--diagonal-stripes);
+  }
   .progress-bar {
     @apply block h-3.5 w-full appearance-none overflow-hidden rounded-full bg-inset ring-1 ring-inset ring-line;
   }
@@ -290,13 +301,14 @@
     background-color: var(--color-accent);
   }
   .progress-bar-striped::-webkit-progress-value {
-    background-image: repeating-linear-gradient(135deg, transparent 0 8px, rgb(0 0 0 / 13%) 8px 16px);
+    background-image: var(--diagonal-stripes);
   }
   .progress-bar-striped::-moz-progress-bar {
-    background-image: repeating-linear-gradient(135deg, transparent 0 8px, rgb(0 0 0 / 13%) 8px 16px);
+    background-image: var(--diagonal-stripes);
   }
   .progress-bar-striped:indeterminate {
-    background-image: repeating-linear-gradient(135deg, transparent 0 8px, var(--color-line) 8px 16px);
+    --stripe-color: var(--color-line);
+    background-image: var(--diagonal-stripes);
   }
   @media (prefers-reduced-motion: no-preference) {
     .progress-bar-striped[data-animated=true]:indeterminate { animation: scan-stripes .85s linear infinite; }

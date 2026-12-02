@@ -71,8 +71,8 @@ export function ReaderPreferenceFields({ settings, onChange, disabled, inReader 
         onChange={event => onChange({ ...settings, zoneWidth: event.currentTarget.valueAsNumber })} />
       {inReader && <span aria-hidden="true" className="relative block h-4 overflow-hidden rounded border border-control bg-reader-canvas sm:hidden">
         {zoneWidth > 0 && <>
-          <span className="reader-page-turn-preview absolute inset-y-0 left-0 bg-accent/40" style={{ width: `${zoneWidth}%` }} />
-          <span className="reader-page-turn-preview absolute inset-y-0 right-0 bg-accent/40" style={{ width: `${zoneWidth}%` }} />
+          <span className="reader-page-turn-preview absolute inset-y-0 left-0" style={{ width: `${zoneWidth}%` }} />
+          <span className="reader-page-turn-preview absolute inset-y-0 right-0" style={{ width: `${zoneWidth}%` }} />
         </>}
       </span>}
       <span className="text-sm text-muted">Each edge uses this width. Set to 0% to turn off.</span>
