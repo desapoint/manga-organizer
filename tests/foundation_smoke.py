@@ -357,7 +357,6 @@ def verify_folder_settings(owner, media):
     verify_folder_chapters(owner, shared["id"], media / "intake")
     verify_numbered_archive_pages(owner, shared["id"], media / "intake")
     verify_filename_release_evidence(owner, shared["id"], media / "intake")
-    verify_reviewed_deletion(owner, shared["id"], media / "intake")
     owner.request(f"{LIBRARY_ROOTS}/{archive['id']}", 204, method="DELETE", token=owner.csrf())
     assert (media / "archive" / "Volume.epub").exists()
     assert (media / "intake" / "Unmatched.cbz").exists()
@@ -681,11 +680,14 @@ def verify_filename_release_evidence(owner, root, path):
     owner.scan(root)
 
 
-def verify_reviewed_deletion(owner, root, path):
+def verify_reviewed_deletion(owner, root, path, *, shared_permissions=False):
     exclusive = path / "Deletion Harbor"
     shared = path / "Shared Cover Deletion"
     exclusive.mkdir()
     shared.mkdir()
+    if shared_permissions:
+        exclusive.chmod(0o777)
+        shared.chmod(0o777)
     chapter, volume = exclusive / "Chapter 1.cbz", exclusive / "Chapter 2.cbz"
     selected, survivor = shared / "Select Ferry Ch.01.cbz", shared / "Keep Hill Ch.01.cbz"
     cover, second_cover, shared_cover = exclusive / "cover.png", exclusive / "cover-2.png", shared / "cover.png"
@@ -696,7 +698,7 @@ def verify_reviewed_deletion(owner, root, path):
         art.write_bytes(synthetic_png(16 + index, 90, 26))
     owner.scan(root)
     folder = next(item for item in owner.roots() if item["id"] == root)
-    assert not folder["allowDeletion"] and not folder["managed"]
+    assert not folder["allowDeletion"] and folder["kind"] == "both"
     root_url = f"{LIBRARY_ROOTS}/{root}"
     deletion = f"/api/file-operations/deletion/{root}"
     token = owner.csrf()
@@ -710,7 +712,8 @@ def verify_reviewed_deletion(owner, root, path):
 
     def permission(enabled):
         result = json.loads(owner.request(root_url, 200, method="PUT", token=token,
-                            body={"path": folder["path"], "kind": folder["kind"], "name": folder["name"], "allowDeletion": enabled}))
+                            body={"path": folder["path"], "kind": folder["kind"], "name": folder["name"],
+                                  "managed": False, "allowDeletion": enabled}))
         assert result["allowDeletion"] == enabled and not result["managed"]
 
     def preview(selection):
@@ -766,10 +769,13 @@ def verify_reviewed_deletion(owner, root, path):
 
     trash = "/api/file-operations/trash"
     entries = json.loads(owner.request(trash, 200))["items"]
-    deleted = [entry for entry in entries if Path(entry["originalPath"]).parent == exclusive]
+    server_root = Path(folder["path"])
+    deleted = [entry for entry in entries if Path(entry["originalPath"]).parent == server_root / exclusive.name]
+    def trash_path(entry):
+        return path / Path(entry["trashPath"]).relative_to(server_root)
     assert {Path(entry["originalPath"]).name for entry in deleted} == {item.name for item in (chapter, volume, cover, second_cover)}
-    assert all(Path(entry["trashPath"]).is_file() for entry in deleted)
-    assert (next(Path(entry["trashPath"]).read_bytes() for entry in deleted if Path(entry["originalPath"]).name == volume.name)) == original
+    assert all(trash_path(entry).is_file() for entry in deleted)
+    assert (next(trash_path(entry).read_bytes() for entry in deleted if Path(entry["originalPath"]).name == volume.name)) == original
     restored = json.loads(owner.request(trash + "/restore", 200, method="POST", token=token, body={"ids": [entry["id"] for entry in deleted]}))
     assert all(item["result"]["state"] == "restored" for item in restored), restored
     assert not list(exclusive.glob("*.recovery"))
@@ -779,7 +785,10 @@ def verify_reviewed_deletion(owner, root, path):
     assert json.loads(owner.request(series + "/cover-options", 200))["preferredLabel"] is None
     rmtree(exclusive)
     rmtree(shared)
-    permission(False)
+    owner.request(root_url, 200, method="PUT", token=token, body={
+        "path": folder["path"], "name": folder["name"], "kind": folder["kind"],
+        "allowDeletion": False, "managed": folder["managed"],
+    })
     owner.scan(root)
 
 
@@ -2955,6 +2964,7 @@ def verify_managed_files(start, media, *, shared_permissions=False, data_directo
 
         review_duplicates(owner, primary["id"], original.parent, shared_permissions=shared_permissions)
         verify_folder_duplicate_removal(owner, media, primary["id"], archive["id"])
+        verify_reviewed_deletion(owner, primary["id"], original.parent, shared_permissions=shared_permissions)
 
         changed = preview("Changed.cbz")
         old = original.stat()
