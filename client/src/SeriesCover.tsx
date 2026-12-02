@@ -6,7 +6,7 @@ import { Modal } from './ui';
 
 type CoverProps = { rootId: string; revision: string; className?: string };
 type SeriesCoverProps = CoverProps & {
-  seriesKey: string; available: boolean; localOnly?: boolean; highResolution?: boolean; candidateId?: string;
+  seriesKey: string; available: boolean; localOnly?: boolean; highResolution?: boolean; candidateId?: string; gridThumbnail?: boolean;
 };
 type FileCoverProps = CoverProps & { fileId: string; available: boolean; seriesCoverKey: string | null };
 const enlargedCover = 'rounded-lg [&_img]:max-h-[70dvh] [&_img]:object-contain';
@@ -82,23 +82,27 @@ export function CoverPreview({ src, largeSrc, title, className, source }: {
   </>;
 }
 
-function Cover({ rootId, path, available, revision, className, title, highResolution, localOnly, candidatePath }: CoverProps & {
-  path?: string; available: boolean; title?: string; highResolution?: boolean; localOnly?: boolean; candidatePath?: string;
+function Cover({ rootId, path, available, revision, className, title, highResolution, localOnly, candidatePath, gridThumbnail }: CoverProps & {
+  path?: string; available: boolean; title?: string; highResolution?: boolean; localOnly?: boolean; candidatePath?: string; gridThumbnail?: boolean;
 }) {
   const src = available ? `${ROOTS_URL}/${rootId}/${path}/cover?revision=${encodeURIComponent(revision)}${localOnly ? '&localOnly=true' : ''}` : undefined;
   if (candidatePath) return <CoverImage src={`${ROOTS_URL}/${rootId}/${candidatePath}?revision=${encodeURIComponent(revision)}`}
     fallbackSrc={src} className={className} title={title} />;
   return <CoverImage src={highResolution && src ? src + '&highResolution=true' : src}
-    fallbackSrc={highResolution ? src : undefined} className={className} title={title} />;
+    fallbackSrc={highResolution ? src : undefined} className={className} title={title} gridThumbnail={gridThumbnail} />;
 }
 
-export function CoverImage({ src, fallbackSrc, className, title }: { src?: string; fallbackSrc?: string; className?: string; title?: string }) {
+export function CoverImage({ src, fallbackSrc, className, title, gridThumbnail = false }: {
+  src?: string; fallbackSrc?: string; className?: string; title?: string; gridThumbnail?: boolean;
+}) {
   const [failed, setFailed] = useState<string[]>([]);
   const image = [src, fallbackSrc].find(url => url && !failed.includes(url));
   return (
-    <span title={title} className={`grid place-items-center overflow-hidden bg-nav-active text-nav-icon ${className ?? ''}`}>
-      {image ? <img src={image} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(urls => [...urls, image])}
-        className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.025] motion-reduce:transform-none" /> :
+    <span title={title} className={`${gridThumbnail ? 'relative ' : ''}grid place-items-center overflow-hidden bg-nav-active text-nav-icon ${className ?? ''}`}>
+      {image ? <img src={image} alt="" loading="lazy" decoding={gridThumbnail ? 'sync' : 'async'} referrerPolicy="no-referrer"
+        onError={() => setFailed(urls => [...urls, image])}
+        className={gridThumbnail ? 'absolute inset-0 h-full w-full object-cover' :
+          'h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.025] motion-reduce:transform-none'} /> :
         <BookOpen className="size-6" aria-hidden="true" />}
     </span>
   );

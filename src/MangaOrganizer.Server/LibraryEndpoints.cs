@@ -31,6 +31,7 @@ internal static class LibraryEndpoints
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
         library.MapGet("", (LibraryStore store, LibraryScanQueue scans) => Results.Ok(store.ReadRoots()
             .Select(root => root.State is "queued" or "scanning" ? root with { ScanProgress = scans.Status(root.Id) } : root)));
+        api.MapGet("/library/recently-added", (LibraryStore store) => Results.Ok(store.ReadRecentlyAddedSeries())).RequireAuthorization();
         api.MapGet("/library/folders", (string? path) => FolderBrowser.Browse(path, dataDirectory)).RequireAuthorization();
 
         library.MapPost("", (LibraryFolderChange change, LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>

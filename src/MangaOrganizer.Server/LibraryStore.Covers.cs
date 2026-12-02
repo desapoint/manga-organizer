@@ -123,10 +123,11 @@ internal sealed partial class LibraryStore
             LEFT JOIN scan_hash h ON h.relative_path = f.relative_path
             LEFT JOIN library_content content ON content.sha256 = h.sha256
             LEFT JOIN artwork.archive_cover cover ON cover.archive_sha = h.sha256 AND cover.codec_version = $codec
-            LEFT JOIN artwork.image image ON image.sha256 = cover.image_sha
+            LEFT JOIN artwork.image image ON image.sha256 = cover.image_sha AND {{CoverCache.CurrentImageEncoding}}
             LEFT JOIN artwork.archive_without_pages no_pages ON no_pages.archive_sha = h.sha256 AND no_pages.codec_version = $codec;
             """;
         snapshot.Parameters.AddWithValue("$codec", CoverCache.ArchiveCodecVersion);
+        snapshot.Parameters.AddWithValue("$imageEncoderVersion", CoverCache.ImageEncoderVersion);
         snapshot.ExecuteNonQuery();
 
         // Keep extraction and encoding outside any transaction on the persistent databases.
@@ -160,13 +161,14 @@ internal sealed partial class LibraryStore
         var candidateStamp = rememberSidecar.Parameters.Add("$stamp", SqliteType.Text);
 
         using var findSidecar = artwork.CreateCommand();
-        findSidecar.CommandText = """
+        findSidecar.CommandText = $$"""
             SELECT cover.image_sha FROM library_sidecar_stamp saved
             JOIN artwork.folder_cover cover USING(root_id, relative_path)
             JOIN artwork.image image ON image.sha256 = cover.image_sha
-            WHERE saved.root_id = $root AND saved.relative_path = $path AND saved.stamp = $stamp;
+            WHERE saved.root_id = $root AND saved.relative_path = $path AND saved.stamp = $stamp AND {{CoverCache.CurrentImageEncoding}};
             """;
         findSidecar.Parameters.AddWithValue("$root", root.Id);
+        findSidecar.Parameters.AddWithValue("$imageEncoderVersion", CoverCache.ImageEncoderVersion);
         var sidecarPath = findSidecar.Parameters.Add("$path", SqliteType.Text);
         var sidecarStamp = findSidecar.Parameters.Add("$stamp", SqliteType.Text);
 

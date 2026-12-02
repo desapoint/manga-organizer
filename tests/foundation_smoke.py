@@ -573,6 +573,9 @@ def verify_folder_chapters(owner, root, path):
 
 
 def verify_numbered_archive_pages(owner, root, path):
+    from io import BytesIO
+    from PIL import Image
+
     # A synthetic solid blue 16 x 24 JPEG XL codestream.
     jpeg_xl = b64decode("/woFwgATiAIAzAC1nyAAABUqo4wbvJzr+fJDh8W0jesMbbVtYQljs70wSEg4YoyLH24ODwBnADIUcQCoJAE=")
     zero_png = synthetic_png(3, 24, 72, 23, 37)
@@ -606,6 +609,10 @@ def verify_numbered_archive_pages(owner, root, path):
         if cover_name.endswith(".jxl"):
             assert first_type == cover_type == "image/jpeg"
             assert first == cover and first.startswith(b"\xff\xd8") and first.endswith(b"\xff\xd9")
+            with Image.open(BytesIO(first)) as decoded:
+                assert decoded.size == (16, 24)
+                colors = decoded.convert("RGB").get_flattened_data()
+                assert all(blue > 200 and red < 30 and green < 30 for red, green, blue in colors), "JPEG XL pixel colors changed"
         else:
             assert first == cover_image and cover_type == "image/webp" and webp_dimensions(cover) == (23, 37)
         assert owner.request(reader + "/pages/1", 200) == page_one
@@ -618,7 +625,9 @@ def verify_filename_release_evidence(owner, root, path):
     directory = path / "Release Evidence Fixture"
     directory.mkdir()
     blue_box = [f"Blue Box (Digital) (1r0n)/Blue Box {number:03} (2021) (Digital) (1r0n).cbz" for number in (26, 27)]
+    bracket_example = "[Maker Circle] Harbor Sketch 2nd [English] [Collector Label] [JXL] [1920x1080] {example.com}.zip"
     patterns = {
+        bracket_example: {("language", "en")},
         "Harbor Sketch 2 (ENG) [Decensored].pdf": {("language", "en"), ("censorship", "uncensored")},
         "Harbor Sketch 3 [English v1.1] [AI Decensored].pdf": {("language", "en"), ("censorship", "uncensored")},
         "Harbor Sketch 4 (Digital Color) (FableTeam) [v02].pdf": {
@@ -684,6 +693,9 @@ def verify_filename_release_evidence(owner, root, path):
         unassigned = {(item["field"], item["value"]) for item in observations if item.get("requiresReview")}
         assert all(item["source"] == "ComicInfo" or item["source"] in {"Filename", "Folder"} and item["marker"]
                    for item in observations)
+        if name == bracket_example:
+            assert unassigned == {(field, label) for field in ("edition", "group")
+                                  for label in ("Maker Circle", "Collector Label")}
         if "First Impression" in name:
             assert unassigned == {("edition", "First Impression"), ("group", "First Impression")}
         if name.startswith("Language - French/"):
@@ -1639,6 +1651,8 @@ def verify_reader(owner, peer, root_id, path):
     assert owner.request(f"{book_url}/pages/1", 200) == synthetic_png(221, 42, 70, 26, 39)
     owner.request(f"{book_url}/pages/2", 404)
     owner.request("/api/reader/resume", 204)
+    Browser(owner.url).request("/api/reader/recent", 401)
+    assert json.loads(owner.request("/api/reader/recent", 200)) == []
 
     local = {"title": "Éclipse", "kind": "manga", "totalChapters": 4}
     owner.request(f"{details}/metadata", 200, method="PUT", body=local, token=owner.csrf())
@@ -1665,7 +1679,9 @@ def verify_reader(owner, peer, root_id, path):
     assert json.loads(peer.request(book_url, 200))["progress"] == result
     series_reading = json.loads(peer.request(f"{details}/details", 200))["reading"]
     assert series_reading["contentId"] == identity and (series_reading["pageIndex"], series_reading["pageCount"]) == (1, 2)
-    assert json.loads(peer.request("/api/reader/resume", 200))["contentId"] == identity
+    resume = json.loads(peer.request("/api/reader/resume", 200))
+    assert resume["contentId"] == identity
+    assert json.loads(peer.request("/api/reader/recent", 200)) == [resume]
     assert json.loads(owner.request(f"{book_url}/progress", 200, method="PUT", token=owner.csrf(), body=first_update)) == result
     conflict = dict(first_update, updateId=str(uuid4()), pageIndex=0)
     assert json.loads(peer.request(f"{book_url}/progress", 409, method="PUT", token=peer.csrf(), body=conflict)) == result
@@ -1676,6 +1692,7 @@ def verify_reader(owner, peer, root_id, path):
     assert result["completed"] and result["revision"] == 3
     assert json.loads(owner.request(f"{details}/details", 200))["readChapters"] == 2
     owner.request("/api/reader/resume", 204)
+    assert json.loads(owner.request("/api/reader/recent", 200)) == []
 
     source = path / archive["relativePath"]
     # The artwork test uses an exact copy. Leave one location for the replacement test.
@@ -2150,6 +2167,12 @@ def verify_catalog_visibility(owner, root, path):
     no_cover_url = f"{LIBRARY_ROOTS}/{root}/series/{group('Unillustrated+Periodical')}"
     owner.request(no_cover_url + "/metadata", 200, method="PUT", token=owner.csrf(),
                   body={"title": "Unillustrated Periodical", "kind": "manga", "status": "HIATUS"})
+    recent_url = "/api/library/recently-added"
+    Browser(owner.url).request(recent_url, 401)
+    recent = json.loads(owner.request(recent_url, 200))
+    assert [item["title"] for item in recent[:2]] == ["Unillustrated Periodical", "Published Parchment"]
+    assert all(item["title"] != "Pending Signal" for item in recent)
+    original_dates = {item["seriesKey"]: item["addedAt"] for item in recent[:2]}
     added = "?view=library&sort=added"
     owner.request(f"{LIBRARY_ROOTS}/{root}/files?view=all&sort=added", 400)
     owner.request(f"{LIBRARY_ROOTS}/{root}/series?view=all&sort=added", 400)
@@ -2252,6 +2275,9 @@ def verify_catalog_visibility(owner, root, path):
     assert owner.files(root, added + "&limit=1")["items"][0]["relativePath"] == later
     (path / renamed).rename(path / first)
     owner.scan(root)
+    recent = json.loads(owner.request(recent_url, 200))
+    assert [item["title"] for item in recent[:2]] == ["Unillustrated Periodical", "Published Parchment"]
+    assert {item["seriesKey"]: item["addedAt"] for item in recent[:2]} == original_dates
     total, page = files("library", f"seriesKey={parchment}", "limit=1", "offset=1")
     assert total == 2 and page[later]["id"] == release["id"]
     assert page[later]["associationConfirmed"]
@@ -3245,8 +3271,11 @@ def review_duplicates(owner, root, directory, *, shared_permissions=False):
     release = next(file for file in rows if file["relativePath"] == alternate.name)
     release_url = f"{versions}/{root}/files/{release['fileId']}"
     observations = json.loads(owner.request(release_url + "/evidence", 200))
-    assert {(item["field"], item["value"], item["source"]) for item in observations} == {
+    assert {(item["field"], item["value"], item["source"]) for item in observations if not item.get("requiresReview")} == {
         ("language", "fr", "Filename"), ("language", "en", "ComicInfo"), ("group", "Fixture Press", "ComicInfo"),
+    }
+    assert {(item["field"], item["value"], item["source"]) for item in observations if item.get("requiresReview")} == {
+        ("edition", "Alternate", "Filename"), ("group", "Alternate", "Filename"),
     }
     tags = {"contentId": release["contentId"], "revision": 0, "language": "en-US", "color": "full-color",
             "censorship": "mixed", "edition": "Digital edition", "group": "Fixture group"}

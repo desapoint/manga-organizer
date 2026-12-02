@@ -45,7 +45,7 @@ const fieldOptions: Partial<Record<ReleaseField, readonly { value: string; label
 const valueLabel = (field: ReleaseField, value: string | null) =>
   fieldOptions[field]?.find(option => option.value === value)?.label ?? (value || 'Unset');
 
-export const maxReleaseBatchFiles = 5000;
+const maxReleaseBatchFiles = 5000;
 
 export function useReleaseSelection(scope: string, eligibleIds: string[], persistent = false) {
   const [stored, setStored] = useState<{ scope: string; ids: Set<string> } | null>(null);
@@ -216,8 +216,8 @@ function UnassignedMarkers({ observations, disabled, onSelect, multiple = false 
   </section>;
 }
 
-export function BulkReleaseTagsDialog({ rootId, fileIds, folder, onSignedOut, onClose, onSaved }: {
-  rootId: string; fileIds: string[]; folder?: string; onSignedOut: () => void; onClose: () => void; onSaved: () => void;
+function BulkReleaseTagsDialog({ rootId, fileIds, onSignedOut, onClose, onSaved }: {
+  rootId: string; fileIds: string[]; onSignedOut: () => void; onClose: () => void; onSaved: () => void;
 }) {
   const url = `/api/versions/${rootId}`;
   const selection = JSON.stringify({ fileIds });
@@ -343,11 +343,10 @@ export function BulkReleaseTagsDialog({ rootId, fileIds, folder, onSignedOut, on
     }
   }
 
-  return <Modal title={folder ? 'Edit folder release tags' : 'Edit selected release tags'} onClose={() => { if (!busy) onClose(); }}>
+  return <Modal title="Edit selected release tags" onClose={() => { if (!busy) onClose(); }}>
     {error && <p role="alert" className="m-0 text-danger">{error}</p>}
     {!files && !error && <p role="status">Loading selected releases…</p>}
     {files && <form id={bulkForm} onSubmit={save}>
-      {folder && <p className="m-0 text-sm text-muted wrap-anywhere">{folder}</p>}
       <p className="m-0 text-sm text-muted">{files.length} file {files.length === 1 ? 'location' : 'locations'} · {count} distinct {count === 1 ? 'release' : 'releases'}</p>
       <p className="m-0 text-sm text-muted">Changes apply to every selected file. Other fields keep their saved values.</p>
       <ReleaseTagFields values={{ ...current, ...changes }} changes={changes} mixed={mixed} disabled={formBusy} onChange={update}

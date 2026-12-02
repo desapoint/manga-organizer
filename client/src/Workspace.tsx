@@ -186,14 +186,17 @@ export function Workspace({ serverId, signingOut, error, onSignOut, onSignedOut,
   }, []);
 
   const [readerPath, readerQuery] = hash.split('?', 2);
-  const reader = /^#read\/([a-f0-9]{32})(?:(\/intake)|\/series\/([a-f0-9-]{36})\/([a-f0-9]{64}))?$/i.exec(readerPath ?? '');
-  if (reader?.[1]) {
-    const backToSeries = reader[3] && reader[4];
+  const [, contentId, readerView, rootId, seriesKey] =
+    /^#read\/([a-f0-9]{32})(?:\/(series|intake)(?:\/([a-f0-9-]{36})\/([a-f0-9]{64}))?)?$/i.exec(readerPath ?? '') ?? [];
+  const preview = readerView?.toLowerCase() === 'intake';
+  const scoped = !!(rootId && seriesKey);
+  if (contentId && (scoped || preview || !readerView)) {
     const file = new URLSearchParams(readerQuery).get('file');
-    return <Reader key={hash} contentId={reader[1]} onSignedOut={onSignedOut} rootId={reader[3]} seriesKey={reader[4]}
+    const back = preview ? scoped ? `#intake/${rootId}/${seriesKey}` : '#intake'
+      : scoped ? seriesHref(rootId, seriesKey) : '#library';
+    return <Reader key={hash} contentId={contentId} onSignedOut={onSignedOut} rootId={rootId} seriesKey={seriesKey}
       fileId={file && /^[a-f0-9]{32}$/i.test(file) ? file : undefined}
-      back={backToSeries ? seriesHref(reader[3]!, reader[4]!) : reader[2] ? '#intake' : '#library'}
-      backLabel={backToSeries ? 'Back to series' : reader[2] ? 'Back to intake' : 'Back to library'} />;
+      preview={preview} back={back} backLabel={preview ? 'Back to intake' : scoped ? 'Back to series' : 'Back to library'} />;
   }
 
   return (

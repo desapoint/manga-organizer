@@ -39,13 +39,22 @@ internal static partial class ReleaseEvidence
         }
 
         var filename = Path.GetFileNameWithoutExtension(path).Normalize(NormalizationForm.FormKC);
-        ReadAnnotations(filename, "Filename");
+        var bracketCandidates = new List<string>();
+        ReadAnnotations(filename, "Filename", bracketCandidates);
         if (NumberedGroupPrefix().Match(filename) is { Success: true } prefix && findings.Any(item => item.Field == "language") &&
             !findings.Any(item => item.Field == "group" && !item.RequiresReview))
         {
             var credit = prefix.Groups[1].Value.Trim();
             if (Language(ReleaseLabel(credit)) is null && IsCredit(credit))
                 AddCreditCandidate(credit, "Filename", includeEdition: false);
+        }
+
+        foreach (var label in bracketCandidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (findings.Any(item => item.Source == "Filename" &&
+                (item.Marker ?? item.Value).Equals(label, StringComparison.OrdinalIgnoreCase))) continue;
+            Add("group", label, "Filename", label, requiresReview: true);
+            Add("edition", label, "Filename", label, requiresReview: true);
         }
 
         foreach (var directory in path.Split('/').SkipLast(1))
@@ -107,7 +116,7 @@ internal static partial class ReleaseEvidence
         }
         return findings.Distinct().ToArray();
 
-        void ReadAnnotations(string text, string source)
+        void ReadAnnotations(string text, string source, List<string>? brackets = null)
         {
             Match? previous = null;
             foreach (Match match in Annotation().Matches(text))
@@ -121,11 +130,13 @@ internal static partial class ReleaseEvidence
                         if (!ReadTag(value, label, source, onlyField: "sourceType"))
                             Add("edition", value, source, label, requiresReview: true);
                     }
-                    else if (previous is not null && SourceType(ReleaseLabel(previous.Groups["label"].Value)) is not null)
+                    else if (IsCredit(label))
                     {
-                        var end = previous.Index + previous.Length;
-                        if (text.AsSpan(end, match.Index - end).Trim().IsEmpty && IsCredit(label))
+                        if (previous is not null && SourceType(ReleaseLabel(previous.Groups["label"].Value)) is not null &&
+                            text.AsSpan(previous.Index + previous.Length, match.Index - previous.Index - previous.Length).Trim().IsEmpty)
                             AddCreditCandidate(label, source, includeEdition: true);
+                        else if (match.Value[0] is '[' or '【')
+                            brackets?.Add(label);
                     }
                 }
                 previous = match;
@@ -248,7 +259,7 @@ internal static partial class ReleaseEvidence
     private static partial Regex CustomEdition();
     [GeneratedRegex(@"\p{L}.*(?:scans|scanlations|fansubs|translations)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NamedCredit();
-    [GeneratedRegex(@"^(?:no (?:group|scans|scanlation)|unknown|anonymous|uncredited|raw|mtl|official|unofficial|translated|variant\s+\d+|v\d+(?:\.\d+)*|x\d+|\d+(?:[xp]\d*)?|\d+\s*dpi)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?:no (?:group|scans|scanlation)|unknown|anonymous|uncredited|raw|mtl|official|unofficial|translated|variant\s+\d+|v\d+(?:\.\d+)*|x\d+|\d+(?:[xp]\d*)?|\d+\s*dpi|\d+\s*[×x]\s*\d+|cbz|cbr|zip|rar|pdf|epub|jpeg|jpg|png|webp|avif|jxl|complete|ongoing)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NonCredit();
     [GeneratedRegex(@"\b(?:comics|publishing|press|books)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Publisher();

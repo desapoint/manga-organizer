@@ -120,24 +120,36 @@ internal sealed partial class LibraryStore
         return new(next, false);
     }
 
-    public ResumeReading? ReadResume(Guid owner)
+    public ResumeReading? ReadResume(Guid owner) => ReadRecentReads(owner, 1).FirstOrDefault();
+
+    public IReadOnlyList<ResumeReading> ReadRecentReads(Guid owner, int limit = 12)
     {
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
         command.CommandText = """
-            SELECT p.content_id, COALESCE(m.title, f.series_title, f.relative_path), f.root_id, f.series_key,
-                EXISTS(SELECT 1 FROM library_series_cover cover WHERE cover.root_id = f.root_id AND cover.series_key = f.series_key),
-                r.last_scanned_at, p.page_index, p.page_count
-            FROM reading_progress p JOIN library_file f ON f.content_id = p.content_id
-            JOIN library_folder folder ON folder.root_id = f.root_id JOIN library_root r ON r.id = f.root_id
-            LEFT JOIN content_metadata cm ON cm.content_id = f.content_id LEFT JOIN series_metadata m ON m.id = cm.metadata_id
-            WHERE p.owner_id = $owner AND p.completed = 0 AND f.extension IN ('cbz', 'zip', 'cbr', 'rar') AND r.state <> 'unavailable'
-            ORDER BY p.updated_at DESC, r.state = 'complete' DESC, f.relative_path LIMIT 1;
+            WITH reading_locations AS (
+                SELECT p.content_id, COALESCE(m.title, f.series_title, f.relative_path) AS title, f.root_id, f.series_key,
+                    r.last_scanned_at, p.page_index, p.page_count, p.updated_at,
+                    ROW_NUMBER() OVER (PARTITION BY p.content_id ORDER BY r.state = 'complete' DESC, f.relative_path, f.root_id) AS location
+                FROM reading_progress p JOIN library_file f ON f.content_id = p.content_id
+                JOIN library_folder folder ON folder.root_id = f.root_id JOIN library_root r ON r.id = f.root_id
+                LEFT JOIN content_metadata cm ON cm.content_id = f.content_id LEFT JOIN series_metadata m ON m.id = cm.metadata_id
+                WHERE p.owner_id = $owner AND p.completed = 0 AND f.extension IN ('cbz', 'zip', 'cbr', 'rar') AND r.state <> 'unavailable'
+            )
+            SELECT read.content_id, read.title, read.root_id, read.series_key,
+                EXISTS(SELECT 1 FROM library_series_cover cover WHERE cover.root_id = read.root_id AND cover.series_key = read.series_key),
+                read.last_scanned_at, read.page_index, read.page_count
+            FROM reading_locations read WHERE read.location = 1
+            ORDER BY read.updated_at DESC, read.content_id LIMIT $limit;
             """;
         command.Parameters.AddWithValue("$owner", owner);
-        using var row = command.ExecuteReader();
-        return row.Read() ? new(row.GetString(0), row.GetString(1), row.GetGuid(2), row.GetString(3), row.GetBoolean(4),
-            row.IsDBNull(5) ? null : row.GetDateTimeOffset(5), row.GetInt32(6), row.GetInt32(7)) : null;
+        command.Parameters.AddWithValue("$limit", limit);
+        using var rows = command.ExecuteReader();
+        var items = new List<ResumeReading>(limit);
+        while (rows.Read())
+            items.Add(new(rows.GetString(0), rows.GetString(1), rows.GetGuid(2), rows.GetString(3), rows.GetBoolean(4),
+                rows.IsDBNull(5) ? null : rows.GetDateTimeOffset(5), rows.GetInt32(6), rows.GetInt32(7)));
+        return items;
     }
 
     private static ReadingProgress ReadProgress(SqliteCommand command)

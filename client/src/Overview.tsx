@@ -1,27 +1,71 @@
-import { ArrowUpRight, BookOpen, FolderCog, Library } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { ArrowUpRight, BookOpen, ChevronDown, ChevronUp, FolderCog, Library } from 'lucide-react';
+import { useEffect, useId, useState } from 'react';
+import type { ReactNode } from 'react';
+import { seriesHref } from './library';
 import type { LibraryRoot } from './library';
 import { SeriesCoverPreview } from './SeriesCover';
-import { ActionLink, ProgressBar, ScanBadge, SectionHeader } from './ui';
+import { ActionLink, Button, ProgressBar, ScanBadge, SectionHeader } from './ui';
 
-type Resume = { contentId: string; title: string; rootId: string; seriesKey: string; hasCover: boolean;
-  lastScannedAt: string | null; pageIndex: number; pageCount: number };
+type SeriesCard = { title: string; rootId: string; seriesKey: string; hasCover: boolean };
+type Resume = SeriesCard & { contentId: string; lastScannedAt: string | null; pageIndex: number; pageCount: number };
+type RecentlyAdded = SeriesCard & { coverSeriesKey: string | null; addedAt: string };
 
-export function Overview({ roots, onSignedOut }: { roots: LibraryRoot[]; onSignedOut: () => void }) {
-  const [resume, setResume] = useState<Resume | null>(null);
-  const inventoryVersion = roots.map(root => `${root.id}:${root.lastScannedAt}`).join('|');
+const collapsedCount = 4;
 
+function OverviewShelf({ title, children }: {
+  title: string; children: ReactNode[];
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const heading = useId();
+  const list = useId();
+  return <section className="surface grid gap-4 p-4 sm:p-5" aria-labelledby={heading}>
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <SectionHeader id={heading} title={title} />
+      {children.length > collapsedCount && <Button variant="secondary" size="compact" icon={expanded ? ChevronUp : ChevronDown}
+        aria-expanded={expanded} aria-controls={list} onClick={() => setExpanded(value => !value)}>
+        {expanded ? 'Show fewer' : 'Show more'}
+      </Button>}
+    </div>
+    <ul id={list} className="m-0 grid list-none gap-3 p-0 sm:grid-cols-2 2xl:grid-cols-4" role="list">
+      {expanded ? children : children.slice(0, collapsedCount)}
+    </ul>
+  </section>;
+}
+
+function OverviewCard({ series, coverKey, revision, children }: {
+  series: SeriesCard; coverKey?: string | null; revision: string; children: ReactNode;
+}) {
+  return <li className="flex min-w-0 items-center gap-3 rounded-lg border border-line bg-inset p-3">
+    <SeriesCoverPreview title={series.title} available={series.hasCover} seriesKey={coverKey ?? series.seriesKey} rootId={series.rootId}
+      revision={revision} className="h-24 w-16 shrink-0 rounded-md" />
+    <div className="grid min-w-0 flex-1 gap-1.5">
+      <strong className="line-clamp-2 wrap-anywhere" title={series.title}>{series.title}</strong>
+      {children}
+    </div>
+  </li>;
+}
+
+function useOverviewList<T>(url: string, inventoryVersion: string, onSignedOut: () => void) {
+  const [items, setItems] = useState<T[]>([]);
   useEffect(() => {
     const request = new AbortController();
-    async function readResume() {
-      const response = await fetch('/api/reader/resume', { signal: request.signal });
+    async function load() {
+      const response = await fetch(url, { signal: request.signal });
       if (response.status === 401) return onSignedOut();
-      const result = response.ok && response.status !== 204 ? await response.json() as Resume : null;
-      if (!request.signal.aborted) setResume(result);
+      const list = response.ok ? await response.json() as T[] : [];
+      if (!request.signal.aborted) setItems(list);
     }
-    void readResume().catch(() => { if (!request.signal.aborted) setResume(null); });
+    void load().catch(() => { if (!request.signal.aborted) setItems([]); });
     return () => request.abort();
-  }, [inventoryVersion, onSignedOut]);
+  }, [url, inventoryVersion, onSignedOut]);
+  return items;
+}
+
+export function Overview({ roots, onSignedOut }: { roots: LibraryRoot[]; onSignedOut: () => void }) {
+  const inventoryVersion = roots.map(root => `${root.id}:${root.lastScannedAt}`).join('|');
+  const recentReads = useOverviewList<Resume>('/api/reader/recent', inventoryVersion, onSignedOut);
+  const recentlyAdded = useOverviewList<RecentlyAdded>('/api/library/recently-added', inventoryVersion, onSignedOut);
+  const coverRevisions = new Map(roots.map(root => [root.id, root.lastScannedAt ?? '']));
   const scanned = roots.filter(root => root.lastScannedAt !== null);
   const indexed = roots.reduce((total, root) => total + root.fileCount, 0);
   const review = roots.filter(root => ['unavailable', 'incomplete', 'emptyReview', 'interrupted'].includes(root.state));
@@ -30,19 +74,23 @@ export function Overview({ roots, onSignedOut }: { roots: LibraryRoot[]; onSigne
 
   return (
     <>
-      {resume && <section className="surface flex flex-wrap items-center gap-4 p-4 sm:p-5" aria-labelledby="resume-heading">
-        <SeriesCoverPreview title={resume.title} available={resume.hasCover} seriesKey={resume.seriesKey} rootId={resume.rootId}
-          revision={resume.lastScannedAt ?? ''} className="h-24 w-16 shrink-0 rounded-md sm:h-32 sm:w-22" />
-        <div className="grid flex-1 gap-2">
-          <SectionHeader id="resume-heading" title="Continue reading" />
-          <strong>{resume.title}</strong>
-          <div className="grid max-w-72 gap-1 text-sm text-muted">
-            <span>Page {resume.pageIndex + 1} of {resume.pageCount}</span>
-            <ProgressBar aria-label="Reading position" value={resume.pageIndex + 1} max={resume.pageCount} />
+      {recentReads.length > 0 && <OverviewShelf title="Continue reading">
+        {recentReads.map(read => <OverviewCard key={read.contentId} series={read} revision={read.lastScannedAt ?? ''}>
+          <div className="grid gap-1 text-sm text-muted">
+            <span>Page {read.pageIndex + 1} of {read.pageCount}</span>
+            <ProgressBar aria-label="Reading position" value={read.pageIndex + 1} max={read.pageCount} />
           </div>
-          <ActionLink className="justify-self-start" icon={BookOpen} href={`#read/${resume.contentId}`}>Resume reading</ActionLink>
-        </div>
-      </section>}
+          <ActionLink size="compact" className="justify-self-start" icon={BookOpen} href={`#read/${read.contentId}`}>Resume reading</ActionLink>
+        </OverviewCard>)}
+      </OverviewShelf>}
+      {recentlyAdded.length > 0 && <OverviewShelf title="Recently added">
+        {recentlyAdded.map(series => <OverviewCard key={`${series.rootId}/${series.seriesKey}`} series={series}
+          coverKey={series.coverSeriesKey} revision={coverRevisions.get(series.rootId) ?? ''}>
+          <time className="text-sm text-muted" dateTime={series.addedAt}>{new Date(series.addedAt).toLocaleDateString()}</time>
+          <ActionLink size="compact" className="justify-self-start" variant="secondary"
+            href={seriesHref(series.rootId, series.seriesKey)}>Open series</ActionLink>
+        </OverviewCard>)}
+      </OverviewShelf>}
       <section className="surface grid gap-5 rounded-2xl p-[clamp(1rem,3vw,2rem)]" aria-labelledby="collection-heading">
         <SectionHeader id="collection-heading" title="Collection at a glance" />
         <dl className="m-0 grid grid-cols-3 gap-3 border-y border-line py-4">
