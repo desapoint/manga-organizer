@@ -160,7 +160,7 @@ internal sealed partial class LibraryStore
         }
 
         command.CommandText = "WITH covered AS (" + coverage + "), volume_archive AS (" + GroupVolumeArchives
-            + "), readable AS (" + ReadableGroupFiles + visible + """
+            + "), readable AS (" + ReadableGroupFiles + visible + $$"""
             )
             , volume_paths AS (
                 SELECT a.volume, f.content_id, MIN(f.relative_path) AS relative_path
@@ -171,6 +171,7 @@ internal sealed partial class LibraryStore
                     COUNT(*) OVER (PARTITION BY v.content_id) = 1 AS single_volume,
                     MAX(COALESCE(p.completed, 0)) OVER (PARTITION BY v.volume) AS completed_volume
                 FROM volume_paths v LEFT JOIN reading_progress p ON p.owner_id = $owner AND p.content_id = v.content_id
+                    AND {{ReadingActivity("p")}}
             )
             SELECT ranked.volume, ranked.content_id, ranked.release_count, COALESCE(progress.page_count, content.archive_page_count),
                 progress.page_index, COALESCE(progress.completed, 0),
@@ -179,6 +180,7 @@ internal sealed partial class LibraryStore
                 ) AS direct_archive, ranked.completed_volume
             FROM ranked JOIN library_content content ON content.id = ranked.content_id
             LEFT JOIN reading_progress progress ON progress.content_id = ranked.content_id AND progress.owner_id = $owner
+                AND {{ReadingActivity("progress")}}
             WHERE priority = 1;
             """;
         var volumeReading = new List<VolumeReading>();
@@ -278,10 +280,11 @@ internal sealed partial class LibraryStore
 
     private static SeriesReading? ReadSeriesReading(SqliteCommand command, string visible)
     {
-        command.CommandText = """
+        command.CommandText = $$"""
             SELECT f.content_id, f.relative_path, f.series_title, p.page_index, p.page_count, COALESCE(p.completed, 0)
             FROM library_file f JOIN library_root r ON r.id = f.root_id
             LEFT JOIN reading_progress p ON p.owner_id = $owner AND p.content_id = f.content_id
+                AND {{ReadingActivity("p")}}
             WHERE f.root_id = $root AND
             """ + " " + GroupSeriesKeys + """
                  AND r.state <> 'unavailable'

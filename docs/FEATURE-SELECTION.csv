@@ -33,9 +33,9 @@ F31,Image conversion preview batch,MK/KR,Defer,Core,
 F32,Integrity duplicates gaps repair,UC,Include,Core,"Include multi-label exact, repack, quality, translation, edition and coverage comparison with persistent intentional alternatives. Similarity is review evidence. Broad health repair and automated cleanup remain deferred."
 F33,NAS mount recovery storage guards,KK,Include,Core,"Fence managed moves, trash, restore and purge on unavailable or changed storage and qualify each filesystem route. Broader NAS recovery automation remains deferred."
 F34,Quarantine restore retention deletion,UC/KK,Include,Core,"Managed trash, conflict-safe restore, configurable expiration defaulting to 30 days for deliberately trashed entries, protection and extension, and confirmed manual purge or emptying. Legacy quarantine and unresolved candidates cannot expire automatically."
-F35,Paged RTL spread continuous webtoon,UC,Include,Foundation,Right-to-left paging and continuous vertical scrolling for webtoons. Spread layout is deferred.
+F35,Paged RTL spread continuous webtoon,UC,Include,Foundation,Right-to-left paging and continuous vertical scrolling for webtoons. The owner also approved an optional two-page spread with a standalone cover.
 F36,Split join crop rotate filters controller,UC,Defer,Core,
-F37,Reader profiles thumbnails auto-scroll,MK,Include,Core,"Include global, per-series and active-session release-selection profiles and the in-reader release selector. Thumbnail and auto-scroll expansion remain deferred."
+F37,Reader profiles thumbnails auto-scroll,MK,Include,Core,"Include global, per-series and active-session reader settings and release-selection profiles, plus the in-reader release selector. Plan first-open media-type detection and separately configurable Webtoon, Western comics, Manga, and Default profiles that set the initial viewer mode. Thumbnail and auto-scroll expansion remain deferred."
 F38,Local enhancement upscaling,MK,Defer,Core,
 F39,OCR translation credit collapse,UC,Defer,Later,
 F40,Offline PWA prefetch progress,UC/MK,Defer,Later,

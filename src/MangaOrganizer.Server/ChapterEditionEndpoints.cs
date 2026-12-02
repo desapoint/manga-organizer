@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Mvc;
 namespace MangaOrganizer.Server;
 
 internal sealed record ChapterVolumeAssignment(string? Chapter, string? Volume, string? ExpectedVolume);
+internal sealed record ChapterVolumeTarget(string? Chapter, string? ExpectedVolume);
+internal sealed record ChapterVolumeBatch(string? Volume, ChapterVolumeTarget?[]? Chapters);
 
 internal sealed record VolumeCompletion(string? Volume, bool Completed);
 internal sealed record VolumeCompletionBatch(string?[]? Volumes, bool Completed);
@@ -63,10 +65,26 @@ internal static class ChapterEditionEndpoints
             if (!await antiforgery.IsRequestValidAsync(context) || !IsChapter(seriesKey, change.Volume, change.Chapter)
                 || string.IsNullOrEmpty(change.Volume) || change.ExpectedVolume is not null && !BookNumbers.IsNumber(change.ExpectedVolume))
                 return Results.BadRequest();
-            return store.AssignChapterVolume(root, seriesKey.ToLowerInvariant(), NormalizeChapter(change.Chapter),
-                NormalizeVolume(change.Volume), change.ExpectedVolume is null ? null : NormalizeVolume(change.ExpectedVolume), owner) ? Results.NoContent()
-                : Results.Conflict(new { message = "The chapter or its volume link changed. Refresh the chapter list." });
+            return store.AssignChapterVolumes(root, seriesKey.ToLowerInvariant(),
+                [new(NormalizeVolume(change.ExpectedVolume), NormalizeChapter(change.Chapter))], NormalizeVolume(change.Volume), owner) is { } message
+                ? Results.Conflict(new { message }) : Results.NoContent();
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
+
+        series.MapPut("/chapter-volume/batch", async (Guid root, string seriesKey, ChapterVolumeBatch change,
+            LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)
+                || change.Volume is null || !BookNumbers.IsNumber(change.Volume)
+                || change.Chapters is not { Length: >= 1 and <= 500 } chapters
+                || chapters.Any(target => target is null || !IsChapter(seriesKey, target.ExpectedVolume, target.Chapter)))
+                return Results.BadRequest();
+            var targets = chapters.Select(target => new SeriesChapter(NormalizeVolume(target!.ExpectedVolume),
+                NormalizeChapter(target.Chapter))).Distinct().ToArray();
+            if (targets.DistinctBy(target => target.Chapter).Count() != targets.Length) return Results.BadRequest();
+            return store.AssignChapterVolumes(root, seriesKey.ToLowerInvariant(), targets, NormalizeVolume(change.Volume), owner) is { } message
+                ? Results.Conflict(new { message }) : Results.NoContent();
+        }).WithMetadata(new RequestSizeLimitAttribute(256 * 1024));
 
         series.MapGet("/chapter-releases", (Guid root, string seriesKey, string? volume, string? chapter, bool? published, LibraryStore store, HttpContext context) =>
             ReaderEndpoints.TryOwner(context, out var owner) && IsChapter(seriesKey, volume, chapter)

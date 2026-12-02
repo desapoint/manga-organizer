@@ -239,6 +239,7 @@ def verify_web_setup(executable, fixture, media):
             DROP TABLE series_cover_preference;
             DROP TABLE series_release_metadata;
             DROP TABLE series_identity_alias;
+            DROP TABLE reader_preference;
             DROP VIEW library_file_numbered;
             DROP VIEW active_inferred_volume_chapters;
             DROP TABLE import_file_split;
@@ -1649,6 +1650,7 @@ def verify_reader(owner, peer, root_id, path):
     Browser(owner.url).request(f"{book_url}/pages/0", 401)
     book = json.loads(owner.request(book_url, 200))
     assert book["pageCount"] == 2 and book["progress"]["revision"] == 0
+    assert book["preferences"] == {"defaults": None, "series": None}
     assert owner.request(f"{book_url}/pages/0", 200) == synthetic_png(32, 160, 122)
     assert owner.request(f"{book_url}/pages/1", 200) == synthetic_png(221, 42, 70, 26, 39)
     owner.request(f"{book_url}/pages/2", 404)
@@ -1656,8 +1658,34 @@ def verify_reader(owner, peer, root_id, path):
     Browser(owner.url).request("/api/reader/recent", 401)
     assert json.loads(owner.request("/api/reader/recent", 200)) == []
 
+    defaults_url = "/api/reader/preferences"
+    defaults = {"direction": "ltr", "layout": "spread", "fit": "page", "zoom": 125, "zoneWidth": 15}
+    override = {**defaults, "direction": "rtl", "fit": "width", "zoneWidth": 0}
+    Browser(owner.url).request(defaults_url, 401)
+    owner.request(defaults_url, 400, method="PUT", body=defaults)
+    owner.request(defaults_url, 400, method="PUT", token=owner.csrf(), body={**defaults, "zoom": 301})
+    owner.request(defaults_url, 204, method="PUT", token=owner.csrf(), body=defaults)
+    assert json.loads(peer.request(defaults_url, 200))["defaults"] == defaults
+    preferences_url = f"{book_url}/preferences?" + urlencode({"file": archive["id"]})
+    owner.request(preferences_url, 400, method="PUT", body={"settings": override})
+    owner.request(preferences_url, 400, method="PUT", token=owner.csrf(), body={})
+    assert json.loads(owner.request(preferences_url, 200, method="PUT", token=owner.csrf(), body={"settings": override})) == {
+        "defaults": defaults, "series": override,
+    }
+    assert json.loads(peer.request(url, 200))["preferences"] == {"defaults": defaults, "series": None}
+
     local = {"title": "Éclipse", "kind": "manga", "totalChapters": 4}
     owner.request(f"{details}/metadata", 200, method="PUT", body=local, token=owner.csrf())
+    (sibling,) = owner.files(root_id, "?" + urlencode({"search": "Éclipse v02"}))["items"]
+    sibling_url = f"/api/reader/{sibling['contentId']}"
+    assert json.loads(peer.request(sibling_url, 200))["preferences"] == {"defaults": defaults, "series": override}
+    changed_defaults = {**defaults, "layout": "single"}
+    peer.request(defaults_url, 204, method="PUT", token=peer.csrf(), body=changed_defaults)
+    assert json.loads(owner.request(book_url, 200))["preferences"] == {"defaults": changed_defaults, "series": override}
+    assert json.loads(peer.request(preferences_url, 200, method="PUT", token=peer.csrf(), body={"settings": None})) == {
+        "defaults": changed_defaults, "series": None,
+    }
+    assert json.loads(owner.request(sibling_url, 200))["preferences"] == {"defaults": changed_defaults, "series": None}
     owner.request(f"{details}/coverage", 204, method="PUT", token=owner.csrf(),
                   body={"contentId": identity, "volume": "1", "chapters": ["1", "2"]})
     owner.request(f"{details}/release-metadata?volume=1", 204, method="PUT", token=owner.csrf(),
@@ -1689,6 +1717,8 @@ def verify_reader(owner, peer, root_id, path):
     assert json.loads(peer.request(f"{book_url}/progress", 409, method="PUT", token=peer.csrf(), body=conflict)) == result
     back = {"updateId": str(uuid4()), "baseRevision": 1, "pageIndex": 0}
     assert json.loads(peer.request(f"{book_url}/progress", 200, method="PUT", token=peer.csrf(), body=back))["pageIndex"] == 0
+    resumed_at_cover = json.loads(peer.request("/api/reader/resume", 200))
+    assert resumed_at_cover["contentId"] == identity and resumed_at_cover["pageIndex"] == 0
     finish = {"updateId": str(uuid4()), "baseRevision": 2, "pageIndex": 1, "completed": True}
     result = json.loads(peer.request(f"{book_url}/progress", 200, method="PUT", token=peer.csrf(), body=finish))
     assert result["completed"] and result["revision"] == 3
@@ -1938,7 +1968,11 @@ def verify_volume_chapters(owner, root_id, path):
     owner.request(reader_url + "/progress", 200, method="PUT", token=owner.csrf(),
                   body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 0})
     volume_progress = next(item for item in json.loads(owner.request(f"{group_url}/details", 200))["volumeReading"] if item["volume"] == "5")
-    assert (volume_progress["pagesRead"], volume_progress["pageCount"]) == (1, 2)
+    assert (volume_progress["pagesRead"], volume_progress["pageCount"]) == (0, 2)
+    owner.request(reader_url + "/progress", 200, method="PUT", token=owner.csrf(),
+                  body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 1})
+    volume_progress = next(item for item in json.loads(owner.request(f"{group_url}/details", 200))["volumeReading"] if item["volume"] == "5")
+    assert (volume_progress["pagesRead"], volume_progress["pageCount"]) == (2, 2)
     manifest = {"edition": "Fixture digital edition", "volume": "5", "chapters": ["21-22"],
                 "contentIds": [files[unnamed_file.name]["contentId"]]}
     for invalid in (["21.5-22"], ["22-21"], ["1-501"]):
@@ -2094,7 +2128,7 @@ def verify_series_inventory_defaults(owner, root, path):
 
     details("Maple Shelf", status="RELEASING")
     (unnumbered,) = owner.files(root, "?view=library&search=Maple+Shelf")["items"]
-    update_reading(unnumbered, completed=False)
+    update_reading(unnumbered, completed=False, page=1)
     check_progress("reading", 0, 1, unit=None, title="Maple Shelf")
     update_reading(unnumbered, revision=1, page=1)
     check_progress("waiting", 1, 1, unit=None, title="Maple Shelf")
@@ -2327,12 +2361,14 @@ def verify_library_releases(owner, root, path, *, filesystem_mutations=True):
     assert excluded(only_protected)["Chapter 3 (volume 3)"] == "No indexed file covers this entry."
     apply(protected_selection, only_protected, status=409)
 
-    owner.request(url + "/chapter-volume", 204, method="PUT", token=token,
+    owner.request(url + "/chapter-volume", 409, method="PUT", token=token,
                   body={"chapter": "2", "volume": "2", "expectedVolume": "1"})
+    owner.request(url + "/coverage?published=true", 204, method="PUT", token=token,
+                  body={"contentId": locations[names[4]]["contentId"], "volume": "2", "chapters": ["2"]})
     apply(selection, plan, status=409)
     assert direct.exists()
-    owner.request(url + "/chapter-volume", 204, method="PUT", token=token,
-                  body={"chapter": "2", "volume": "1", "expectedVolume": "2"})
+    owner.request(url + "/coverage?published=true", 204, method="PUT", token=token,
+                  body={"contentId": locations[names[4]]["contentId"], "volume": "1", "chapters": ["2"]})
     if filesystem_mutations:
         assert all(item["removed"] for item in apply(*review("library-chapters", ["1:2"])))
         assert not direct.exists() and all(file.exists() for file in (volume_path, unresolved_volume, bundle, cover))
@@ -2354,6 +2390,49 @@ def verify_library_releases(owner, root, path, *, filesystem_mutations=True):
         assert bundle.exists() and cover.exists()
         restore([direct, volume_path, unresolved_volume])
     permission(folder["allowDeletion"])
+
+    volume_batch = url + "/chapter-volume/batch"
+    assignments = {"volume": "08", "chapters": [{"chapter": "1", "expectedVolume": "3"},
+                                               {"chapter": "3", "expectedVolume": "3"}]}
+    owner.request(volume_batch, 400, method="PUT", body=assignments)
+
+    collision = directory / "Reader Release Fixture Vol.08 Ch.03 [Occupied].cbz"
+    with ZipFile(collision, "w") as archive:
+        archive.writestr("000.png", synthetic_png(41, 92, 220))
+    owner.scan(root)
+    (occupied,) = owner.files(root, "?search=Occupied")["items"]
+    owner.request(url + "/association", 204, method="POST", token=token,
+                  body={"fileId": occupied["id"], "contentId": occupied["contentId"]})
+    refused = owner.request(volume_batch, 409, method="PUT", token=token, body=assignments)
+    assert "Volume 8 already has chapter 3" in json.loads(refused)["message"]
+    assert {row["chapter"] for row in chapters("&volume=3")["items"]} == {"1", "3"}
+    assert [row["chapter"] for row in chapters("&volume=8")["items"]] == ["3"]
+    collision.unlink()
+    owner.scan(root)
+
+    for invalid in ({"chapter": "3", "expectedVolume": "2"}, {"chapter": "4", "expectedVolume": "1"}):
+        owner.request(volume_batch, 409, method="PUT", token=token, body={
+            **assignments, "chapters": [assignments["chapters"][0], invalid],
+        })
+        assert {row["chapter"] for row in chapters("&volume=3")["items"]} == {"1", "3"}
+        assert chapters("&volume=8")["total"] == 0
+    old_details = url + "/release-metadata?volume=3&chapter=1"
+    owner.request(old_details, 204, method="PUT", token=token, body={"title": "Old title"})
+    owner.request(volume_batch, 204, method="PUT", token=token, body=assignments)
+    owner.request(volume_batch, 204, method="PUT", token=token, body=assignments)
+    linked = chapters("&volume=8&reading=read")["items"]
+    assert {row["chapter"] for row in linked if row["volumeLinked"]} == {"1", "3"}
+
+    # Simulate a title left behind by the older copy-on-assignment logic.
+    owner.request(old_details, 204, method="PUT", token=token, body={"title": "Stale title"})
+    owner.request(url + "/release-metadata?volume=8&chapter=1", 204, method="PUT", token=token,
+                  body={"title": "Corrected title"})
+    batch("chapter", [{"volume": "8", "chapter": "1"}], False)
+    owner.request(volume_batch, 204, method="PUT", token=token, body={
+        "volume": "3", "chapters": [{"chapter": "1", "expectedVolume": "8"}, {"chapter": "3", "expectedVolume": "8"}],
+    })
+    (returned,) = chapters("&volume=3&reading=unread")["items"]
+    assert returned["chapter"] == "1" and returned["title"] == "Corrected title"
 
     for file in directory.iterdir():
         file.unlink()
@@ -2461,8 +2540,12 @@ def verify_catalog_visibility(owner, root, path):
     owner.request(url + "/chapter-progress?published=true", 204, method="PUT", token=owner.csrf(),
                   body={**progress, "completed": False})
     assert owner.series(root, published_series + "&reading=not-started")["total"] == 1
-    owner.request(f"/api/reader/{chapter['contentId']}/progress", 200, method="PUT", token=owner.csrf(),
-                  body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 0})
+    progress_url = f"/api/reader/{chapter['contentId']}/progress"
+    cover_open = {"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 0}
+    assert json.loads(owner.request(progress_url, 200, method="PUT", token=owner.csrf(), body=cover_open))["revision"] == 0
+    assert owner.series(root, published_series + "&reading=not-started")["total"] == 1
+    owner.request(progress_url, 200, method="PUT", token=owner.csrf(),
+                  body={**cover_open, "updateId": str(uuid4()), "completed": True})
     assert owner.series(root, published_series + "&reading=started")["total"] == 1
     assert owner.series(root, published_series + "&reading=not-started")["total"] == 0
     assert first not in files("attention", "search=Published+Parchment")[1]
@@ -2823,7 +2906,7 @@ def verify_file_association(owner, root, path, pending, ordinary, target_key, ve
 
     book = f"/api/reader/{ordinary['contentId']}"
     progress = json.loads(owner.request(book + "/progress", 200, method="PUT", token=owner.csrf(),
-                                       body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 0}))
+                                       body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 0, "completed": True}))
     owner.request(url, 204, method="PUT", token=owner.csrf(), body={**expected, "revision": current["revision"]})
     assert owner.files(root, published)["total"] == 5
     assert owner.files(root, "?view=unassociated&search=Pending+Signal")["total"] == 0
@@ -4023,13 +4106,13 @@ def verify_maintenance_resets(executable, fixture):
 
         book = "/api/reader/" + file["contentId"]
         owner.request(book + "/progress", 200, method="PUT", token=owner.csrf(),
-                      body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 0})
+                      body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 0, "completed": True})
         cancelled = preview(owner, "progress")
         assert any(change["count"] for change in cancelled["affected"])
         assert json.loads(owner.request(endpoint, 200)) == []
         apply(owner, cancelled, 400, "WRONG")
         owner.request(book + "/progress", 200, method="PUT", token=owner.csrf(),
-                      body={"updateId": str(uuid4()), "baseRevision": 1, "pageIndex": 0, "completed": True})
+                      body={"updateId": str(uuid4()), "baseRevision": 1, "pageIndex": 0, "completed": False})
         apply(owner, cancelled, 409)
         assert json.loads(owner.request(book, 200))["progress"]["revision"] == 2
 

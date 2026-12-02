@@ -1,0 +1,98 @@
+using Microsoft.Data.Sqlite;
+
+namespace MangaOrganizer.Server;
+
+internal sealed record ReaderSettings(string Direction, string Layout, string Fit, int Zoom, int ZoneWidth)
+{
+    public bool IsValid() => Direction is "rtl" or "ltr" && Layout is "single" or "spread"
+        && Fit is "page" or "width" or "height" or "original" && Zoom is >= 50 and <= 300 && ZoneWidth is >= 0 and <= 50;
+}
+
+internal sealed record ReaderPreferences(ReaderSettings? Defaults, ReaderSettings? Series);
+
+internal sealed partial class LibraryStore
+{
+    public ReaderSettings? ReadReaderDefaults(Guid owner)
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.Parameters.AddWithValue("$owner", owner);
+        return ReadReaderDefaults(command);
+    }
+
+    public void SaveReaderDefaults(Guid owner, ReaderSettings settings)
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.Parameters.AddWithValue("$owner", owner);
+        command.Parameters.AddWithValue("$work", "");
+        SaveReaderSettings(command, settings);
+    }
+
+    public ReaderPreferences ReadReaderPreferences(Guid owner, ReaderSource source)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, source.RootId, source.SeriesKey, published: true);
+        command.Parameters.AddWithValue("$owner", owner);
+        AddWorkKey(command, source.RootId);
+        var defaults = ReadReaderDefaults(command);
+        command.CommandText = """
+            SELECT direction, layout, fit, zoom, zone_width FROM reader_preference
+            WHERE owner_id = $owner AND work_key IN (SELECT value FROM json_each($workKeys))
+            ORDER BY work_key = $work DESC, work_key = $localWork DESC, updated_at DESC, work_key LIMIT 1;
+            """;
+        return new(defaults, ReadReaderSettings(command));
+    }
+
+    public ReaderPreferences SaveSeriesReaderPreferences(Guid owner, ReaderSource source, ReaderSettings? settings)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: false);
+        using var command = GroupCommand(database, transaction, source.RootId, source.SeriesKey, published: true);
+        command.Parameters.AddWithValue("$owner", owner);
+        AddWorkKey(command, source.RootId);
+        if (settings is null)
+        {
+            command.CommandText = """
+                DELETE FROM reader_preference WHERE owner_id = $owner AND work_key IN (SELECT value FROM json_each($workKeys));
+                """;
+            command.ExecuteNonQuery();
+        }
+        else SaveReaderSettings(command, settings);
+
+        var defaults = ReadReaderDefaults(command);
+        transaction.Commit();
+        return new(defaults, settings);
+    }
+
+    private static ReaderSettings? ReadReaderDefaults(SqliteCommand command)
+    {
+        command.CommandText = """
+            SELECT direction, layout, fit, zoom, zone_width FROM reader_preference WHERE owner_id = $owner AND work_key = '';
+            """;
+        return ReadReaderSettings(command);
+    }
+
+    private static ReaderSettings? ReadReaderSettings(SqliteCommand command)
+    {
+        using var row = command.ExecuteReader();
+        return row.Read() ? new(row.GetString(0), row.GetString(1), row.GetString(2), row.GetInt32(3), row.GetInt32(4)) : null;
+    }
+
+    private static void SaveReaderSettings(SqliteCommand command, ReaderSettings settings)
+    {
+        command.Parameters.AddWithValue("$direction", settings.Direction);
+        command.Parameters.AddWithValue("$layout", settings.Layout);
+        command.Parameters.AddWithValue("$fit", settings.Fit);
+        command.Parameters.AddWithValue("$zoom", settings.Zoom);
+        command.Parameters.AddWithValue("$zone", settings.ZoneWidth);
+        command.CommandText = """
+            INSERT INTO reader_preference(owner_id, work_key, direction, layout, fit, zoom, zone_width)
+            VALUES($owner, $work, $direction, $layout, $fit, $zoom, $zone)
+            ON CONFLICT(owner_id, work_key) DO UPDATE SET direction = excluded.direction, layout = excluded.layout,
+                fit = excluded.fit, zoom = excluded.zoom, zone_width = excluded.zone_width, updated_at = CURRENT_TIMESTAMP;
+            """;
+        command.ExecuteNonQuery();
+    }
+}

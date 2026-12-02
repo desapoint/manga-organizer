@@ -46,10 +46,10 @@ function CoverageFilterControls({ filters, onChange }: { filters: CoverageFilter
   </>;
 }
 
-function ReadingSelectionBar({ kind, selection, pageIds, rootId, seriesKey, onSignedOut, onChange, allowDeletion, busy, onMark }: {
+function ReadingSelectionBar({ kind, selection, pageIds, rootId, seriesKey, onSignedOut, onChange, allowDeletion, busy, onMark, onAssign }: {
   kind: 'volumes' | 'chapters'; selection: ReturnType<typeof useInventorySelection>; pageIds: string[];
   rootId: string; seriesKey: string; onSignedOut: () => void; onChange: () => void; allowDeletion?: boolean;
-  busy: boolean; onMark: (completed: boolean) => void;
+  busy: boolean; onMark: (completed: boolean) => void; onAssign?: () => void;
 }) {
   const ids = [...selection.selected];
   const disabled = busy || ids.length === 0;
@@ -61,6 +61,7 @@ function ReadingSelectionBar({ kind, selection, pageIds, rootId, seriesKey, onSi
     trailing={<InventorySelectionControls selection={selection} pageIds={pageIds} disabled={busy} />}>
     <Button variant="secondary" icon={Check} disabled={disabled} onClick={() => onMark(true)}>Mark selected read</Button>
     <Button variant="secondary" disabled={disabled} onClick={() => onMark(false)}>Mark selected unread</Button>
+    {onAssign && <Button variant="secondary" icon={Link2} disabled={disabled} onClick={onAssign}>Assign to volume</Button>}
     {allowDeletion && <DeleteSelectionAction rootId={rootId} title={`Delete selected ${kind}`} disabled={busy}
       selection={{ scope: kind === 'volumes' ? 'library-volumes' : 'library-chapters', seriesKey, ids }}
       onSignedOut={onSignedOut} onChanged={clearAfterDelete} />}
@@ -68,6 +69,7 @@ function ReadingSelectionBar({ kind, selection, pageIds, rootId, seriesKey, onSi
 }
 
 const chapterSelectionId = (chapter: Chapter) => `${chapter.volume ?? ''}:${chapter.chapter}`;
+const canAssignChapterVolume = (chapter: Chapter) => !chapter.volume || chapter.volumeLinked;
 
 function pageProgressLabel(total: number, read?: number) {
   return read == null ? pageCountLabel(total) : `${read.toLocaleString()} / ${pageCountLabel(total)} read`;
@@ -333,15 +335,16 @@ function ReleasePicker({ chapter, rootId, seriesKey, url, version, onSignedOut, 
   </Modal>;
 }
 
-function AssignVolumeDialog({ chapter, volumes, url, onSignedOut, onChange, onClose }:
-  Pick<SeriesTools, 'url' | 'onSignedOut' | 'onChange'> & { chapter: Chapter; volumes: string[]; onClose: () => void }) {
+function AssignVolumeDialog({ chapters, batch, volumes, url, onSignedOut, onChange, onClose }:
+  Pick<SeriesTools, 'url' | 'onSignedOut' | 'onChange'> & { chapters: Chapter[]; batch: boolean; volumes: string[]; onClose: () => void }) {
+  const chapter = batch ? undefined : chapters[0];
   const form = useId();
-  const [selection, select] = useState(chapter.volume ?? (volumes.length ? 'choose' : 'new'));
+  const [selection, select] = useState(chapter?.volume ?? (volumes.length ? 'choose' : 'new'));
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const target = selection === 'new' ? draft.trim() : selection;
-  const valid = /^\d{1,6}(\.\d{1,6})?$/.test(target) && target !== chapter.volume;
+  const valid = /^\d{1,6}(\.\d{1,6})?$/.test(target) && chapters.some(chapter => chapter.volume !== target);
   const options = [{ value: 'choose', label: 'Choose a volume' },
     ...volumes.map(value => ({ value, label: `Volume ${value}` })), { value: 'new', label: 'Enter a volume number' }];
 
@@ -351,17 +354,25 @@ function AssignVolumeDialog({ chapter, volumes, url, onSignedOut, onChange, onCl
     setBusy(true);
     setError('');
     try {
-      await saveSeries(url + '/chapter-volume', { chapter: chapter.chapter, volume: target, expectedVolume: chapter.volume }, onSignedOut);
+      if (chapter) {
+        await saveSeries(url + '/chapter-volume', { chapter: chapter.chapter, volume: target, expectedVolume: chapter.volume }, onSignedOut);
+      } else {
+        await saveSeries(url + '/chapter-volume/batch',
+          { volume: target, chapters: chapters.map(({ chapter, volume }) => ({ chapter, expectedVolume: volume })) }, onSignedOut);
+      }
       onChange();
       onClose();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not assign the chapter.');
+      setError(reason instanceof Error ? reason.message : 'Could not save volume assignments.');
     } finally {
       setBusy(false);
     }
   }
 
-  return <Modal title={chapter.volumeLinked ? `Change volume for chapter ${chapter.chapter}` : `Assign ${releaseLabel(chapter)} to a volume`} onClose={() => { if (!busy) onClose(); }}>
+  const title = chapter
+    ? chapter.volumeLinked ? `Change volume for chapter ${chapter.chapter}` : `Assign ${releaseLabel(chapter)} to a volume`
+    : `Assign ${chapters.length} selected ${chapters.length === 1 ? 'chapter' : 'chapters'} to a volume`;
+  return <Modal title={title} onClose={() => { if (!busy) onClose(); }}>
     <form id={form} onSubmit={assign}>
       {volumes.length > 0 && <Select label="Volume" value={selection} options={options} disabled={busy} onChange={select} />}
       {selection === 'new' && <label className="grid gap-1">Volume number
@@ -381,7 +392,7 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
   const [editing, setEditing] = useState<ReleaseLabel | null>(null);
   const [filter, setFilter] = useState('');
   const [filters, setFilters] = useState(defaultCoverageFilters);
-  const [assigning, setAssigning] = useState<Chapter | null>(null);
+  const [assigning, setAssigning] = useState<{ chapters: Chapter[]; batch: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const params = new URLSearchParams({ search: filter.trim(), published: String(!!published) });
@@ -393,6 +404,16 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
   const pageItems = query.page?.items ?? [];
   const pageIds = pageItems.map(chapterSelectionId);
   const selection = useInventorySelection(`${seriesKey}:${params}:${query.offset}`, pageIds, !!published);
+  const selectedChapters = pageItems.filter(chapter => selection.selected.has(chapterSelectionId(chapter)));
+
+  function assignSelected() {
+    if (selectedChapters.some(chapter => !canAssignChapterVolume(chapter))) {
+      setError('Deselect chapters whose volumes are already set by file coverage or a verified chapter list.');
+      return;
+    }
+    setError('');
+    setAssigning({ chapters: selectedChapters, batch: true });
+  }
 
   async function mark(chapters: Chapter[], completed: boolean, batch = false) {
     setBusy(true);
@@ -421,7 +442,7 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
     {published && pageIds.length > 0 && <ReadingSelectionBar kind="chapters" selection={selection} pageIds={pageIds}
       rootId={rootId} seriesKey={seriesKey} onChange={onChange} onSignedOut={onSignedOut}
       allowDeletion={allowDeletion} busy={busy}
-      onMark={completed => void mark(pageItems.filter(chapter => selection.selected.has(chapterSelectionId(chapter))), completed, true)} />}
+      onMark={completed => void mark(selectedChapters, completed, true)} onAssign={assignSelected} />}
     {error && <p role="alert" className="px-4 text-danger">{error}</p>}
     {query.error && <div className="action-row px-4 pb-4"><p role="alert" className="m-0 text-danger">Could not load chapters.</p>
       <Button variant="secondary" onClick={query.retry}>Retry</Button></div>}
@@ -455,9 +476,10 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
             chapter.contentId && <ActionLink variant="ghost" icon={BookOpen} href={seriesReaderHref(chapter.contentId, rootId, seriesKey, published === false, chapter)}>Read file</ActionLink>}
           <Button variant="ghost" icon={chapter.completed ? undefined : Check} disabled={busy}
             onClick={() => void mark([chapter], !chapter.completed)}>{chapter.completed ? 'Mark unread' : 'Mark read'}</Button>
-          {published && (!chapter.volume || chapter.volumeLinked) && <Button variant="ghost" icon={Link2}
+          {published && canAssignChapterVolume(chapter) && <Button variant="ghost" icon={Link2}
             aria-label={chapter.volumeLinked ? `Change volume for chapter ${chapter.chapter}` : `Assign ${releaseLabel(chapter)} to a volume`}
-            title={chapter.volumeLinked ? 'Change volume' : 'Assign to volume'} onClick={() => setAssigning(chapter)} />}
+            title={chapter.volumeLinked ? 'Change volume' : 'Assign to volume'}
+            onClick={() => setAssigning({ chapters: [chapter], batch: false })} />}
           {canEditDetails && <Button variant="ghost" icon={Pencil} aria-label={`Edit ${releaseLabel(chapter)} details`} onClick={() => setEditing(chapter)} />}
         </div>
       </li>)}
@@ -465,8 +487,8 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
     {query.page && <div className="px-4"><PageControls label="Chapter pages" offset={query.offset}
       count={query.page.items.length} total={query.page.total} onChange={query.setOffset} /></div>}
     {editing && <ReleaseMetadataDialog url={url} onSignedOut={onSignedOut} onChange={onChange} label={editing} onClose={() => setEditing(null)} />}
-    {assigning && <AssignVolumeDialog chapter={assigning} volumes={volumes} url={url}
-      onSignedOut={onSignedOut} onChange={onChange} onClose={() => setAssigning(null)} />}
+    {assigning && <AssignVolumeDialog {...assigning} volumes={volumes} url={url}
+      onSignedOut={onSignedOut} onChange={() => { if (assigning.batch) selection.stop(); onChange(); }} onClose={() => setAssigning(null)} />}
     {chosen && <ReleasePicker chapter={chosen} rootId={rootId} seriesKey={seriesKey} url={url} published={published}
       version={version} onSignedOut={onSignedOut} onChange={onChange} onClose={() => setChosen(null)} />}
   </>;

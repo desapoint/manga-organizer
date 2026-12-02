@@ -122,15 +122,32 @@ export function IntakeNamingEditor({ rootId, title, onSignedOut, onClose, onSave
     }
   }
 
-  return <Modal title="Intake file naming" wide onClose={() => { if (!busy) onClose(); }}>
-    <p className="mb-3 text-sm text-muted wrap-anywhere">{title}</p>
-    {error && <p role="alert" className="text-danger">{error}</p>}
+  return <Modal title="Intake file naming" wide bodyClassName="flex flex-col" onClose={() => { if (!busy) onClose(); }}>
+    <p className="mb-3 shrink-0 text-sm text-muted wrap-anywhere">{title}</p>
+    {error && <p role="alert" className="shrink-0 text-danger">{error}</p>}
     {!settings && !error && <p role="status">Loading naming pattern…</p>}
-    {settings && <form id={formId} onSubmit={save}>
+    {settings && <form id={formId} className="min-h-0 grid-rows-[auto_minmax(0,1fr)]" onSubmit={save}>
       <p className="m-0 text-sm text-muted">A field is skipped with its prefix and suffix when it has no value. The original extension is added automatically.</p>
-      <div className="grid min-w-0 items-start gap-4 md:grid-cols-[minmax(0,1fr)_minmax(14rem,32%)]">
-        <div className="grid min-w-0 gap-2.5">
-          <ol aria-label="Filename blocks" className="m-0 grid list-none gap-2.5 p-0">
+      <div className="grid min-h-0 min-w-0 grid-rows-[auto_minmax(0,1fr)] gap-3 md:grid-cols-[minmax(0,1fr)_minmax(14rem,32%)]">
+        <div role="group" aria-label="Add filename blocks"
+          className="flex min-w-0 flex-wrap items-center gap-2 md:col-start-2 md:row-start-1">
+          <Select label="Add a field" hideLabel value="choose" disabled={busy || draft.length >= 100}
+            className="min-w-28 flex-1"
+            options={[
+              { value: 'choose', label: 'Add a field' },
+              ...settings.fields.flatMap(({ field }) => field ? [{ value: field, label: fieldLabels[field] }] : []),
+            ]}
+            onChange={field => {
+              const block = settings.fields.find(block => block.field === field);
+              if (block) add(block);
+            }} />
+          <Button icon={Plus} disabled={busy || draft.length >= 100} variant="secondary"
+            onClick={() => add({ field: null, text: '' })}>Add text</Button>
+        </div>
+        <div className="grid min-h-0 min-w-0 content-start gap-3 overflow-y-auto overscroll-contain p-1 md:contents">
+          <ol aria-label="Filename blocks"
+            className="m-0 grid min-h-0 min-w-0 list-none content-start gap-2.5 p-0
+              md:col-start-1 md:row-span-2 md:row-start-1 md:overflow-y-auto md:overscroll-contain md:p-1">
             {draft.map(({ block, id }, index) => <li key={id} className="relative min-w-0">
               <NamingBlockEditor block={block} disabled={busy}
                 canMoveUp={index > 0} canMoveDown={index < draft.length - 1}
@@ -139,38 +156,26 @@ export function IntakeNamingEditor({ rootId, title, onSignedOut, onClose, onSave
                 onRemove={() => setDraft(items => items.filter(item => item.id !== id))} />
             </li>)}
           </ol>
-          <div className="flex flex-wrap items-center gap-2">
-            <Select label="Add a field" hideLabel value="choose" disabled={busy || draft.length >= 100}
-              className="min-w-44"
-              options={[
-                { value: 'choose', label: 'Add a field' },
-                ...settings.fields.flatMap(({ field }) => field ? [{ value: field, label: fieldLabels[field] }] : []),
-              ]}
-              onChange={field => {
-                const block = settings.fields.find(block => block.field === field);
-                if (block) add(block);
-              }} />
-            <Button icon={Plus} disabled={busy || draft.length >= 100} variant="secondary"
-              onClick={() => add({ field: null, text: '' })}>Add text</Button>
-          </div>
+          <section aria-label="Destination preview"
+            className="grid gap-3 rounded-xl border border-line bg-inset p-3.5
+              md:col-start-2 md:row-start-2 md:max-h-full md:self-start md:overflow-y-auto md:overscroll-contain">
+            <h3 className="m-0 text-sm font-semibold">Destination preview</h3>
+            <div aria-live="polite" className="grid gap-3">
+              {currentPreview?.examples ? <>
+                <div className="grid gap-1">
+                  <span className="text-sm text-muted">With metadata</span>
+                  <code className="text-sm wrap-anywhere">{currentPreview.examples.example}</code>
+                </div>
+                <div className="grid gap-1">
+                  <span className="text-sm text-muted">Without optional metadata</span>
+                  <code className="text-sm wrap-anywhere">{currentPreview.examples.exampleWithoutOptionalFields}</code>
+                </div>
+              </> : currentPreview?.error ? <span className="text-sm text-danger">{currentPreview.error}</span> :
+                <span className="text-sm text-muted">Updating preview…</span>}
+            </div>
+            <p className="m-0 text-sm text-muted">Keeping both copies adds a numbered variant suffix.</p>
+          </section>
         </div>
-        <section aria-label="Destination preview" className="grid gap-3 rounded-xl border border-line bg-inset p-3.5 md:sticky md:top-2">
-          <h3 className="m-0 text-sm font-semibold">Destination preview</h3>
-          <div aria-live="polite" className="grid gap-3">
-            {currentPreview?.examples ? <>
-              <div className="grid gap-1">
-                <span className="text-sm text-muted">With metadata</span>
-                <code className="text-sm wrap-anywhere">{currentPreview.examples.example}</code>
-              </div>
-              <div className="grid gap-1">
-                <span className="text-sm text-muted">Without optional metadata</span>
-                <code className="text-sm wrap-anywhere">{currentPreview.examples.exampleWithoutOptionalFields}</code>
-              </div>
-            </> : currentPreview?.error ? <span className="text-sm text-danger">{currentPreview.error}</span> :
-              <span className="text-sm text-muted">Updating preview…</span>}
-          </div>
-          <p className="m-0 text-sm text-muted">Keeping both copies adds a numbered variant suffix.</p>
-        </section>
       </div>
       <ModalFooter>
         <Button variant="ghost" disabled={busy} onClick={() => {

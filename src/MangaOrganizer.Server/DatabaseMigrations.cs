@@ -58,6 +58,7 @@ internal static class DatabaseMigrations
         new("0044-library-page-size"),
         new("0045-chapter-volume-links"),
         new("0046-volume-reading-marks"),
+        new("0047-reader-preferences"),
     ];
 
     public static int Apply(string dataDirectory)
