@@ -3271,8 +3271,11 @@ def review_duplicates(owner, root, directory, *, shared_permissions=False):
     release = next(file for file in rows if file["relativePath"] == alternate.name)
     release_url = f"{versions}/{root}/files/{release['fileId']}"
     observations = json.loads(owner.request(release_url + "/evidence", 200))
-    assert {(item["field"], item["value"], item["source"]) for item in observations} == {
+    assert {(item["field"], item["value"], item["source"]) for item in observations if not item.get("requiresReview")} == {
         ("language", "fr", "Filename"), ("language", "en", "ComicInfo"), ("group", "Fixture Press", "ComicInfo"),
+    }
+    assert {(item["field"], item["value"], item["source"]) for item in observations if item.get("requiresReview")} == {
+        ("edition", "Alternate", "Filename"), ("group", "Alternate", "Filename"),
     }
     tags = {"contentId": release["contentId"], "revision": 0, "language": "en-US", "color": "full-color",
             "censorship": "mixed", "edition": "Digital edition", "group": "Fixture group"}
