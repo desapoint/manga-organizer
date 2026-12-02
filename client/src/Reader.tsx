@@ -346,8 +346,8 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
           const label = `${step === 1 ? 'Next' : 'Previous'} page (${side} edge)`;
           return <button key={side} type="button" aria-label={label}
             disabled={step < 0 ? first === 0 : last + 1 >= book.pageCount} onClick={() => move(step)}
-            className={`pointer-events-none absolute inset-y-0 outline-offset-[-4px] ${side === 'left' ? 'left-0' : 'right-0'}
-              ${dialog === 'settings' ? 'reader-page-turn-preview bg-accent/40' : ''}`}
+            className={`reader-page-turn-zone pointer-events-none absolute inset-y-0 outline-offset-[-4px] ${side === 'left' ? 'left-0' : 'right-0'}
+              ${dialog === 'settings' ? 'reader-page-turn-preview' : ''}`}
             style={{ width: `${zoneWidth}%` }} />;
         })}
       </div>}
