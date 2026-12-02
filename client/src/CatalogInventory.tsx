@@ -21,7 +21,7 @@ import { IntakeGroupingDialog } from './IntakeGrouping';
 import { hasIntakeSuggestion, IntakeCoverActions, IntakeSeriesMatch, LinkIntakeMatches } from './IntakeSeriesMatch';
 import { useToast } from './Toast';
 import { usePageOffset, usePageSize } from './PageSize';
-import { CoverDensity, CoverReadingBadge, CoverReadingOverlay, defaultCoverColumns, readingBadges } from './LibraryCoverSettings';
+import { CoverDensity, CoverReadingBadge, defaultCoverColumns, LibraryCoverFrame, readingBadges } from './LibraryCoverSettings';
 import type { CoverReading } from './LibraryCoverSettings';
 import type { IntakeAniListMatch, IntakeCoverSource } from './IntakeSeriesMatch';
 import { EditReleaseTags, ReleaseSelectionActions, SelectReleaseCheckbox,
@@ -723,11 +723,10 @@ export function CoverGrid({ series, coverVersion, coverColumns = defaultCoverCol
         <li key={item.rootId + item.key} className="min-w-0">
           <a href={seriesHref(item.rootId, item.key)} className="grid h-full content-start gap-1 rounded-xl border border-transparent
             p-1 text-ink no-underline hover:border-line hover:bg-panel">
-            <div className="relative">
+            <LibraryCoverFrame reading={item.readingProgress}>
               <SeriesCover rootId={item.rootId} seriesKey={item.coverSeriesKey ?? item.key} available={item.hasCover}
-                revision={coverVersion} gridThumbnail className="aspect-[2/3] rounded-lg" />
-              {item.readingProgress && <CoverReadingOverlay reading={item.readingProgress} />}
-            </div>
+                revision={coverVersion} gridThumbnail className="aspect-[2/3]" />
+            </LibraryCoverFrame>
             <span className="line-clamp-2 min-h-10 px-1 pt-1 text-sm font-semibold wrap-anywhere" title={item.title}>{item.title}</span>
             <span className="px-1 pb-1 text-xs text-muted">{item.fileCount.toLocaleString()} {item.fileCount === 1 ? 'file' : 'files'}</span>
           </a>
