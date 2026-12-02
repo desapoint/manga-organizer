@@ -110,12 +110,12 @@ export function CoverReadingOverlay({ reading }: { reading: CoverReading }) {
     <CoverReadingBadge status={reading.status} />
     {!!reading.unit && reading.total > 0 && <div role="progressbar" aria-label="Reading progress"
       aria-valuemin={0} aria-valuemax={reading.total} aria-valuenow={reading.read} aria-valuetext={count}
-      className="absolute inset-x-0 bottom-0 h-[5px] rounded-b-lg bg-black/65"
+      className="absolute inset-x-0 bottom-0 h-[5px] bg-black/65"
       onPointerMove={event => {
         if (event.pointerType !== 'touch') setHoverX(event.clientX - event.currentTarget.getBoundingClientRect().left);
       }}
       onPointerLeave={() => setHoverX(null)}>
-      <span className="block h-full max-w-full rounded-b-lg bg-accent" style={{ width: `${reading.read / reading.total * 100}%` }} />
+      <span className="block h-full max-w-full bg-accent" style={{ width: `${reading.read / reading.total * 100}%` }} />
       {hoverX !== null && <span role="tooltip" className="pointer-events-none absolute bottom-full z-10 mb-1 -translate-x-1/2
         whitespace-nowrap rounded-md border border-line bg-panel px-2 py-1 text-xs tabular-nums text-ink shadow-md" style={{ left: hoverX }}>
         {count}
