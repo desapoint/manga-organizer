@@ -2,8 +2,8 @@ using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record LibraryFolderChange(string? Path, string? Name, string? Kind, bool? Managed);
-internal sealed record LibraryFolder(Guid Id, string Path, string? Name, string Kind, bool Managed);
+internal sealed record LibraryFolderChange(string? Path, string? Name, string? Kind, bool? Managed, bool? AllowDeletion);
+internal sealed record LibraryFolder(Guid Id, string Path, string? Name, string Kind, bool Managed, bool AllowDeletion);
 
 internal sealed class LibraryFolderBusyException() : Exception("Wait for the scan or file operation to finish before changing this folder.");
 
@@ -57,7 +57,7 @@ internal sealed partial class LibraryStore
         }
 
         LibraryScanner.NormalizeRoot(path, dataDirectory, otherPaths);
-        var folder = SaveFolder(command, id, path, name, change.Kind, change.Managed);
+        var folder = SaveFolder(command, id, path, name, change.Kind, change.Managed, change.AllowDeletion);
         if (id is { } previousId && previousId != folder.Id)
             DiscardScanPlan(command, previousId);
         transaction.Commit();
@@ -112,7 +112,8 @@ internal sealed partial class LibraryStore
         return state is not null;
     }
 
-    private static LibraryFolder SaveFolder(SqliteCommand command, Guid? currentId, string path, string? name, string kind, bool? managed = null)
+    private static LibraryFolder SaveFolder(SqliteCommand command, Guid? currentId, string path, string? name, string kind,
+        bool? managed = null, bool? allowDeletion = null)
     {
         command.Parameters.Clear();
         command.CommandText = """
@@ -125,19 +126,34 @@ internal sealed partial class LibraryStore
 
         command.Parameters.Clear();
         command.CommandText = currentId is null
-            ? "INSERT INTO library_folder(root_id, path, name, kind, managed) VALUES ($id, $path, $name, $kind, COALESCE($managed, 0)) RETURNING managed;"
-            : "UPDATE library_folder SET root_id = $id, path = $path, name = $name, kind = $kind, managed = COALESCE($managed, managed) WHERE root_id = $currentId RETURNING managed;";
+            ? """
+                INSERT INTO library_folder(root_id, path, name, kind, managed, allow_deletion)
+                VALUES ($id, $path, $name, $kind, COALESCE($managed, 0), COALESCE($allowDeletion, 0))
+                RETURNING managed, allow_deletion;
+                """
+            : """
+                UPDATE library_folder SET root_id = $id, path = $path, name = $name, kind = $kind,
+                    managed = COALESCE($managed, managed),
+                    allow_deletion = COALESCE($allowDeletion, CASE WHEN $id = $currentId THEN allow_deletion ELSE 0 END)
+                WHERE root_id = $currentId RETURNING managed, allow_deletion;
+                """;
         command.Parameters.AddWithValue("$id", rootId);
         command.Parameters.AddWithValue("$path", path);
         command.Parameters.AddWithValue("$name", (object?)name ?? DBNull.Value);
         command.Parameters.AddWithValue("$kind", kind);
         command.Parameters.AddWithValue("$managed", (object?)managed ?? DBNull.Value);
+        command.Parameters.AddWithValue("$allowDeletion", (object?)allowDeletion ?? DBNull.Value);
         if (currentId is not null)
         {
             command.Parameters.AddWithValue("$currentId", currentId.Value);
         }
-        var isManaged = (long)command.ExecuteScalar()! == 1;
+        LibraryFolder saved;
+        using (var row = command.ExecuteReader())
+        {
+            row.Read();
+            saved = new(rootId, path, name, kind, row.GetBoolean(0), row.GetBoolean(1));
+        }
         if (kind is "library" or "both") RecordLibraryAdditions(command, "f.root_id = $id");
-        return new LibraryFolder(rootId, path, name, kind, isManaged);
+        return saved;
     }
 }

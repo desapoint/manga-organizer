@@ -7,7 +7,7 @@ namespace MangaOrganizer.Server;
 internal sealed record LibraryRoot(Guid Id, string Path);
 internal sealed record LibraryRootStatus(Guid Id, string Path, string State, long FileCount,
     DateTimeOffset? LastAttemptAt, DateTimeOffset? LastScannedAt, long SkippedLinks, string? Name, string Kind, bool HasCovers,
-    bool Managed, ScanSnapshot? ScanProgress = null, Guid? IntakeTargetId = null, ScanSnapshot? LastScan = null,
+    bool Managed, bool AllowDeletion, ScanSnapshot? ScanProgress = null, Guid? IntakeTargetId = null, ScanSnapshot? LastScan = null,
     ScanLookupProgress? MetadataProgress = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int IntakeRuleCount = 0);
 internal sealed record ScanLookupProgress(long Total, long Completed);
@@ -90,7 +90,7 @@ internal sealed partial class LibraryStore
                                 AND binding.series_key = jobs.series_key)
                         GROUP BY candidate.series_key HAVING COUNT(DISTINCT (
                             SELECT link.metadata_id FROM content_metadata link WHERE link.content_id = candidate.content_id)) = 0))),
-                (SELECT COUNT(*) FROM library_intake_rule rules WHERE rules.root_id = r.id)
+                (SELECT COUNT(*) FROM library_intake_rule rules WHERE rules.root_id = r.id), f.allow_deletion
             FROM library_folder f JOIN library_root r ON r.id = f.root_id
             LEFT JOIN library_intake_target route ON route.source_root = f.root_id
             LEFT JOIN library_scan_checkpoint checkpoint ON checkpoint.root_id = r.id AND r.state IN ('paused', 'stopped')
@@ -103,7 +103,7 @@ internal sealed partial class LibraryStore
             result.Add(new(row.GetGuid(0), row.GetString(1), row.GetString(2), row.GetInt64(3),
                 row.IsDBNull(4) ? null : row.GetDateTimeOffset(4),
                 row.IsDBNull(5) ? null : row.GetDateTimeOffset(5), row.GetInt64(6),
-                row.IsDBNull(7) ? null : row.GetString(7), row.GetString(8), row.GetBoolean(9), row.GetBoolean(10),
+                row.IsDBNull(7) ? null : row.GetString(7), row.GetString(8), row.GetBoolean(9), row.GetBoolean(10), row.GetBoolean(17),
                 ScanProgress: row.IsDBNull(13) ? null : JsonSerializer.Deserialize<ScanSnapshot>(row.GetString(13)),
                 IntakeTargetId: row.IsDBNull(11) ? null : row.GetGuid(11),
                 LastScan: row.IsDBNull(12) ? null : JsonSerializer.Deserialize<ScanSnapshot>(row.GetString(12)),

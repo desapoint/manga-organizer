@@ -307,6 +307,7 @@ def verify_web_setup(executable, fixture, media):
 
 def verify_folder_settings(owner, media):
     primary, archive = owner.roots()
+    assert not primary["allowDeletion"] and not archive["allowDeletion"]
     server_media = Path(primary["path"]).parent
     folders = json.loads(owner.request("/api/library/folders", 200))
     assert folders["folders"], "No server disks or mounts appeared in the picker"
@@ -324,12 +325,16 @@ def verify_folder_settings(owner, media):
     owner.request(LIBRARY_ROOTS, 400, method="POST", body=extra)
     owner.request(LIBRARY_ROOTS, 400, method="POST", token=owner.csrf(), body=dict(extra, path=primary["path"]))
     saved = json.loads(owner.request(LIBRARY_ROOTS, 200, method="POST", token=owner.csrf(), body=extra))
+    assert not saved["allowDeletion"]
     folder_url = f"{LIBRARY_ROOTS}/{saved['id']}"
+    enabled = json.loads(owner.request(folder_url, 200, method="PUT", token=owner.csrf(), body=dict(extra, allowDeletion=True)))
+    assert enabled["allowDeletion"] and not enabled["managed"]
     changed = json.loads(owner.request(folder_url, 200, method="PUT", token=owner.csrf(), body=dict(extra, name="Reference Manga")))
-    assert changed["id"] == saved["id"] and changed["name"] == "Reference Manga"
+    assert changed["id"] == saved["id"] and changed["name"] == "Reference Manga" and changed["allowDeletion"]
+    assert {folder["id"] for folder in owner.roots() if folder["allowDeletion"]} == {saved["id"]}
     moved_binding = json.loads(owner.request(folder_url, 200, method="PUT", token=owner.csrf(),
                                              body=dict(extra, path=str(server_media / "spare"))))
-    assert moved_binding["id"] != saved["id"]
+    assert moved_binding["id"] != saved["id"] and not moved_binding["allowDeletion"]
     owner.request(f"{folder_url}/files", 404)
     owner.request(f"{LIBRARY_ROOTS}/{moved_binding['id']}", 204, method="DELETE", token=owner.csrf())
 
@@ -3505,7 +3510,7 @@ def verify_maintenance_resets(executable, fixture):
         source_id, target_id = source["id"], target["id"]
         for folder, kind, name in [(source, "both", "Reset source"), (target, "library", "Retained target")]:
             owner.request(f"{LIBRARY_ROOTS}/{folder['id']}", 200, method="PUT", token=owner.csrf(),
-                          body={"path": folder["path"], "kind": kind, "name": name, "managed": True})
+                          body={"path": folder["path"], "kind": kind, "name": name, "managed": True, "allowDeletion": True})
         owner.request(f"{LIBRARY_ROOTS}/{source_id}/intake-target", 204, method="PUT", token=owner.csrf(),
                       body={"targetRoot": target_id})
         owner.scan(source_id)
@@ -3565,7 +3570,7 @@ def verify_maintenance_resets(executable, fixture):
 
         configuration = apply(owner, preview(owner, "configuration", [source_id]))
         saved = next(folder for folder in owner.roots() if folder["id"] == source_id)
-        assert saved["kind"] == "library" and not saved["managed"] and saved["intakeTargetId"] is None
+        assert saved["kind"] == "library" and not saved["managed"] and not saved["allowDeletion"] and saved["intakeTargetId"] is None
         assert saved["name"] is None and Path(saved["path"]).samefile(source_file.parent)
         assert recovery.read_bytes() == contents
         assert [record["id"] for record in json.loads(owner.request(endpoint, 200))] == [configuration["id"], catalog["id"], progress["id"]]
