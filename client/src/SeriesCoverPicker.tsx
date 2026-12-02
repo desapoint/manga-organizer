@@ -2,6 +2,7 @@ import { ImageIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getCsrfToken } from './api';
 import { ROOTS_URL } from './library';
+import { usePageOffset } from './PageSize';
 import { CoverPreview, ProviderCoverPreview } from './SeriesCover';
 import type { Metadata } from './SeriesInfo';
 import { Button, Modal, ModalFooter } from './ui';
@@ -24,7 +25,6 @@ export type CoverPickerProps = CoverDraftProps & {
   onSignedOut: () => void; onSaved: () => void; revision?: number;
 };
 
-const pageSize = 12;
 const automatic: CoverChoice = { kind: 'automatic' };
 const frame = 'h-36 w-24 max-w-full rounded-lg sm:h-48 sm:w-32 [&_img]:object-contain';
 const pressed = 'aria-pressed:border-accent aria-pressed:bg-nav-active';
@@ -73,7 +73,7 @@ export function ChooseSeriesCover({ iconOnly, ...props }: CoverPickerProps & { i
 export function SeriesCoverPicker({ url, title, candidate, published, fileId, stage, hideProvider, coverDraft, onCoverDraftChange,
   onSignedOut, onSaved, revision = 0, pinActions = false, onSelectionChange }: CoverPickerProps & { pinActions?: boolean; onSelectionChange?: (choice?: CoverChoice) => void }) {
   const [options, setOptions] = useState<Options | null>(null);
-  const [offset, setOffset] = useState(0);
+  const { offset, setOffset, pageSize } = usePageOffset();
   const [browse, setBrowse] = useState(false);
   const [coverSelection, setSelection] = useState<CoverChoice>();
   const [local, setLocal] = useState<Candidate>();
@@ -91,11 +91,15 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error();
       const loaded = await response.json() as Options;
-      if (!request.signal.aborted) setOptions(loaded);
+      if (request.signal.aborted) return;
+      if (offset > 0 && offset >= loaded.total)
+        setOffset(Math.max(0, Math.floor((loaded.total - 1) / pageSize) * pageSize));
+      else
+        setOptions(loaded);
     }
     void load().catch(() => { if (!request.signal.aborted) setError('Could not load cover options.'); });
     return () => request.abort();
-  }, [url, query, version, revision, onSignedOut]);
+  }, [url, query, version, revision, onSignedOut, offset, pageSize, setOffset]);
 
   const providerId = candidate?.providerId ?? options?.aniListProviderId;
   const selection = coverForMatch(coverSelection, providerId);
@@ -113,16 +117,19 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
       : options.preferredLabel ? undefined : automatic;
   const draft = staging ? coverForMatch(coverDraft, providerId) : undefined;
   const selected = selection ?? draft ?? saved;
-  const localCandidate = local ?? options?.releaseCover ?? (selected?.kind === 'local'
+  const automaticCandidate = options?.guessedCover ?? (!options?.hasLocalCover ? options?.items[0] : undefined);
+  const previewAutomatic = selection?.kind === 'automatic' || !selection && draft?.kind === 'automatic';
+  const localCandidate = previewAutomatic ? automaticCandidate : local ?? options?.releaseCover ?? (selected?.kind === 'local'
     ? { id: selected.candidateId, label: options?.items.find(item => item.id === selected.candidateId)?.label ?? 'Selected local cover' }
-    : options?.guessedCover ?? (!options?.hasLocalCover ? options?.items[0] : undefined));
+    : automaticCandidate);
   const localChoice: CoverChoice = localCandidate ? { kind: 'local', candidateId: localCandidate.id } : automatic;
   const localSrc = localCandidate ? url + '/cover-options/' + localCandidate.id + scope
     : options?.hasLocalCover ? url + '/cover?localOnly=true&revision=' + version : undefined;
   const canSave = !!options && (staging || options.hasMetadata) && !!selection &&
-    !sameChoice(selection, staging ? draft : saved);
+    (selection.kind === 'automatic' || !sameChoice(selection, staging ? draft : saved));
 
   function select(choice: CoverChoice) {
+    if (choice.kind === 'automatic') setLocal(undefined);
     setSelection(choice);
     onSelectionChange?.(choice);
     setError('');
@@ -131,17 +138,26 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
 
   async function save() {
     if (!selection || !canSave || busy) return;
-    if (staging && onCoverDraftChange) {
-      onCoverDraftChange(selection);
-      setSelection(undefined);
-      onSelectionChange?.(undefined);
-      setNotice('Cover choice saved to this review.');
-      return;
-    }
     setBusy(true);
     setError('');
     setNotice('');
     try {
+      if (staging && onCoverDraftChange) {
+        if (selection.kind === 'automatic') {
+          const response = await fetch(url + '/refresh-automatic-cover' + scope, {
+            method: 'POST', headers: { 'X-CSRF-Token': await getCsrfToken() },
+          });
+          if (response.status === 401) return onSignedOut();
+          if (!response.ok) throw new Error('Could not refresh the automatic series cover.');
+          setVersion(value => value + 1);
+          onSaved();
+        }
+        onCoverDraftChange(selection);
+        setSelection(undefined);
+        onSelectionChange?.(undefined);
+        setNotice('Cover choice saved to this review.');
+        return;
+      }
       const response = await saveSeriesCoverPreference(url, selection, await getCsrfToken(), published);
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {
@@ -178,7 +194,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
       {!saved && <CoverPreview src={url + '/cover?revision=' + version} title={title ?? 'Series'} className="h-11 w-8 rounded" />}
       <span className="text-sm text-muted wrap-anywhere">Current cover · {options.preferredLabel}</span>
     </div>}
-    {(options?.preferredLabel || draft) && (localChoice.kind !== 'automatic' || !localSrc) &&
+    {(options?.hasLocalCover || options?.preferredLabel || draft) &&
       <Button variant="ghost" aria-pressed={sameChoice(selected, automatic)} disabled={busy} onClick={() => select(automatic)}>
         Use automatic cover
       </Button>}

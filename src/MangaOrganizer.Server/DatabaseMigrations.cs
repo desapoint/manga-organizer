@@ -54,6 +54,8 @@ internal static class DatabaseMigrations
         new("0040-jpeg-xl-page-index"),
         new("0041-folder-deletion-permission"),
         new("0042-reviewed-deletion"),
+        new("0043-release-source-type"),
+        new("0044-library-page-size"),
     ];
 
     public static int Apply(string dataDirectory)

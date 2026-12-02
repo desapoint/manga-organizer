@@ -4,19 +4,22 @@ using System.Text.Json.Serialization;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record ReleaseTags(string? Language, string Color, string Censorship, string? Edition, string? Group, int Revision);
+internal sealed record ReleaseTags(string? Language, string Color, string Censorship, string? Edition, string? Group, int Revision,
+    string SourceType = "unknown");
 internal sealed record VersionFile(Guid RootId, string FileId, string ContentId, string RelativePath, string Reason, ReleaseTags Tags);
 internal sealed record VersionSeries(Guid RootId, string SeriesKey, string Title, long ReleaseCount);
 internal sealed record StoredRelease(string ContentId, string RelativePath, ReleaseTags Tags,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReleaseObservation[]? SourceEvidence);
-internal sealed record SelectedRelease(string FileId, string ContentId, string RelativePath, ReleaseTags Tags);
-internal sealed record VersionFilters(string Search, string? Language, string? Color, string? Censorship, string? Edition, string? Group, bool? Reviewed);
+internal sealed record SelectedRelease(string FileId, string ContentId, string RelativePath, ReleaseTags Tags,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReleaseObservation[]? Evidence = null);
+internal sealed record VersionFilters(string Search, string? Language, string? Color, string? Censorship, string? Edition, string? Group,
+    bool? Reviewed, string? SourceType);
 
 internal sealed partial class LibraryStore
 {
     private const string ReleaseTagColumns = """
         tag.language, COALESCE(tag.color, 'unknown') AS color, COALESCE(tag.censorship, 'unknown') AS censorship,
-        tag.edition_name, tag.group_name, COALESCE(tag.revision, 0) AS revision
+        tag.edition_name, tag.group_name, COALESCE(tag.revision, 0) AS revision, COALESCE(tag.source_type, 'unknown') AS source_type
         """;
 
     private const string VersionCandidates = ScopedDuplicateCoverage + """
@@ -55,6 +58,7 @@ internal sealed partial class LibraryStore
                 AND ($language IS NULL OR tag.language = $language)
                 AND ($color IS NULL OR COALESCE(tag.color, 'unknown') = $color)
                 AND ($censorship IS NULL OR COALESCE(tag.censorship, 'unknown') = $censorship)
+                AND ($sourceType IS NULL OR COALESCE(tag.source_type, 'unknown') = $sourceType)
                 AND ($edition IS NULL OR title_contains(COALESCE(tag.edition_name, ''), $edition))
                 AND ($group IS NULL OR title_contains(COALESCE(tag.group_name, ''), $group))
                 AND ($reviewed IS NULL OR (tag.revision IS NOT NULL) = $reviewed)
@@ -72,7 +76,8 @@ internal sealed partial class LibraryStore
 
     public CatalogPage<VersionFile> ReadVersionFiles(Guid root, string series, VersionFilters filters, int offset, int limit) =>
         ReadVersions(root, series, filters, offset, limit, "", "matched",
-            "root_id, id, content_id, relative_path, reason, language, color, censorship, edition_name, group_name, revision", "relative_path, id",
+            "root_id, id, content_id, relative_path, reason, language, color, censorship, edition_name, group_name, revision, source_type",
+            "relative_path, id",
             row => new VersionFile(row.GetGuid(0), row.GetString(1), row.GetString(2), row.GetString(3), row.GetString(4), ReadTags(row, 5)));
 
     private CatalogPage<T> ReadVersions<T>(Guid? root, string? series, VersionFilters filters, int offset, int limit,
@@ -88,7 +93,7 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$scopedFile", DBNull.Value);
         command.Parameters.AddWithValue("$search", filters.Search);
         command.Parameters.AddWithValue("$reviewed", (object?)filters.Reviewed ?? DBNull.Value);
-        BindTagValues(command, filters.Language, filters.Color, filters.Censorship, filters.Edition, filters.Group);
+        BindTagValues(command, filters.Language, filters.Color, filters.Censorship, filters.Edition, filters.Group, filters.SourceType);
         command.CommandText = VersionCandidates + group + " SELECT COUNT(*) FROM " + table;
         var total = (long)command.ExecuteScalar()!;
         command.CommandText = VersionCandidates + group + " SELECT " + columns + " FROM " + table
@@ -109,7 +114,8 @@ internal sealed partial class LibraryStore
         return ReadStoredRelease(command);
     }
 
-    public bool SaveReleaseTags(Guid root, string fileId, string contentId, ReleaseTags tags, ReleaseObservation[]? evidence = null)
+    public bool SaveReleaseTags(Guid root, string fileId, string contentId, ReleaseTags tags, string? sourceType,
+        ReleaseObservation[]? evidence = null)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
@@ -119,7 +125,7 @@ internal sealed partial class LibraryStore
         if (ReadStoredRelease(command) is not { } current || current.ContentId != contentId || current.Tags.Revision != tags.Revision)
             return false;
 
-        WriteReleaseTags(database, transaction, contentId, tags, evidence);
+        WriteReleaseTags(database, transaction, contentId, tags with { SourceType = sourceType ?? current.Tags.SourceType }, evidence);
         transaction.Commit();
         return true;
     }
@@ -133,17 +139,24 @@ internal sealed partial class LibraryStore
         return (long)command.ExecuteScalar()! != 0;
     }
 
-    public IReadOnlyList<IntakeReleaseFolder> ReadIntakeReleaseFolders(Guid root, string series, string? view)
+    public IReadOnlyList<ReleaseFolder> ReadReleaseFolders(Guid root, string series, string? view, string? volume)
     {
         using var database = OpenCoverDatabase();
-        using var command = database.CreateCommand();
-        command.Parameters.AddWithValue("$root", root);
-        command.Parameters.AddWithValue("$series", series);
-        command.CommandText = """
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, series, published: view == "library");
+        var scope = " WHERE f.root_id = $root AND " + GroupSeriesKeys + CatalogVisibility(view);
+        var coverage = "";
+        if (volume is not null)
+        {
+            AddWorkKey(command, root);
+            command.Parameters.AddWithValue("$volume", volume);
+            coverage = "WITH covered AS (" + ScopedGroupCoverage(view == "library") + ") ";
+            scope += " AND " + GroupVolumeMatch;
+        }
+        command.CommandText = coverage + """
             SELECT f.relative_path, CASE WHEN f.content_id IS NOT NULL THEN f.id END
-            FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
-            WHERE f.root_id = $root AND f.series_key = $series AND folder.kind IN ('import', 'both')
-            """ + CatalogVisibility(view) + " ORDER BY f.relative_path;";
+            FROM library_file_numbered f JOIN library_folder folder ON folder.root_id = f.root_id
+            """ + scope + (view == "library" ? "" : " AND folder.kind IN ('import', 'both')") + " ORDER BY f.relative_path;";
         var folders = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         using var rows = command.ExecuteReader();
         while (rows.Read())
@@ -155,7 +168,7 @@ internal sealed partial class LibraryStore
                 folders.Add(directory, ids = []);
             if (!rows.IsDBNull(1)) ids.Add(rows.GetString(1));
         }
-        return folders.Select(folder => new IntakeReleaseFolder(folder.Key, folder.Value)).ToArray();
+        return folders.Select(folder => new ReleaseFolder(folder.Key, folder.Value)).ToArray();
     }
 
     public IReadOnlyList<SelectedRelease>? ReadReleaseTagsBatch(Guid root, IReadOnlyList<string> fileIds)
@@ -176,35 +189,43 @@ internal sealed partial class LibraryStore
         return files;
     }
 
-    public bool SaveReleaseTagsBatch(Guid root, IReadOnlyList<ReleaseTagTarget> targets, string field, string? value)
+    public bool SaveReleaseTagsBatch(Guid root, IReadOnlyList<ReleaseTagTarget> targets, IReadOnlyDictionary<string, string?> changes,
+        IReadOnlyDictionary<string, ReleaseObservation[]>? evidence)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = database.CreateCommand();
         command.Transaction = transaction;
         BindReleaseLocation(command, root, "");
-        var tagsByContent = new Dictionary<string, ReleaseTags>();
+        var releasesByContent = new Dictionary<string, StoredRelease>();
         foreach (var target in targets)
         {
             command.Parameters["$file"].Value = target.FileId;
             if (ReadStoredRelease(command) is not { } current || current.ContentId != target.ContentId || current.RelativePath != target.RelativePath
                 || current.Tags.Revision != target.Revision)
                 return false;
-            tagsByContent.TryAdd(current.ContentId, current.Tags);
+            releasesByContent.TryAdd(current.ContentId, current);
         }
 
-        foreach (var (contentId, current) in tagsByContent)
+        foreach (var (contentId, release) in releasesByContent)
         {
-            var updated = field switch
+            var updated = release.Tags;
+            foreach (var (field, value) in changes)
             {
-                "language" => current with { Language = value?.ToLowerInvariant() },
-                "color" => current with { Color = value ?? "unknown" },
-                "censorship" => current with { Censorship = value ?? "unknown" },
-                "edition" => current with { Edition = value },
-                "group" => current with { Group = value },
-                _ => throw new ArgumentOutOfRangeException(nameof(field)),
-            };
-            WriteReleaseTags(database, transaction, contentId, updated);
+                updated = field switch
+                {
+                    "language" => updated with { Language = value?.ToLowerInvariant() },
+                    "color" => updated with { Color = value ?? "unknown" },
+                    "censorship" => updated with { Censorship = value ?? "unknown" },
+                    "sourceType" => updated with { SourceType = value ?? "unknown" },
+                    "edition" => updated with { Edition = value },
+                    "group" => updated with { Group = value },
+                    _ => throw new ArgumentOutOfRangeException(nameof(field)),
+                };
+            }
+            var observed = evidence?.GetValueOrDefault(contentId);
+            WriteReleaseTags(database, transaction, contentId, updated, observed is { Length: > 0 }
+                ? observed.Concat(release.SourceEvidence ?? []).Distinct().Take(180).ToArray() : null);
         }
         transaction.Commit();
         return true;
@@ -216,14 +237,14 @@ internal sealed partial class LibraryStore
         using var command = database.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = """
-            INSERT INTO release_tag(content_id, language, color, censorship, edition_name, group_name, revision, updated_at, source_evidence)
-            VALUES ($content, $language, $color, $censorship, $edition, $group, 1, $now, $evidence)
+            INSERT INTO release_tag(content_id, language, color, censorship, edition_name, group_name, revision, updated_at, source_evidence, source_type)
+            VALUES ($content, $language, $color, $censorship, $edition, $group, 1, $now, $evidence, $sourceType)
             ON CONFLICT(content_id) DO UPDATE SET language = excluded.language, color = excluded.color, censorship = excluded.censorship,
                 edition_name = excluded.edition_name, group_name = excluded.group_name,
                 revision = release_tag.revision + 1, updated_at = excluded.updated_at,
-                source_evidence = COALESCE(excluded.source_evidence, release_tag.source_evidence);
+                source_evidence = COALESCE(excluded.source_evidence, release_tag.source_evidence), source_type = excluded.source_type;
             """;
-        BindTagValues(command, tags.Language, tags.Color, tags.Censorship, tags.Edition, tags.Group);
+        BindTagValues(command, tags.Language, tags.Color, tags.Censorship, tags.Edition, tags.Group, tags.SourceType);
         command.Parameters.AddWithValue("$content", contentId);
         command.Parameters.AddWithValue("$evidence", evidence is null ? DBNull.Value : JsonSerializer.Serialize(evidence));
         command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow);
@@ -241,7 +262,7 @@ internal sealed partial class LibraryStore
             """;
         using var rows = command.ExecuteReader();
         return rows.Read() ? new(rows.GetString(0), rows.GetString(1), ReadTags(rows, 2),
-            ReadText(rows, 8) is { } evidence ? JsonSerializer.Deserialize<ReleaseObservation[]>(evidence) : null) : null;
+            ReadText(rows, 9) is { } evidence ? JsonSerializer.Deserialize<ReleaseObservation[]>(evidence) : null) : null;
     }
 
     private static void BindReleaseLocation(SqliteCommand command, Guid root, string fileId)
@@ -250,15 +271,17 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$file", fileId);
     }
 
-    private static void BindTagValues(SqliteCommand command, string? language, string? color, string? censorship, string? edition, string? group)
+    private static void BindTagValues(SqliteCommand command, string? language, string? color, string? censorship, string? edition,
+        string? group, string? sourceType)
     {
         command.Parameters.AddWithValue("$language", (object?)language ?? DBNull.Value);
         command.Parameters.AddWithValue("$color", (object?)color ?? DBNull.Value);
         command.Parameters.AddWithValue("$censorship", (object?)censorship ?? DBNull.Value);
         command.Parameters.AddWithValue("$edition", (object?)edition ?? DBNull.Value);
         command.Parameters.AddWithValue("$group", (object?)group ?? DBNull.Value);
+        command.Parameters.AddWithValue("$sourceType", (object?)sourceType ?? DBNull.Value);
     }
 
     private static ReleaseTags ReadTags(SqliteDataReader row, int offset) => new(ReadText(row, offset), row.GetString(offset + 1),
-        row.GetString(offset + 2), ReadText(row, offset + 3), ReadText(row, offset + 4), row.GetInt32(offset + 5));
+        row.GetString(offset + 2), ReadText(row, offset + 3), ReadText(row, offset + 4), row.GetInt32(offset + 5), row.GetString(offset + 6));
 }

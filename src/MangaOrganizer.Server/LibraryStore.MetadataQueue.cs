@@ -219,7 +219,7 @@ internal sealed partial class LibraryStore
             return null;
 
         var saved = WriteMetadata(command, match, linkOnly: true, scoped: reviewFiles is not null);
-        if (!WriteReviewedCover(command, cover, picture, saved)) return null;
+        if (!WriteReviewedCover(command, root, cover, picture, saved)) return null;
         AddWorkKey(command, root);
         RecordChapterIdentities(database, command, GroupWorkKeys);
         transaction.Commit();

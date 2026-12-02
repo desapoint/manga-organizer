@@ -5,7 +5,8 @@ using System.Text.RegularExpressions;
 namespace MangaOrganizer.Server;
 
 internal sealed record ReleaseObservation(string Field, string Value, string Source,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Marker = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Marker = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool RequiresReview = false);
 
 internal static partial class ReleaseEvidence
 {
@@ -31,32 +32,20 @@ internal static partial class ReleaseEvidence
     public static ReleaseObservation[] Read(string path, ArchiveEvidence? archive, Func<string, bool>? isReviewedGroup = null)
     {
         var findings = new List<ReleaseObservation>();
-        void Add(string field, string? value, string source, string? marker = null)
+        void Add(string field, string? value, string source, string? marker = null, bool requiresReview = false)
         {
             if (value is { Length: > 0 and <= 120 } && !value.Any(char.IsControl))
-                findings.Add(new(field, value, source, marker));
+                findings.Add(new(field, value, source, marker, requiresReview));
         }
 
         var filename = Path.GetFileNameWithoutExtension(path).Normalize(NormalizationForm.FormKC);
-        Match? previous = null;
-        foreach (Match match in Annotation().Matches(filename))
-        {
-            var label = match.Groups["label"].Value.Trim();
-            var matched = ReadTag(label, label) || ReadCompoundTag(label);
-            var end = previous is null ? 0 : previous.Index + previous.Length;
-            if (!matched && previous is not null && Edition(ReleaseLabel(previous.Groups["label"].Value)) == "Digital" &&
-                filename.AsSpan(end, match.Index - end).Trim().IsEmpty && IsCredit(label) && isReviewedGroup?.Invoke(label) == true)
-            {
-                Add("group", label, "Filename", label);
-            }
-            previous = match;
-        }
+        ReadAnnotations(filename, "Filename");
         if (NumberedGroupPrefix().Match(filename) is { Success: true } prefix && findings.Any(item => item.Field == "language") &&
-            !findings.Any(item => item.Field == "group"))
+            !findings.Any(item => item.Field == "group" && !item.RequiresReview))
         {
             var credit = prefix.Groups[1].Value.Trim();
-            if (Language(ReleaseLabel(credit)) is null && IsCredit(credit) && isReviewedGroup?.Invoke(credit) == true)
-                Add("group", credit, "Filename", credit);
+            if (Language(ReleaseLabel(credit)) is null && IsCredit(credit))
+                AddCreditCandidate(credit, "Filename", includeEdition: false);
         }
 
         foreach (var directory in path.Split('/').SkipLast(1))
@@ -69,11 +58,25 @@ internal static partial class ReleaseEvidence
             }
             else if (FolderLabel().Match(marker) is { Success: true } folder)
             {
-                ReadTag(folder.Groups["label"].Value, marker, "Folder", folder.Groups["field"].Value.ToLowerInvariant());
+                var field = folder.Groups["field"].Value.ToLowerInvariant();
+                ReadTag(folder.Groups["label"].Value, marker, "Folder", field is "source" or "release source" ? "sourceType" : field);
             }
             else if (FolderGroup().IsMatch(marker))
             {
                 ReadTag(marker, marker, "Folder");
+            }
+            else
+            {
+                var start = marker.Length;
+                foreach (var suffix in Annotation().Matches(marker).Reverse())
+                {
+                    var end = suffix.Index + suffix.Length;
+                    if (!marker.AsSpan(end, start - end).Trim().IsEmpty) break;
+                    start = suffix.Index;
+                }
+                var trailingTags = marker[start..];
+                if (Annotation().Matches(trailingTags).Any(tag => SourceType(ReleaseLabel(tag.Groups["label"].Value)) is not null))
+                    ReadAnnotations(trailingTags, "Folder");
             }
         }
 
@@ -87,17 +90,55 @@ internal static partial class ReleaseEvidence
                     Add("language", Language(code) ?? (code != "raw" && LanguageCode().IsMatch(code) ? code : null), "ComicInfo");
                     break;
                 case "Edition format":
-                    Add("edition", Edition(value), "ComicInfo");
+                    Add("edition", Edition(ReleaseLabel(value)), "ComicInfo");
+                    Add("sourceType", SourceType(ReleaseLabel(value)), "ComicInfo");
                     break;
                 case "Release group":
-                    Add("group", value, "ComicInfo");
+                    if (IsCredit(value, declared: true)) Add("group", value, "ComicInfo");
                     break;
                 case "Scan information":
-                    Add("group", Group().Match(value) is { Success: true } group ? group.Groups[1].Value.Trim() : null, "ComicInfo");
+                    if (Group().Match(value) is { Success: true } group && SourceType(ReleaseLabel(value)) is null)
+                    {
+                        var credit = group.Groups[1].Value.Trim();
+                        if (IsCredit(credit, declared: true)) Add("group", credit, "ComicInfo");
+                    }
                     break;
             }
         }
         return findings.Distinct().ToArray();
+
+        void ReadAnnotations(string text, string source)
+        {
+            Match? previous = null;
+            foreach (Match match in Annotation().Matches(text))
+            {
+                var label = match.Groups["label"].Value.Trim();
+                if (!ReadTag(label, label, source) && !ReadCompoundTag(label, source))
+                {
+                    if (CustomEdition().Match(label) is { Success: true } edition)
+                    {
+                        var value = edition.Groups["name"].Value.Trim();
+                        if (!ReadTag(value, label, source, onlyField: "sourceType"))
+                            Add("edition", value, source, label, requiresReview: true);
+                    }
+                    else if (previous is not null && SourceType(ReleaseLabel(previous.Groups["label"].Value)) is not null)
+                    {
+                        var end = previous.Index + previous.Length;
+                        if (text.AsSpan(end, match.Index - end).Trim().IsEmpty && IsCredit(label))
+                            AddCreditCandidate(label, source, includeEdition: true);
+                    }
+                }
+                previous = match;
+            }
+        }
+
+        void AddCreditCandidate(string label, string source, bool includeEdition)
+        {
+            var reviewed = isReviewedGroup?.Invoke(label) == true;
+            Add("group", label, source, label, requiresReview: !reviewed);
+            if (!reviewed && includeEdition)
+                Add("edition", label, source, label, requiresReview: true);
+        }
 
         bool ReadCompoundTag(string label, string source = "Filename", string? marker = null)
         {
@@ -122,8 +163,10 @@ internal static partial class ReleaseEvidence
 
             var count = findings.Count;
             var key = ReleaseLabel(label);
+            var sourceType = SourceType(key);
             AddTag("language", Language(key));
             AddTag("edition", Edition(key));
+            AddTag("sourceType", sourceType);
             AddTag("color", key switch
             {
                 "color" or "colour" or "full color" or "full colour" or "colorized" or "colourized"
@@ -143,7 +186,7 @@ internal static partial class ReleaseEvidence
             if (Group().Match(label.Trim()) is { Success: true } group)
             {
                 var credit = group.Groups[1].Value.Trim();
-                if (IsCredit(credit, declared: true)) AddTag("group", credit);
+                if (sourceType is null && IsCredit(credit, declared: true)) AddTag("group", credit);
             }
             else if (source == "Filename" && count == findings.Count && NamedCredit().IsMatch(label.Trim()) && IsCredit(label))
             {
@@ -166,12 +209,19 @@ internal static partial class ReleaseEvidence
 
     private static bool IsCredit(string label, bool declared = false) =>
         label.Length is > 0 and <= 120 && label.Any(char.IsLetter) && !NonCredit().IsMatch(label) &&
-        (declared || !Publisher().IsMatch(label) && !label.Contains('('));
+        SourceType(ReleaseLabel(label)) is null &&
+        (declared || !Publisher().IsMatch(label) && !Group().IsMatch(label) && !label.Contains('('));
 
-    private static string? Edition(string value) => value.ToLowerInvariant() switch
+    private static string? SourceType(string key) => key switch
     {
-        "digital" or "digital edition" or "dl version" or "digital color" or "digital colour" => "Digital",
-        "print" or "print scan" or "print edition" => "Print",
+        "digital" or "digital edition" or "dl version" or "digital color" or "digital colour" => "digital",
+        "scan" or "scanned" or "print scan" or "scanned from print" => "scan",
+        _ => null,
+    };
+
+    private static string? Edition(string key) => key switch
+    {
+        "print" or "print edition" => "Print",
         "deluxe" or "deluxe edition" => "Deluxe",
         "omnibus" or "omnibus edition" => "Omnibus",
         "tankoubon" or "tankōbon" => "Tankōbon",
@@ -194,13 +244,15 @@ internal static partial class ReleaseEvidence
     private static partial Regex LanguageCode();
     [GeneratedRegex(@"^\[([^\[\]]{1,60})\]\s+.+\s+-\s+(?:Vol|Ch)\.", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NumberedGroupPrefix();
+    [GeneratedRegex(@"^(?:edition\s*[:=-]\s*(?<name>.+)|(?<name>.+\s+edition))$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex CustomEdition();
     [GeneratedRegex(@"\p{L}.*(?:scans|scanlations|fansubs|translations)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NamedCredit();
     [GeneratedRegex(@"^(?:no (?:group|scans|scanlation)|unknown|anonymous|uncredited|raw|mtl|official|unofficial|translated|variant\s+\d+|v\d+(?:\.\d+)*|x\d+|\d+(?:[xp]\d*)?|\d+\s*dpi)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex NonCredit();
     [GeneratedRegex(@"\b(?:comics|publishing|press|books)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Publisher();
-    [GeneratedRegex(@"^(?<field>language|censorship|color|edition)\s+-\s+(?<label>.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?<field>language|censorship|color|edition|source|release source)\s+-\s+(?<label>.+)$", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex FolderLabel();
     [GeneratedRegex(@"^(?:release group|scanlation group)\s+-\s+", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex FolderGroup();

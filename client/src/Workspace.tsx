@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { Appearance } from './appearance';
 import { Catalog } from './Catalog';
 import type { CatalogView } from './Catalog';
+import { PageSizeSetting } from './PageSize';
 import { Reader } from './Reader';
 import { seriesHref, seriesLocation, toolsLocation } from './library';
 import { toolsNavigation } from './toolsNavigation';
@@ -143,6 +144,10 @@ function SettingsDetails({ appearance, onAppearanceChange, serverId }: {
             options={[{ value: 'violet', label: 'Violet' }, { value: 'mint', label: 'Mint' }, { value: 'coral', label: 'Coral' }]}
             onChange={accent => onAppearanceChange({ ...appearance, accent })} />
         </div>
+      </section>
+      <section className="surface grid gap-3 p-4 sm:p-5" aria-labelledby="pagination-heading">
+        <SectionHeader id="pagination-heading" title="Lists" />
+        <div className="max-w-56"><PageSizeSetting /></div>
       </section>
       <section className="surface grid gap-3 p-4 sm:p-5" aria-labelledby="server-details">
         <SectionHeader id="server-details" title="Primary server" />

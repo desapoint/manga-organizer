@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useAppearance } from './appearance';
 import { getCsrfToken } from './api';
+import { PageSizeProvider } from './PageSize';
 import { Workspace } from './Workspace';
 import { FirstRunSetup } from './FirstRunSetup';
 import type { SetupStatus } from './FirstRunSetup';
@@ -101,8 +102,10 @@ function App() {
   }
 
   if (typeof connection === 'object') {
-    return <Workspace serverId={connection.id} signingOut={busy} error={error}
-      onSignOut={signOut} onSignedOut={returnToSignIn} appearance={appearance} onAppearanceChange={setAppearance} />;
+    return <PageSizeProvider onSignedOut={returnToSignIn}>
+      <Workspace serverId={connection.id} signingOut={busy} error={error}
+        onSignOut={signOut} onSignedOut={returnToSignIn} appearance={appearance} onAppearanceChange={setAppearance} />
+    </PageSizeProvider>;
   }
 
   return (

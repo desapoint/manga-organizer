@@ -47,6 +47,7 @@ def drop_admission_and_chapter_schema(database):
         ALTER TABLE library_folder DROP COLUMN allow_deletion;
         ALTER TABLE file_operation DROP COLUMN deletion_kind;
         ALTER TABLE library_settings DROP COLUMN cover_columns;
+        ALTER TABLE library_settings DROP COLUMN page_size;
         ALTER TABLE library_file DROP COLUMN indexed_at;
         ALTER TABLE library_content DROP COLUMN archive_page_count;
         DROP VIEW existing_chapter_labels;
@@ -57,6 +58,7 @@ def drop_admission_and_chapter_schema(database):
         DROP TABLE library_intake_rule;
         DROP TABLE library_intake_naming;
         ALTER TABLE release_tag DROP COLUMN source_evidence;
+        ALTER TABLE release_tag DROP COLUMN source_type;
         DROP TABLE library_addition;
         """)
 
@@ -90,11 +92,14 @@ def verify_canonical_upgrade(app, fresh, data, target_version):
             DROP INDEX content_metadata_series;
             ALTER TABLE series_metadata DROP COLUMN manual_tags;
             DELETE FROM schema_migration WHERE version > 23;
+            INSERT INTO library_settings(singleton) VALUES (1);
             INSERT INTO series_metadata(id, series_key, title, kind, provider_id, updated_at)
               VALUES ('first', 'alpha', 'Saved custom title', 'manga', 321, '2026-01-01'),
                      ('second', 'beta', 'Older duplicate title', 'manga', 321, '2026-01-01'),
                      ('local', 'gamma', 'Independent manual work', 'manga', NULL, '2026-01-01');
             INSERT INTO library_content(id, sha256) VALUES ('release', zeroblob(32)), ('bound', randomblob(32));
+            INSERT INTO release_tag(content_id, language, color, censorship, edition_name, group_name, revision, updated_at)
+              VALUES ('release', 'fr', 'unknown', 'uncensored', 'Digital edition', 'Confirmed group', 1, '2026-01-01');
             INSERT INTO content_metadata VALUES ('release', 'second'), ('bound', 'second');
             INSERT INTO chapter_completion VALUES ('owner', 'second', '2', '8', 1);
             INSERT INTO edition_volume_manifest VALUES ('edition', 'second', 'Verified edition', '2', '["8"]');
@@ -115,6 +120,10 @@ def verify_canonical_upgrade(app, fresh, data, target_version):
     with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
         assert database.execute("PRAGMA foreign_key_check").fetchall() == []
         assert database.execute("SELECT allow_deletion FROM library_folder").fetchall() == [(0,)]
+        assert database.execute("SELECT page_size FROM library_settings").fetchone() == (50,)
+        assert database.execute("SELECT edition_name, group_name, source_type FROM release_tag").fetchall() == [
+            ("Digital edition", "Confirmed group", "unknown")
+        ]
         assert database.execute("SELECT id, title, provider_id FROM series_metadata ORDER BY id").fetchall() == [
             ("first", "Saved custom title", 321), ("local", "Independent manual work", None)
         ]
