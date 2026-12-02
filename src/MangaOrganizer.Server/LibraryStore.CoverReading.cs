@@ -67,7 +67,7 @@ internal sealed partial class LibraryStore
             "chapters" when !started && totalChapters > 0 => (0, totalChapters),
             "chapters" => ReadChapterProgress(command, root, totalChapters, out releasedChaptersRead),
             "volumes" when !started && totalVolumes > 0 => (0, totalVolumes),
-            "volumes" => ReadVolumeProgress(command, totalVolumes),
+            "volumes" => ReadVolumeProgress(command, root, totalChapters, totalVolumes),
             _ when started => ReadFileProgress(command),
             _ => (0, 0),
         };
@@ -131,15 +131,19 @@ internal sealed partial class LibraryStore
     {
         BindCoverChapterCatalog(command, root, released);
         command.CommandText = ChapterCatalog(true, progressOnly: true, includeManualCompletion: true) + $$"""
-            , local_files AS (
+            , covered AS (SELECT * FROM coverage),
+            archives_by_volume AS ({{GroupVolumeArchives}}), local_files AS (
                 SELECT DISTINCT f.content_id FROM library_file f
                 WHERE f.root_id = $root AND {{GroupSeriesKeys}}{{SeriesVisibility(true)}}
             )
             SELECT EXISTS (SELECT 1 FROM local_files) AND NOT EXISTS (
                 SELECT 1 FROM local_files file
                 LEFT JOIN reading_progress progress ON progress.content_id = file.content_id AND progress.owner_id = $owner
-                WHERE (NOT COALESCE(progress.completed, 0)
-                    AND NOT EXISTS (SELECT 1 FROM coverage c WHERE c.content_id = file.content_id))
+                WHERE (NOT COALESCE((
+                    SELECT MIN(COALESCE(mark.completed, progress.completed, 0))
+                    FROM archives_by_volume archive LEFT JOIN volume_marks mark USING(volume)
+                    WHERE archive.content_id = file.content_id
+                ), progress.completed, 0) AND NOT EXISTS(SELECT 1 FROM coverage c WHERE c.content_id = file.content_id))
                     OR EXISTS (
                         SELECT 1 FROM coverage c JOIN catalog chapter ON chapter.volume = c.volume AND chapter.chapter = c.chapter
                         WHERE c.content_id = file.content_id AND NOT COALESCE(chapter.manual_completed, progress.completed, 0))
@@ -148,20 +152,17 @@ internal sealed partial class LibraryStore
         return (long)command.ExecuteScalar()! != 0;
     }
 
-    private static (long, long) ReadVolumeProgress(SqliteCommand command, int released)
+    private static (long, long) ReadVolumeProgress(SqliteCommand command, Guid root, int totalChapters, int totalVolumes)
     {
-        command.CommandText = "WITH covered AS (" + ScopedGroupCoverage(true) + "), volumes AS (" + GroupVolumeArchives
-            + "), readable AS (" + ReadableGroupFiles + SeriesVisibility(true) + """
-            )
-            SELECT COUNT(DISTINCT CASE WHEN progress.completed THEN volume END), COUNT(DISTINCT volume)
-            FROM volumes JOIN readable USING(content_id)
-            LEFT JOIN reading_progress progress ON progress.content_id = volumes.content_id AND progress.owner_id = $owner
-            WHERE $totalVolumes = 0 OR CAST(CAST(volume AS INTEGER) AS TEXT) = volume
+        BindCoverChapterCatalog(command, root, totalChapters);
+        command.CommandText = VolumeStatusCatalog(true, progressOnly: true) + """
+            SELECT COALESCE(SUM(completed), 0), COUNT(*)
+            FROM volume_status WHERE $totalVolumes = 0 OR CAST(CAST(volume AS INTEGER) AS TEXT) = volume
                 AND CAST(volume AS INTEGER) BETWEEN 1 AND $totalVolumes;
             """;
         using var rows = command.ExecuteReader();
         rows.Read();
-        return (rows.GetInt64(0), released > 0 ? released : rows.GetInt64(1));
+        return (rows.GetInt64(0), totalVolumes > 0 ? totalVolumes : rows.GetInt64(1));
     }
 
     private static (long, long) ReadFileProgress(SqliteCommand command)

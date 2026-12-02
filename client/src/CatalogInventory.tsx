@@ -1,7 +1,7 @@
 import {
   ArrowDown, ArrowDownAZ, ArrowDownWideNarrow, ArrowDownZA, ArrowLeft, ArrowUp, ArrowUpNarrowWide, BookOpen, ChevronLeft,
-  ChevronRight, ChevronsLeft, ChevronsRight, Copy, Folders, Group, ImagePlus, Info, Library, ListChecks, ListMinus,
-  ListOrdered, ListPlus, ListTree, ListX, Pencil, RefreshCw, Search, Split, Trash2, X,
+  ChevronRight, ChevronsLeft, ChevronsRight, Copy, Folders, Group, ImagePlus, Info, Library, ListMinus,
+  ListOrdered, ListPlus, ListTree, Pencil, RefreshCw, Search, Split, Trash2, X,
 } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -24,8 +24,8 @@ import { usePageOffset, usePageSize } from './PageSize';
 import { CoverDensity, CoverReadingBadge, defaultCoverColumns, LibraryCoverFrame, readingBadges } from './LibraryCoverSettings';
 import type { CoverReading } from './LibraryCoverSettings';
 import type { IntakeAniListMatch, IntakeCoverSource } from './IntakeSeriesMatch';
-import { EditReleaseTags, ReleaseSelectionActions, SelectReleaseCheckbox,
-  useReleaseSelection } from './ReleaseTagsEditor';
+import { EditReleaseTags, ReleaseSelectionActions } from './ReleaseTagsEditor';
+import { InventorySelectionControls, SelectionCheckbox, useInventorySelection } from './InventorySelection';
 import type { LibraryRoot } from './library';
 import type { Metadata, ReviewedFile } from './SeriesInfo';
 import { AniListSearchAction, AniListSearchDialog, MetadataDescription, MetadataDialogAction, MetadataDraftDialog,
@@ -320,7 +320,7 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
   onReleaseTagsChanged, showNumbering, publishedCoverage, previewReading }:
   Pick<InventoryProps, 'rootId' | 'version'> & {
   file: CatalogEntry; seriesKey?: string; onInspect?: Inspect; onSignedOut: () => void; management?: FileManagement;
-  selection: ReturnType<typeof useReleaseSelection>; onAssociationChanged?: () => void; importGroupSize?: number; onCoverageChanged?: () => void;
+  selection: ReturnType<typeof useInventorySelection>; onAssociationChanged?: () => void; importGroupSize?: number; onCoverageChanged?: () => void;
   onReleaseTagsChanged?: () => void; showNumbering: boolean; publishedCoverage: boolean; previewReading: boolean;
 }) {
   const [showCoverage, setShowCoverage] = useState(false);
@@ -349,7 +349,7 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
   return (
     <li>
       <span className="file-name flex min-w-0 items-center gap-3 max-[36rem]:col-span-full">
-        {selection.enabled && <SelectReleaseCheckbox label={`Select ${onInspect ? [name, coverage].filter(Boolean).join(', ') : file.relativePath}`} disabled={!file.contentId}
+        {selection.enabled && <SelectionCheckbox label={`Select ${onInspect ? [name, coverage].filter(Boolean).join(', ') : file.relativePath}`} disabled={!file.contentId}
           checked={selection.selected.has(file.id)} onChange={() => selection.toggle([file.id])} />}
         <FileCoverPreview title={name} {...fileArtwork} className={`shrink-0 rounded-sm ${intake ? 'h-15 w-10' : 'h-12 w-8'}`} />
         <span className="file-path" title={onInspect ? undefined : file.relativePath}>
@@ -453,20 +453,6 @@ function useReleaseFolders(url: string, version: string, onSignedOut: () => void
 
 const selectionIconClass = 'size-11 px-0 py-0';
 
-function IntakeSelectionControls({ selection, pageIds, disabled = false, children }: {
-  selection: ReturnType<typeof useReleaseSelection>; pageIds: string[]; disabled?: boolean; children?: ReactNode;
-}) {
-  const ids = selection.selected;
-  return <>
-    <span role="status" className="text-sm text-muted tabular-nums">{ids.size.toLocaleString()} selected</span>
-    {children}
-    <Button icon={ListChecks} variant="ghost" className={selectionIconClass} aria-label="Select this page" title="Select this page"
-      disabled={disabled || !pageIds.some(id => !ids.has(id))} onClick={() => selection.select(pageIds)} />
-    <Button icon={ListX} variant="ghost" className={selectionIconClass} aria-label="Clear selection" title="Clear selection"
-      disabled={disabled || !ids.size} onClick={selection.stop} />
-  </>;
-}
-
 export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut, management, onInspect, search = '', catalogView = 'all',
   onAssociationChanged, importGroupSize, onCoverageChanged, seriesToolbar, sort, filters, reading, rootPath, previewReading = false }: InventoryProps & {
   seriesKey?: string; volume?: string; management?: FileManagement; onInspect?: Inspect; search?: string; catalogView?: CatalogView;
@@ -520,7 +506,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   const showFolders = !!folders?.length;
   const pageIds = page?.items.flatMap(file => file.contentId ? [file.id] : []) ?? [];
   const seriesFileIds = folders?.flatMap(folder => folder.fileIds);
-  const selection = useReleaseSelection(foldersUrl || `${rootId}:${params}:${offset}`,
+  const selection = useInventorySelection(foldersUrl || `${rootId}:${params}:${offset}`,
     seriesFileIds ?? pageIds, persistent || !!foldersUrl);
   const label = seriesKey ? 'Series files' : 'Catalog files';
   const showNumbering = !!onInspect || !!onCoverageChanged || catalogView === 'library';
@@ -569,7 +555,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
     <>
       {seriesToolbar?.(actions)}
       {stickyFileActions ? <StickyActionBar label="Import file actions"
-        trailing={editingCoverage ? editedStatus : <IntakeSelectionControls selection={selection} pageIds={pageIds} />}>
+        trailing={editingCoverage ? editedStatus : <InventorySelectionControls selection={selection} pageIds={pageIds} />}>
         {actions}
       </StickyActionBar> : !seriesToolbar && (canEditCoverage || tagActions) && <div className="action-row border-b border-line px-4 py-2">{actions}</div>}
       {editingCoverage && <p className="m-0 px-4 py-2 text-sm text-muted">
@@ -588,7 +574,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
           </ul> : <>
           <div className={`catalog-columns ${rowLayout}${foldersUrl ? ' with-series-selection' : ''}`}>
             {foldersUrl ? <span className="flex min-w-0 items-center gap-3">
-              <SelectReleaseCheckbox label="Select all files in this series" checked={selectionState(seriesFileIds ?? [])}
+              <SelectionCheckbox label="Select all files in this series" checked={selectionState(seriesFileIds ?? [])}
                 disabled={!seriesFileIds?.length} onChange={() => selection.toggle(seriesFileIds ?? [])} />
               <span aria-hidden="true">Select all files</span>
             </span> : <span aria-hidden="true">File</span>}
@@ -603,7 +589,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
               const folderLabel = folderName(directory);
               return [
                 showFolders && <li key={`folder:${directory}`} className="catalog-folder-heading">
-                  <SelectReleaseCheckbox label={`Select all eligible files in ${folderLabel}`} checked={selectionState(folderIds)}
+                  <SelectionCheckbox label={`Select all eligible files in ${folderLabel}`} checked={selectionState(folderIds)}
                     disabled={!folderIds.length} onChange={() => selection.toggle(folderIds)} />
                   <span className="min-w-0 wrap-anywhere">{folderLabel}{' '}
                     <span className="text-muted tabular-nums">({folderIds.length.toLocaleString()})</span>
@@ -647,7 +633,7 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
   if (onInspect) return <li className="surface">
     <div className="intake-series-header" data-selecting={!!selection}>
       {selection && <div className="intake-series-selection">
-        <SelectReleaseCheckbox label={`Select ${series.title}`} checked={selection.checked}
+        <SelectionCheckbox label={`Select ${series.title}`} checked={selection.checked}
           disabled={selection.disabled} onChange={selection.toggle} />
       </div>}
       <div className="intake-series-primary flex min-w-0 items-center gap-2">
@@ -775,7 +761,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   const seriesUrl = `${ROOTS_URL}/${rootId}/series/${seriesKey}`;
   const notify = useToast();
   const selectedVolumePages = details?.volumeReading.find(item => item.volume === volume)?.pageCount;
-  const seriesTools = { url: seriesUrl, version, onSignedOut, onChange: onDataChanged, published };
+  const seriesTools = { url: seriesUrl, version, onSignedOut, onChange: onDataChanged, published, allowDeletion };
   const editor = { rootId, seriesKey, title, published, reviewFiles: series?.reviewFiles, onSignedOut, onChange: onDataChanged };
   const view = selectedView ?? details?.defaultInventoryView ?? (detailsLoading && !details ? null : 'files');
 
@@ -948,7 +934,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
   }, [matchStorageKey, matchChoices, onInspect]);
   const canSelect = !!onInspect && !focusSeriesKey;
   const pageKeys = canSelect ? page?.items.map(item => item.key) ?? [] : [];
-  const selection = useReleaseSelection(String(offset), pageKeys, canSelect);
+  const selection = useInventorySelection(String(offset), pageKeys, canSelect);
   const selected = (page?.items ?? []).filter(item => selection.selected.has(item.key)).map(item => {
     const chosen = selectedMatch(item);
     return chosen && item.aniList ? { ...item, aniList: { ...item.aniList, metadata: chosen } } : item;
@@ -986,11 +972,11 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
       {error && <InventoryError retry={retry}>Could not load the inventory.</InventoryError>}
       {!page && !error && <p role="status">Loading inventory…</p>}
       {canSelect && pageKeys.length > 0 && <StickyActionBar label="Import series actions"
-        trailing={<IntakeSelectionControls selection={selection} pageIds={pageKeys} disabled={batchBusy}>
+        trailing={<InventorySelectionControls selection={selection} pageIds={pageKeys} disabled={batchBusy}>
           <Button icon={allSuggestionsSelected ? ListMinus : ListPlus} variant="ghost" className={selectionIconClass}
             aria-label={suggestionLabel} title={`${suggestionLabel} on this page`}
             disabled={batchBusy || !suggestionKeys.length} onClick={() => selection.toggle(suggestionKeys)} />
-        </IntakeSelectionControls>}>
+        </InventorySelectionControls>}>
         <LinkIntakeMatches series={selected} coverDrafts={coverDrafts} onCoverDraftChange={setCoverDraft}
           busy={batchAction === 'link'} disabled={batchBusy} onBusyChange={busy => setBatchAction(busy ? 'link' : null)}
           onSignedOut={onSignedOut} onSaved={inventory.onDataChanged} onFinished={selection.stop} />

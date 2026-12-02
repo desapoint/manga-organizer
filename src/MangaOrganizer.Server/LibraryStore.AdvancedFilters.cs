@@ -124,6 +124,18 @@ internal sealed partial class LibraryStore
                             WHERE current.owner_id = chapter.owner_id AND current.work_key = member.work_key
                                 AND current.volume = chapter.volume AND current.chapter = chapter.chapter AND NOT current.completed
                         )
+                    ) OR EXISTS (
+                        SELECT 1 FROM volume_completion volume
+                        WHERE volume.owner_id = $readingOwner AND volume.completed AND volume.work_key IN (
+                            SELECT member.work_key
+                            UNION ALL SELECT lower(member.root_id) || '/' || member.series_key
+                            UNION ALL SELECT alias.previous_id FROM series_identity_alias alias WHERE alias.series_id = member.work_key
+                        )
+                        AND NOT EXISTS (
+                            SELECT 1 FROM volume_completion current
+                            WHERE current.owner_id = volume.owner_id AND current.work_key = member.work_key
+                                AND current.volume = volume.volume AND NOT current.completed
+                        )
                     ))
              )
             """;

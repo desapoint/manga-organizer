@@ -28,7 +28,7 @@ internal sealed partial class LibraryStore
             WHERE related.owner_id = $owner AND related.work_key IN ({{GroupWorkKeys}})
                 AND related.chapter = label.chapter
                 AND (related.volume = label.volume OR n.occurrences = 1 AND related.volume = '')
-        ))
+        ), volume_mark.completed)
         """;
 
     private static string ChapterCatalog(bool published, bool progressOnly = false, bool includeManualCompletion = false) =>
@@ -54,6 +54,7 @@ internal sealed partial class LibraryStore
             SELECT '', CAST(n.value AS TEXT) FROM numbers n
             WHERE NOT EXISTS (SELECT 1 FROM identified i WHERE i.chapter = CAST(n.value AS TEXT))
         ), numbering AS (SELECT chapter, COUNT(*) AS occurrences FROM labels GROUP BY chapter),
+        volume_marks AS ({{VolumeMarks}}),
         catalog AS (
             SELECT label.volume, label.chapter, COUNT(readable.content_id) AS readable_count, MIN(readable.content_id) AS content_id,
                 COUNT(c.content_id) = 0 AS missing,
@@ -74,6 +75,7 @@ internal sealed partial class LibraryStore
                 MAX(p.page_index) AS page_index
             FROM labels label JOIN numbering n ON n.chapter = label.chapter
             LEFT JOIN coverage c ON c.volume = label.volume AND c.chapter = label.chapter
+            LEFT JOIN volume_marks volume_mark ON volume_mark.volume = label.volume
             LEFT JOIN readable ON readable.content_id = c.content_id
             LEFT JOIN library_content content ON content.id = readable.content_id
             LEFT JOIN volume_archives ON volume_archives.content_id = readable.content_id
@@ -177,7 +179,7 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, series, published: true);
-        if (!GroupExists(command, published: true)) return false;
+        if (!GroupExists(command, published: true) || GroupHasActiveDeletion(command)) return false;
 
         command.Parameters.AddWithValue("$chapter", chapter);
         command.Parameters.AddWithValue("$volume", volume);

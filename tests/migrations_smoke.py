@@ -50,6 +50,7 @@ def drop_admission_and_chapter_schema(database):
         ALTER TABLE library_settings DROP COLUMN page_size;
         ALTER TABLE library_file DROP COLUMN indexed_at;
         ALTER TABLE library_content DROP COLUMN archive_page_count;
+        DROP TABLE volume_completion;
         DROP TABLE chapter_volume_link;
         DROP VIEW existing_chapter_labels;
         DROP VIEW canonical_legacy_coverage;

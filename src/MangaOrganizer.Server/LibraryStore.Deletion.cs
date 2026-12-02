@@ -5,7 +5,8 @@ namespace MangaOrganizer.Server;
 
 internal sealed record DeletionAsset(string? FileId, string? ContentId, string RelativePath, long Size, byte[]? Hash,
     string SeriesKey, string? Title, string? Volume, string? Chapter);
-internal sealed record DeletionSelection(string RootPath, DeletionAsset[] Media, DeletionAsset[] Covers);
+internal sealed record DeletionExclusion(string Path, string Reason);
+internal sealed record DeletionSelection(string RootPath, DeletionAsset[] Media, DeletionAsset[] Covers, DeletionExclusion[]? Exclusions = null);
 
 internal sealed partial class LibraryStore
 {
@@ -27,21 +28,23 @@ internal sealed partial class LibraryStore
                     WHERE op.state IN ('applying', 'restoring')
                         AND $root IN (op.source_root, op.target_root, op.quarantine_keep_root));
             """;
-        command.Parameters.AddWithValue("$kind", scope == "library-series" ? "library" : "import");
+        command.Parameters.AddWithValue("$kind", scope.StartsWith("library-", StringComparison.Ordinal) ? "library" : "import");
         return command.ExecuteScalar() as string;
     }
 
     private static DeletionSelection ReadDeletionSelection(SqliteConnection database, SqliteTransaction transaction,
         Guid root, string scope, string[] ids)
     {
-        using var command = scope == "library-series" ? GroupCommand(database, transaction, root, ids[0], published: true)
-            : database.CreateCommand();
+        var library = scope.StartsWith("library-", StringComparison.Ordinal);
+        using var command = library ? GroupCommand(database, transaction, root, ids[0], published: true) : database.CreateCommand();
         command.Transaction = transaction;
-        if (scope != "library-series") command.Parameters.AddWithValue("$root", root);
+        if (!library) command.Parameters.AddWithValue("$root", root);
         if (ReadDeletionRoot(command, scope) is not { } path)
             throw new FileOperationException("Enable reviewed deletion for this folder and wait for any scan or file operation to finish.");
-        if (scope == "library-series" && !GroupExists(command, published: true))
+        if (library && !GroupExists(command, published: true))
             throw new FileOperationException("This series is no longer in the library.");
+        if (scope is "library-volumes" or "library-chapters")
+            return ReadCoverageDeletion(command, root, path, scope == "library-volumes", ids[1..]);
 
         command.Parameters.AddWithValue("$selected", JsonSerializer.Serialize(ids));
         var filter = scope switch
@@ -79,6 +82,107 @@ internal sealed partial class LibraryStore
             while (rows.Read()) covers.Add(new(null, null, rows.GetString(0), 0, rows.GetFieldValue<byte[]>(2),
                 rows.GetString(1), null, null, null));
         return new(path, files.ToArray(), covers.ToArray());
+    }
+
+    private static DeletionSelection ReadCoverageDeletion(SqliteCommand command, Guid root, string path, bool volumes, string[] ids)
+    {
+        AddWorkKey(command, root);
+        command.Parameters.AddWithValue("$selected", JsonSerializer.Serialize(ids));
+        command.Parameters.AddWithValue("$byVolume", volumes);
+        command.CommandText = "WITH covered AS (" + ScopedGroupCoverage(true) + "), verified AS (" + VerifiedChapterLabels + $$"""
+        ), scoped AS MATERIALIZED (
+            SELECT f.*, c.sha256, c.manual_volume FROM library_file_numbered f JOIN library_content c ON c.id = f.content_id
+            WHERE f.root_id = $root AND {{GroupSeriesKeys}}{{SeriesVisibility(true)}}
+        ), targets AS (SELECT value AS key FROM json_each($selected)),
+        whole_volumes AS (
+            {{GroupVolumeArchives}}
+            UNION SELECT manual_volume AS volume, content_id FROM scoped WHERE manual_volume IS NOT NULL
+        ), reviewed_volumes AS (
+            SELECT release.content_id, manifest.volume FROM edition_volume_release release
+            JOIN edition_volume_manifest manifest ON manifest.id = release.manifest_id
+            WHERE manifest.work_key IN ({{GroupWorkKeys}})
+        ), file_volumes AS (
+            SELECT content_id, volume FROM covered
+            UNION SELECT content_id, volume FROM whole_volumes
+            UNION SELECT content_id, volume FROM reviewed_volumes
+            UNION
+            SELECT f.content_id, f.volume_hint FROM scoped f
+            WHERE f.volume_hint IS NOT NULL AND f.manual_volume IS NULL
+                AND NOT EXISTS(SELECT 1 FROM covered c WHERE c.content_id = f.content_id)
+        ), volume_chapters AS (
+            SELECT volume, chapter FROM covered WHERE volume <> ''
+            UNION SELECT volume, chapter FROM verified
+        ), file_chapters AS (
+            SELECT content_id, volume, chapter FROM covered
+            UNION
+            SELECT whole.content_id, chapters.volume, chapters.chapter
+            FROM whole_volumes whole JOIN volume_chapters chapters USING(volume)
+        ), selected_releases AS (
+            SELECT v.content_id, target.key FROM file_volumes v JOIN targets target ON target.key = v.volume
+            WHERE $byVolume AND EXISTS(SELECT 1 FROM scoped f WHERE f.content_id = v.content_id)
+            UNION
+            SELECT c.content_id, target.key FROM file_chapters c JOIN targets target ON target.key = c.volume || ':' || c.chapter
+            WHERE NOT $byVolume AND EXISTS(SELECT 1 FROM scoped f WHERE f.content_id = c.content_id)
+        ), matched AS (
+            SELECT f.*,
+                CASE
+                WHEN $byVolume AND EXISTS(SELECT 1 FROM file_volumes v WHERE v.content_id = f.content_id
+                    AND v.volume NOT IN (SELECT key FROM targets))
+                    THEN 'The file also covers unselected or unassigned volumes.'
+                WHEN NOT $byVolume AND EXISTS(
+                    SELECT 1 FROM whole_volumes whole WHERE whole.content_id = f.content_id
+                        AND NOT EXISTS(SELECT 1 FROM covered chapter WHERE chapter.content_id = whole.content_id
+                            AND chapter.volume = whole.volume)
+                        AND NOT EXISTS (
+                            SELECT 1 FROM edition_volume_manifest manifest
+                            JOIN edition_volume_release release ON release.manifest_id = manifest.id
+                            WHERE release.content_id = whole.content_id AND manifest.volume = whole.volume
+                                AND manifest.work_key IN ({{GroupWorkKeys}})
+                        )
+                ) THEN 'The chapter list for this archive is unverified. Select its volume instead.'
+                WHEN NOT $byVolume AND EXISTS(SELECT 1 FROM file_chapters c WHERE c.content_id = f.content_id
+                    AND c.volume || ':' || c.chapter NOT IN (SELECT key FROM targets))
+                    THEN 'The file also covers unselected chapters.'
+                WHEN NOT $byVolume AND EXISTS(
+                    SELECT 1 FROM reviewed_volumes v WHERE v.content_id = f.content_id
+                        AND NOT EXISTS(SELECT 1 FROM file_chapters c WHERE c.content_id = v.content_id AND c.volume = v.volume)
+                ) THEN 'The file is also linked to a volume with unknown chapter coverage.'
+                END AS exclusion
+            FROM scoped f WHERE EXISTS(SELECT 1 FROM selected_releases release WHERE release.content_id = f.content_id)
+        )
+        SELECT id, content_id, relative_path, size, sha256, series_key, series_title, volume_hint, chapter_hint, exclusion
+        FROM matched
+        UNION ALL
+        SELECT NULL, NULL,
+            CASE WHEN $byVolume THEN 'Volume ' || target.key
+                ELSE 'Chapter ' || substr(target.key, instr(target.key, ':') + 1)
+                    || CASE WHEN instr(target.key, ':') > 1
+                        THEN ' (volume ' || substr(target.key, 1, instr(target.key, ':') - 1) || ')' ELSE '' END
+            END, 0, NULL, NULL, NULL, NULL, NULL, 'No indexed file covers this entry.'
+        FROM targets target WHERE NOT EXISTS(SELECT 1 FROM selected_releases release WHERE release.key = target.key)
+        ORDER BY relative_path;
+        """;
+        var files = new List<DeletionAsset>();
+        var exclusions = new List<DeletionExclusion>();
+        using var rows = command.ExecuteReader();
+        while (rows.Read())
+        {
+            if (ReadText(rows, 9) is { } reason) exclusions.Add(new(rows.GetString(2), reason));
+            else files.Add(new(rows.GetString(0), rows.GetString(1), rows.GetString(2), rows.GetInt64(3),
+                rows.GetFieldValue<byte[]>(4), rows.GetString(5), ReadText(rows, 6), ReadText(rows, 7), ReadText(rows, 8)));
+        }
+        return new(path, files.ToArray(), [], exclusions.Count == 0 ? null : exclusions.ToArray());
+    }
+
+    private static bool GroupHasActiveDeletion(SqliteCommand command)
+    {
+        command.CommandText = """
+            SELECT 1 FROM library_file f JOIN file_operation op ON op.content_id = f.content_id
+            WHERE f.root_id = $root AND
+            """ + " " + GroupSeriesKeys + """
+                AND op.deletion_kind IS NOT NULL AND op.state IN ('applying', 'restoring') LIMIT 1;
+            """;
+        return command.ExecuteScalar() is not null;
     }
 
     public FileOperation[] BeginDeletion(Guid root, string scope, string[] ids, DeletionSelection selection, FileOperation[] operations)

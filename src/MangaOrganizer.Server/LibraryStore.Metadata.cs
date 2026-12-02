@@ -38,7 +38,7 @@ internal sealed record VolumeCoverage(int ChapterCount,
 internal sealed record SeriesDetails(SeriesMetadata? Metadata, int AvailableChapters, int ReadChapters, IReadOnlyList<string> Volumes,
     IReadOnlyList<LibraryChapter> Chapters, SeriesReading? Reading, int IndexedVolumes, IReadOnlyList<string> ReadableVolumes,
     IReadOnlyList<VolumeReading> VolumeReading, IReadOnlyList<string> OwnedVolumes, int ReadCatalogChapters, IReadOnlyDictionary<string, string> VolumeTitles,
-    IReadOnlyDictionary<string, VolumeCoverage> VolumeCoverage,
+    IReadOnlyDictionary<string, VolumeCoverage> VolumeCoverage, IReadOnlyDictionary<string, bool> VolumeStatus,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DefaultInventoryView);
 
 internal sealed partial class LibraryStore
@@ -110,14 +110,16 @@ internal sealed partial class LibraryStore
         AddWorkKey(command, root);
         var visible = SeriesVisibility(published);
         var coverage = ScopedGroupCoverage(published);
-        command.CommandText = "WITH readable_files AS (" + ReadableGroupFiles + visible + """
+        command.CommandText = "WITH readable_files AS (" + ReadableGroupFiles + visible + "), volume_marks AS (" + VolumeMarks + """
             ), readable AS (SELECT DISTINCT content_id FROM readable_files)
-            SELECT coverage.volume, coverage.chapter, COALESCE(chapter.completed, local.completed, related_status.completed, MAX(COALESCE(p.completed, 0))),
+            SELECT coverage.volume, coverage.chapter, COALESCE(chapter.completed, local.completed, related_status.completed,
+                volume_mark.completed, MAX(COALESCE(p.completed, 0))),
                 COUNT(readable.content_id), MIN(readable.content_id),
                 MAX(CASE WHEN readable.content_id = COALESCE(preferred.content_id, preferred_local.content_id) THEN readable.content_id END)
             FROM (
             """ + " " + coverage + """
             ) coverage LEFT JOIN reading_progress p ON p.owner_id = $owner AND p.content_id = coverage.content_id
+            LEFT JOIN volume_marks volume_mark ON volume_mark.volume = coverage.volume
             LEFT JOIN readable ON readable.content_id = coverage.content_id
             LEFT JOIN chapter_completion chapter ON chapter.owner_id = $owner AND chapter.work_key = $work
                 AND chapter.volume = coverage.volume AND chapter.chapter = coverage.chapter
@@ -200,22 +202,25 @@ internal sealed partial class LibraryStore
         var listedVolumes = volumes.OrderBy(Numeric).ToArray();
         volumeReading.Sort((first, second) => Numeric(first.Volume).CompareTo(Numeric(second.Volume)));
         command.Parameters.AddWithValue("$released", metadata?.TotalChapters ?? 0);
-        command.CommandText = ChapterCatalog(published) + """
-            SELECT volume, SUM(completed), COUNT(*),
-                CASE WHEN COUNT(*) = COUNT(CASE WHEN NOT from_volume_archive AND NOT mapped THEN page_count END)
-                    THEN SUM(page_count) END,
-                MAX(NOT missing), MIN(completed)
-            FROM catalog GROUP BY volume;
+        command.CommandText = VolumeStatusCatalog(published) + """
+            SELECT status.volume, status.completed, c.read_count, c.chapter_count, c.page_count, c.owned, c.completed
+            FROM volume_status status LEFT JOIN chapter_status c USING(volume)
+            UNION ALL SELECT volume, 0, read_count, chapter_count, page_count, owned, completed
+            FROM chapter_status WHERE volume = '';
             """;
         var catalogRead = 0;
         var volumeCoverage = new Dictionary<string, VolumeCoverage>();
+        var volumeStatus = new Dictionary<string, bool>();
         using (var rows = command.ExecuteReader())
         {
             while (rows.Read())
             {
-                catalogRead += rows.GetInt32(1);
-                if (rows.GetString(0) is { Length: > 0 } volume)
-                    volumeCoverage.Add(volume, new(rows.GetInt32(2), rows.IsDBNull(3) ? null : rows.GetInt64(3), rows.GetBoolean(4), rows.GetBoolean(5)));
+                var volume = rows.GetString(0);
+                if (volume.Length > 0) volumeStatus.Add(volume, rows.GetBoolean(1));
+                if (rows.IsDBNull(2)) continue;
+                catalogRead += rows.GetInt32(2);
+                if (volume.Length > 0)
+                    volumeCoverage.Add(volume, new(rows.GetInt32(3), rows.IsDBNull(4) ? null : rows.GetInt64(4), rows.GetBoolean(5), rows.GetBoolean(6)));
             }
         }
         command.CommandText = "SELECT volume, title FROM series_release_metadata WHERE series_id = $work AND chapter = '' AND title IS NOT NULL;";
@@ -226,7 +231,7 @@ internal sealed partial class LibraryStore
         }
         return new(metadata, chapters.Count, readChapters, listedVolumes,
             chapters.OrderBy(chapter => Numeric(chapter.Volume)).ThenBy(chapter => Numeric(chapter.Chapter)).Take(500).ToArray(),
-            ReadSeriesReading(command, visible), indexedVolumes, volumeReading.Select(volume => volume.Volume).ToArray(), volumeReading, ownedVolumes, catalogRead, volumeTitles, volumeCoverage,
+            ReadSeriesReading(command, visible), indexedVolumes, volumeReading.Select(volume => volume.Volume).ToArray(), volumeReading, ownedVolumes, catalogRead, volumeTitles, volumeCoverage, volumeStatus,
             published ? ReadDefaultInventoryView(command, metadata?.TotalChapters ?? 0, metadata?.TotalVolumes ?? 0) : null);
     }
 

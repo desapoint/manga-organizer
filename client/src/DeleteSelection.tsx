@@ -5,8 +5,9 @@ import { formatSize } from './library';
 import { useToast } from './Toast';
 import { Button, Modal, ModalFooter } from './ui';
 
-type Selection = { scope: 'library-series' | 'import-series' | 'import-files'; ids: string[] };
-type Preview = { revision: string; rootPath: string; items: { path: string; size: number; cover: boolean }[] };
+type Selection = { scope: 'library-series' | 'import-series' | 'import-files'; ids: string[] } |
+  { scope: 'library-volumes' | 'library-chapters'; seriesKey: string; ids: string[] };
+type Preview = { revision: string; rootPath: string; items: { path: string; size: number; cover: boolean }[]; exclusions?: { path: string; reason: string }[] };
 type Result = { path: string; removed: boolean; error: string | null };
 type DeleteProps = {
   rootId: string; selection: Selection; title: string;
@@ -99,17 +100,26 @@ export function DeleteSelectionDialog({ rootId, selection, title, onSignedOut, o
       {!preview && !error && <p className="m-0" role="status">Checking the selected files…</p>}
       {error && <p className="m-0 text-danger" role="alert">{error}</p>}
       {preview && !result && <>
-        <p className="m-0">Move {files.toLocaleString()} {files === 1 ? 'file' : 'files'}
-          {covers > 0 && ` and ${covers.toLocaleString()} standalone ${covers === 1 ? 'cover' : 'covers'}`} to Managed trash.</p>
-        {selection.scope !== 'import-files' && <p className="m-0 text-sm text-muted">
+        {files > 0 ? <p className="m-0">Move {files.toLocaleString()} {files === 1 ? 'file' : 'files'}
+          {covers > 0 && ` and ${covers.toLocaleString()} standalone ${covers === 1 ? 'cover' : 'covers'}`} to Managed trash.</p> :
+          <p className="m-0">There are no eligible files to move to trash.</p>}
+        {(selection.scope === 'library-series' || selection.scope === 'import-series') && <p className="m-0 text-sm text-muted">
           Standalone covers are included when only the selected series uses them. Unshared cached artwork is cleared.
         </p>}
         <p className="m-0 text-sm wrap-anywhere"><code>{preview.rootPath}</code></p>
-        <ul className="m-0 grid list-none gap-2 rounded-lg border border-line bg-inset p-3" aria-label="Items to move to trash">
+        {preview.items.length > 0 && <ul className="m-0 grid list-none gap-2 rounded-lg border border-line bg-inset p-3" aria-label="Items to move to trash">
           {preview.items.map(item => <li key={item.path} className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-sm wrap-anywhere">
             <code>{item.path}</code><span className="text-muted">{item.cover && 'Cover · '}{formatSize(item.size)}</span>
           </li>)}
-        </ul>
+        </ul>}
+        {!!preview.exclusions?.length && <section className="grid gap-2" aria-label="Skipped items">
+          <strong>Skipped items</strong>
+          <ul className="m-0 grid list-none gap-2 rounded-lg border border-line bg-inset p-3">
+            {preview.exclusions.map(({ path, reason }) => <li key={path} className="grid gap-1 text-sm wrap-anywhere">
+              <code>{path}</code><span className="text-muted">{reason}</span>
+            </li>)}
+          </ul>
+        </section>}
       </>}
       {result && <ul className="m-0 grid list-none gap-2 p-0" aria-label="Deletion results" role="status">
         {result.map(item => <li key={item.path} className="grid gap-1 wrap-anywhere">
@@ -122,7 +132,7 @@ export function DeleteSelectionDialog({ rootId, selection, title, onSignedOut, o
     <ModalFooter>
       <Button variant="secondary" onClick={close} disabled={busy}>{result ? 'Done' : 'Cancel'}</Button>
       {error && <Button variant="secondary" disabled={busy} onClick={() => { setError(''); setRevision(value => value + 1); }}>Refresh preview</Button>}
-      {preview && !result && <Button icon={Trash2} variant="secondary" className="text-danger" disabled={busy}
+      {preview && files > 0 && !result && <Button icon={Trash2} variant="secondary" className="text-danger" disabled={busy}
         onClick={() => void apply()}>{busy ? 'Moving to trash…' : 'Move to trash'}</Button>}
     </ModalFooter>
   </Modal>;

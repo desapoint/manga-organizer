@@ -213,6 +213,7 @@ def verify_web_setup(executable, fixture, media):
     with closing(sqlite3.connect(appdata / "organizer.sqlite")) as database:
         database.executescript("""
             DROP TABLE schema_migration;
+            DROP TABLE volume_completion;
             DROP TABLE chapter_volume_link;
             DROP VIEW existing_chapter_labels;
             DROP VIEW canonical_legacy_coverage;
@@ -2119,7 +2120,7 @@ def verify_series_inventory_defaults(owner, root, path):
     owner.scan(root)
 
 
-def verify_library_releases(owner, root, path):
+def verify_library_releases(owner, root, path, *, filesystem_mutations=True):
     directory = path / "Reader Release Fixture"
     directory.mkdir()
     names = ["Reader Release Fixture Ch.01 [English].cbz", "Reader Release Fixture Ch.01 [Other].cbz",
@@ -2198,6 +2199,161 @@ def verify_library_releases(owner, root, path):
     (moved,) = chapters("&volume=3&availability=multiple&reading=read")["items"]
     assert moved["chapter"] == "1" and moved["volumeLinked"]
     assert chapters("&volume=2")["total"] == 0
+
+    def mark_volume(number, completed, status=204, authenticated=True):
+        owner.request(url + "/volume-progress", status, method="PUT", token=token if authenticated else None,
+                      body={"volume": number, "completed": completed})
+
+    def volume_done(number):
+        return json.loads(owner.request(url + "/details?published=true", 200))["volumeStatus"].get(number, False)
+
+    mark_volume("3", True, status=400, authenticated=False)
+    mark_volume("10", True, status=404)
+    mark_volume("03", True)
+    marked = chapters("&volume=3&reading=read")["items"]
+    assert {item["chapter"] for item in marked} == {"1", "3"} and volume_done("3")
+    assert next(item for item in marked if item["chapter"] == "3")["missing"]
+    owner.request(url + "/chapter-progress?published=true", 204, method="PUT", token=token,
+                  body={"volume": "3", "chapter": "1", "completed": False})
+    assert not volume_done("3") and chapters("&volume=3&reading=unread")["total"] == 1
+    owner.request(url + "/chapter-progress?published=true", 204, method="PUT", token=token,
+                  body={"volume": "3", "chapter": "1", "completed": True})
+    assert volume_done("3")
+    mark_volume("3", False)
+    assert not volume_done("3") and chapters("&volume=3&reading=unread")["total"] == 2
+
+    owner.request(url + "/chapter-progress?published=true", 204, method="PUT", token=token,
+                  body={"volume": "3", "chapter": "1", "completed": True})
+    assert not volume_done("3"), "One read chapter cannot complete the volume"
+
+    mark_volume("2", True)
+    assert volume_done("2") and chapters("&volume=2")["total"] == 0
+    mark_volume("2", False)
+    assert not volume_done("2")
+    owner.request(volume_reader + "/progress", 200, method="PUT", token=token,
+                  body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 1})
+    saved_position = json.loads(owner.request(volume_reader, 200))["progress"]
+    mark_volume("1", True)
+    assert volume_done("1") and json.loads(owner.request(volume_reader, 200))["progress"] == saved_position
+    owner.request(url + "/metadata?published=true", 200, method="PUT", token=token,
+                  body={"title": "Reader Release Fixture", "kind": "manga", "totalChapters": 3, "totalVolumes": 1})
+    (cover,) = owner.series(root, "?view=library&includeReading=true&search=Reader+Release+Fixture")["items"]
+    assert cover["readingProgress"] == {"status": "completed", "unit": "volumes", "read": 1, "total": 1}
+    mark_volume("1", False)
+    assert not volume_done("1") and json.loads(owner.request(volume_reader, 200))["progress"] == saved_position
+
+    def batch(unit, targets, completed, status=204):
+        owner.request(url + f"/{unit}-progress/batch", status, method="PUT", token=token,
+                      body={unit + "s": targets, "completed": completed})
+
+    batch("volume", ["1", "3"], True)
+    assert volume_done("1") and volume_done("3")
+    batch("volume", ["1", "50"], False, status=409)
+    assert volume_done("1"), "An invalid batch must leave every volume unchanged"
+    targets = [{"volume": "3", "chapter": "1"}, {"volume": "3", "chapter": "3"}]
+    batch("chapter", targets, False)
+    assert not volume_done("3") and chapters("&volume=3&reading=unread")["total"] == 2
+    batch("chapter", [targets[0], {"volume": "3", "chapter": "50"}], True, status=409)
+    assert chapters("&volume=3&reading=read")["total"] == 0
+    batch("chapter", targets, True)
+    assert volume_done("3")
+
+    volume_path = directory / names[2]
+    unresolved_volume = directory / names[3]
+    direct = directory / names[4]
+    bundle = directory / "Reader Release Fixture Vol.09 [Collected Archive].cbz"
+    cover = directory / "cover.png"
+    with ZipFile(bundle, "w") as archive:
+        archive.writestr("000.png", synthetic_png(48, 84, 104))
+    cover.write_bytes(synthetic_png(8, 90, 26))
+    owner.scan(root)
+    (collection,) = owner.files(root, "?search=Collected+Archive")["items"]
+    owner.request(url + "/association", 204, method="POST", token=token,
+                  body={"fileId": collection["id"], "contentId": collection["contentId"]})
+    owner.request(url + "/chapter-volume", 204, method="PUT", token=token, body={"chapter": "2", "volume": "1"})
+    owner.request(url + "/coverage?published=true", 204, method="PUT", token=token,
+                  body={"contentId": volume["contentId"], "volume": "1", "chapters": ["2", "4"]})
+    owner.request(url + "/coverage?published=true", 204, method="PUT", token=token,
+                  body={"contentId": collection["contentId"], "chapters": ["1:4", "2:5"]})
+
+    folder = next(item for item in owner.roots() if item["id"] == root)
+    deletion = f"/api/file-operations/deletion/{root}"
+
+    def permission(allow):
+        owner.request(f"{LIBRARY_ROOTS}/{root}", 200, method="PUT", token=token,
+                      body={"path": folder["path"], "kind": folder["kind"], "name": folder["name"],
+                            "managed": folder["managed"], "allowDeletion": allow})
+
+    def review(scope, ids, status=200):
+        selection = {"scope": scope, "seriesKey": series["key"], "ids": ids}
+        plan = json.loads(owner.request(deletion + "/preview", status, method="POST", token=token, body=selection))
+        return selection, plan
+
+    def paths(plan):
+        return {Path(item["path"]).name for item in plan["items"]}
+
+    def excluded(plan):
+        return {Path(item["path"]).name: item["reason"] for item in plan.get("exclusions", [])}
+
+    def apply(selection, plan, status=200):
+        return json.loads(owner.request(deletion + "/apply", status, method="POST", token=token,
+                                        body={**selection, "revision": plan["revision"]}))
+
+    def restore(expected):
+        trash = "/api/file-operations/trash"
+        entries = json.loads(owner.request(trash, 200))["items"]
+        media_dir = Path(folder["path"]) / directory.name
+        fixture = [entry for entry in entries if Path(entry["originalPath"]).parent == media_dir]
+        assert {Path(entry["originalPath"]).name for entry in fixture} == {file.name for file in expected}
+        restored = json.loads(owner.request(trash + "/restore", 200, method="POST", token=token,
+                                          body={"ids": [entry["id"] for entry in fixture]}))
+        assert all(item["result"]["state"] == "restored" for item in restored)
+        assert all(file.is_file() for file in expected)
+
+    permission(False)
+    review("library-chapters", ["1:2"], status=409)
+    permission(True)
+    selection, plan = review("library-chapters", ["1:2"])
+    assert paths(plan) == {direct.name}
+    assert excluded(plan)[volume_path.name] == "The file also covers unselected chapters."
+    assert "unverified" in excluded(plan)[unresolved_volume.name]
+    assert all(file.is_file() for file in (direct, volume_path, bundle, cover)), "Preview leaves files in place"
+    _, complete = review("library-chapters", ["1:2", "1:4"])
+    assert paths(complete) == {direct.name, volume_path.name} and bundle.name in excluded(complete)
+    _, collection_plan = review("library-chapters", ["1:2", "1:4", "2:5"])
+    assert bundle.name in paths(collection_plan)
+    protected_selection, only_protected = review("library-chapters", ["1:4", "3:3"])
+    assert not only_protected["items"] and volume_path.name in excluded(only_protected)
+    assert excluded(only_protected)["Chapter 3 (volume 3)"] == "No indexed file covers this entry."
+    apply(protected_selection, only_protected, status=409)
+
+    owner.request(url + "/chapter-volume", 204, method="PUT", token=token,
+                  body={"chapter": "2", "volume": "2", "expectedVolume": "1"})
+    apply(selection, plan, status=409)
+    assert direct.exists()
+    owner.request(url + "/chapter-volume", 204, method="PUT", token=token,
+                  body={"chapter": "2", "volume": "1", "expectedVolume": "2"})
+    if filesystem_mutations:
+        assert all(item["removed"] for item in apply(*review("library-chapters", ["1:2"])))
+        assert not direct.exists() and all(file.exists() for file in (volume_path, unresolved_volume, bundle, cover))
+        restore([direct])
+
+    owner.request(url + "/edition-volumes?published=true", 204, method="PUT", token=token,
+                  body={"edition": "Reviewed fixture", "volume": "1", "chapters": ["2", "4"],
+                        "contentIds": [locations[names[3]]["contentId"]]})
+    _, verified_archive = review("library-chapters", ["1:2", "1:4"])
+    assert unresolved_volume.name in paths(verified_archive)
+
+    selection, plan = review("library-volumes", ["1"])
+    assert paths(plan) == {direct.name, volume_path.name, unresolved_volume.name}
+    assert "unselected" in excluded(plan)[bundle.name]
+    _, all_volumes = review("library-volumes", ["1", "2"])
+    assert bundle.name in paths(all_volumes)
+    if filesystem_mutations:
+        assert all(item["removed"] for item in apply(selection, plan))
+        assert bundle.exists() and cover.exists()
+        restore([direct, volume_path, unresolved_volume])
+    permission(folder["allowDeletion"])
 
     for file in directory.iterdir():
         file.unlink()
@@ -2727,7 +2883,7 @@ def verify_maintenance(owner):
     assert reset["level"] == "progress" and reset["backupDirectory"]
 
 
-def smoke(start, media):
+def smoke(start, media, *, readonly=False):
     password = uuid4().hex
     with start(password) as url:
         wait_for_server(url)
@@ -2759,7 +2915,7 @@ def smoke(start, media):
         verify_reader(first, second, roots[-1]["id"], media / "intake")
         verify_volume_chapters(first, roots[-1]["id"], media / "intake")
         verify_catalog_visibility(first, roots[-1]["id"], media / "intake")
-        verify_library_releases(first, roots[-1]["id"], media / "intake")
+        verify_library_releases(first, roots[-1]["id"], media / "intake", filesystem_mutations=not readonly)
         verify_series_inventory_defaults(first, roots[-1]["id"], media / "intake")
         verify_intake_file_split(first, roots[-1]["id"], media / "intake")
         verify_numbered_and_manual_intake_groups(first, roots[-1]["id"], media / "intake")
@@ -3931,7 +4087,7 @@ if __name__ == "__main__":
             volume = f"manga-smoke-{uuid4().hex}"
             subprocess.run(["docker", "volume", "create", volume], check=True, stdout=subprocess.DEVNULL)
             try:
-                smoke(lambda password: start_container(target.image, volume, media, password), media)
+                smoke(lambda password: start_container(target.image, volume, media, password), media, readonly=True)
             finally:
                 subprocess.run(["docker", "volume", "rm", volume], check=True, stdout=subprocess.DEVNULL)
             managed_volume = f"manga-managed-{uuid4().hex}"

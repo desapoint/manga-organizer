@@ -5,6 +5,11 @@ namespace MangaOrganizer.Server;
 
 internal sealed record ChapterVolumeAssignment(string? Chapter, string? Volume, string? ExpectedVolume);
 
+internal sealed record VolumeCompletion(string? Volume, bool Completed);
+internal sealed record VolumeCompletionBatch(string?[]? Volumes, bool Completed);
+internal sealed record ChapterCompletionTarget(string? Volume, string? Chapter);
+internal sealed record ChapterCompletionBatch(ChapterCompletionTarget?[]? Chapters, bool Completed);
+
 internal sealed record ChapterCompletion(string? Volume, string? Chapter, bool Completed);
 
 internal sealed record ChapterPreference(string? Volume, string? Chapter, string? ContentId);
@@ -94,6 +99,17 @@ internal static class ChapterEditionEndpoints
                 ? Results.NoContent() : Results.NotFound();
         }).WithMetadata(new RequestSizeLimitAttribute(64 * 1024));
 
+        series.MapPut("/volume-progress", async (Guid root, string seriesKey, VolumeCompletion change, LibraryStore store,
+            HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)
+                || change.Volume is null || !BookNumbers.IsNumber(change.Volume))
+                return Results.BadRequest();
+            return store.SaveVolumeCompletion(root, seriesKey.ToLowerInvariant(), NormalizeVolume(change.Volume),
+                owner, change.Completed) ? Results.NoContent() : Results.NotFound();
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
+
         series.MapPut("/chapter-progress", async (Guid root, string seriesKey, ChapterCompletion change, bool? published, LibraryStore store,
             HttpContext context, IAntiforgery antiforgery) =>
         {
@@ -103,6 +119,32 @@ internal static class ChapterEditionEndpoints
             return store.SaveChapterCompletion(root, seriesKey.ToLowerInvariant(), NormalizeVolume(change.Volume),
                 NormalizeChapter(change.Chapter), owner, change.Completed, published == true) ? Results.NoContent() : Results.NotFound();
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
+
+        series.MapPut("/volume-progress/batch", async (Guid root, string seriesKey, VolumeCompletionBatch change,
+            LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)
+                || change.Volumes is not { Length: >= 1 and <= 500 } volumes
+                || volumes.Any(volume => volume is null || !BookNumbers.IsNumber(volume)))
+                return Results.BadRequest();
+            return store.SaveVolumeCompletions(root, seriesKey.ToLowerInvariant(), volumes.Select(NormalizeVolume).Distinct().ToArray(),
+                owner, change.Completed) ? Results.NoContent() : Results.Conflict(new { message = "The volume selection changed. Refresh the list and try again." });
+        }).WithMetadata(new RequestSizeLimitAttribute(16 * 1024));
+
+        series.MapPut("/chapter-progress/batch", async (Guid root, string seriesKey, ChapterCompletionBatch change,
+            LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)
+                || change.Chapters is not { Length: >= 1 and <= 500 } chapters
+                || chapters.Any(chapter => chapter is null || !IsChapter(seriesKey, chapter.Volume, chapter.Chapter)))
+                return Results.BadRequest();
+            var normalized = chapters.Select(chapter => new SeriesChapter(NormalizeVolume(chapter!.Volume),
+                NormalizeChapter(chapter.Chapter))).Distinct().ToArray();
+            return store.SaveChapterCompletions(root, seriesKey.ToLowerInvariant(), normalized, owner, change.Completed, published: true)
+                ? Results.NoContent() : Results.Conflict(new { message = "The chapter selection changed. Refresh the list and try again." });
+        }).WithMetadata(new RequestSizeLimitAttribute(256 * 1024));
 
         series.MapPut("/chapter-preference", async (Guid root, string seriesKey, ChapterPreference preference, bool? published, LibraryStore store,
             HttpContext context, IAntiforgery antiforgery) =>

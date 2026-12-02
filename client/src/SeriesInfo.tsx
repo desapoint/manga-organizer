@@ -59,6 +59,7 @@ export type Details = {
   volumes: string[];
   indexedVolumes: number;
   volumeTitles: Record<string, string>;
+  volumeStatus: Record<string, boolean>;
   readableVolumes: string[];
   ownedVolumes: string[];
   volumeReading: { volume: string; contentId: string; releaseCount: number; pageCount?: number; pagesRead?: number; completed?: boolean }[];
