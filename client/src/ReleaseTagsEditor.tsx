@@ -14,10 +14,13 @@ export const censorshipOptions = [
   { value: 'unknown', label: 'Unknown' }, { value: 'uncensored', label: 'Uncensored' },
   { value: 'censored', label: 'Censored' }, { value: 'mixed', label: 'Mixed' },
 ] as const;
+export const sourceTypeOptions = [
+  { value: 'unknown', label: 'Unknown' }, { value: 'digital', label: 'Digital' }, { value: 'scan', label: 'Scan' },
+] as const;
 
 export type ReleaseTags = {
   language: string | null; color: typeof colorOptions[number]['value']; censorship: typeof censorshipOptions[number]['value'];
-  edition: string | null; group: string | null; revision: number;
+  edition: string | null; group: string | null; revision: number; sourceType: typeof sourceTypeOptions[number]['value'];
 };
 type Release = { contentId: string; relativePath: string; tags: ReleaseTags };
 type EditorProps = { rootId: string; fileId: string; onSignedOut: () => void; onSaved?: () => void };
@@ -26,13 +29,23 @@ const languagePattern = '[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*';
 const releaseFields = [
   { value: 'language', label: 'Language code' }, { value: 'color', label: 'Color' },
   { value: 'censorship', label: 'Censorship' }, { value: 'edition', label: 'Edition' },
-  { value: 'group', label: 'Release group' },
+  { value: 'sourceType', label: 'Release source' }, { value: 'group', label: 'Release group' },
 ] as const;
 type ReleaseField = typeof releaseFields[number]['value'];
-type Observation = { field: ReleaseField; value: string; source: string; marker?: string };
-type SelectedRelease = Release & { fileId: string };
+type Observation = { field: ReleaseField; value: string; source: string; marker?: string; requiresReview?: boolean };
+type SelectedRelease = Release & { fileId: string; evidence?: Observation[] };
+type FieldValues = Record<ReleaseField, string | null>;
+type FieldChanges = Partial<FieldValues>;
+type FieldChoice = { value: string | null; label: string; key: string; title?: string };
+type FieldEvidence = { field: ReleaseField; label: string; choices: FieldChoice[]; status?: string };
 
-const maxBatchFiles = 5000;
+const fieldOptions: Partial<Record<ReleaseField, readonly { value: string; label: string }[]>> = {
+  color: colorOptions, censorship: censorshipOptions, sourceType: sourceTypeOptions,
+};
+const valueLabel = (field: ReleaseField, value: string | null) =>
+  fieldOptions[field]?.find(option => option.value === value)?.label ?? (value || 'Unset');
+
+export const maxReleaseBatchFiles = 5000;
 
 export function useReleaseSelection(scope: string, eligibleIds: string[], persistent = false) {
   const [stored, setStored] = useState<{ scope: string; ids: Set<string> } | null>(null);
@@ -71,7 +84,7 @@ export function ReleaseSelectionActions({ selection, pageIds, rootId, onSignedOu
   if (!selection.enabled) return <Button variant="secondary" icon={Tags} onClick={selection.start}>Select releases</Button>;
   return <>
     <Button variant="secondary" icon={Tags} onClick={() => setTargets([...ids])}
-      disabled={ids.size === 0 || ids.size > maxBatchFiles}>Edit selected tags</Button>
+      disabled={ids.size === 0 || ids.size > maxReleaseBatchFiles}>Edit selected tags</Button>
     {showSelectionControls && <>
       <Button variant="ghost" onClick={() => selection.select(pageIds)} disabled={!pageIds.some(id => !ids.has(id))}>Select this page</Button>
       <Button variant="ghost" onClick={selection.stop} disabled={persistent && ids.size === 0}>
@@ -79,7 +92,7 @@ export function ReleaseSelectionActions({ selection, pageIds, rootId, onSignedOu
       </Button>
       <span role="status" className="w-28 text-sm text-muted tabular-nums">{ids.size.toLocaleString()} selected</span>
     </>}
-    {ids.size > maxBatchFiles && <p role="alert" className="m-0 text-sm text-warning">Select up to 5,000 files per batch.</p>}
+    {ids.size > maxReleaseBatchFiles && <p role="alert" className="m-0 text-sm text-warning">Select up to 5,000 files per batch.</p>}
     {targets && <BulkReleaseTagsDialog rootId={rootId} fileIds={targets} onSignedOut={onSignedOut}
       onClose={() => setTargets(null)} onSaved={() => { setTargets(null); selection.stop(); onSaved(); }} />}
   </>;
@@ -106,23 +119,135 @@ export function SelectReleaseCheckbox({ label, checked, onChange, disabled = fal
   </label>;
 }
 
-function BulkReleaseTagsDialog({ rootId, fileIds, onSignedOut, onClose, onSaved }: {
-  rootId: string; fileIds: string[]; onSignedOut: () => void; onClose: () => void; onSaved: () => void;
+function ReleaseTagFields({ values, changes, mixed, disabled, onChange, onReset }: {
+  values: FieldValues; changes?: FieldChanges; mixed?: Set<ReleaseField>; disabled: boolean;
+  onChange: (field: ReleaseField, value: string | null) => void; onReset?: (field: ReleaseField) => void;
+}) {
+  function render(field: ReleaseField) {
+    const label = releaseFields.find(option => option.value === field)!.label;
+    const options = fieldOptions[field];
+    const changed = !!changes && field in changes;
+    const hasMixedValues = mixed?.has(field) && !changed;
+    return <div className="grid min-w-0 gap-1">
+      {options ? <Select label={label} disabled={disabled} value={hasMixedValues ? '' : values[field] ?? 'unknown'}
+        options={hasMixedValues ? [{ value: '', label: 'Mixed values' }, ...options] : options}
+        onChange={value => { if (value) onChange(field, value); }} /> :
+        <label className="grid gap-1">{label}
+          <input value={hasMixedValues ? '' : values[field] ?? ''} disabled={disabled}
+            placeholder={hasMixedValues ? 'Mixed values' : field === 'language' ? 'en, ja, zh-Hant' :
+              field === 'edition' ? 'e.g. Deluxe or Omnibus' : undefined}
+            pattern={field === 'language' ? languagePattern : undefined} maxLength={field === 'language' ? 35 : 120}
+            onChange={event => onChange(field, event.target.value || null)} />
+        </label>}
+      {changed && onReset && <Button variant="ghost" size="compact" className="justify-self-start" disabled={disabled}
+        aria-label={`Keep existing ${label.toLowerCase()}`} onClick={() => onReset(field)}>Keep existing</Button>}
+    </div>;
+  }
+  return <div className="grid gap-3">
+    {render('language')}
+    <div className="grid items-start gap-3 sm:grid-cols-2">{render('color')}{render('censorship')}</div>
+    <div className="grid items-start gap-3 sm:grid-cols-2">{render('sourceType')}{render('edition')}</div>
+    {render('group')}
+  </div>;
+}
+
+function EvidencePanel({ title, fields, disabled, onSelect }: {
+  title: string; fields: FieldEvidence[]; disabled: boolean; onSelect: (field: ReleaseField, value: string | null) => void;
+}) {
+  return <section className="grid gap-2 rounded-lg border border-line bg-inset p-3" aria-label={title}>
+    <strong className="text-sm">{title}</strong>
+    {!fields.length && <p className="m-0 text-sm text-muted">No recognized release tags in the filenames, folders, or ComicInfo.</p>}
+    {fields.map(({ field, label, choices, status }) => <div key={field} className="grid gap-1">
+      <strong className="text-sm">{label}{status && <span className="font-normal text-warning"> · {status}</span>}</strong>
+      <div className="flex flex-wrap gap-2">
+        {choices.map(choice => <Button key={choice.key} variant="ghost" size="compact" title={choice.title}
+          disabled={disabled} onClick={() => onSelect(field, choice.value)}>{choice.label}</Button>)}
+      </div>
+    </div>)}
+  </section>;
+}
+
+function observedValues(files: SelectedRelease[] | null, field: ReleaseField) {
+  return files?.map(file => [...new Set(file.evidence?.filter(item => item.field === field && !item.requiresReview).map(item => item.value))]) ?? [];
+}
+
+function countedChoices(field: ReleaseField, valuesByFile: (string | null)[][]): FieldChoice[] {
+  const counts = new Map<string | null, number>();
+  for (const values of valuesByFile) {
+    for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+  return [...counts].sort((left, right) => right[1] - left[1]).map(([value, count]) => ({
+    value, key: JSON.stringify(value), label: `${valueLabel(field, value)} · ${count.toLocaleString()}/${valuesByFile.length.toLocaleString()} files`,
+  }));
+}
+
+function UnassignedMarkers({ observations, disabled, onSelect, multiple = false }: {
+  observations: Observation[][]; disabled: boolean; multiple?: boolean;
+  onSelect: (field: ReleaseField, value: string | null) => void;
+}) {
+  const markers = new Map<string, { fields: Set<ReleaseField>; files: Set<number>; sources: Set<string> }>();
+  observations.forEach((observed, index) => {
+    for (const { field, value, source, requiresReview } of observed) {
+      if (!requiresReview) continue;
+      let marker = markers.get(value);
+      if (!marker) {
+        marker = { fields: new Set(), files: new Set(), sources: new Set() };
+        markers.set(value, marker);
+      }
+      marker.fields.add(field);
+      marker.files.add(index);
+      marker.sources.add(source);
+    }
+  });
+  if (!markers.size) return null;
+  return <section className="grid gap-2 rounded-lg border border-line bg-inset p-3" aria-label="Unassigned markers">
+    <strong className="text-sm">Unassigned markers</strong>
+    {[...markers].map(([value, { fields, files, sources }]) => <div key={value} className="flex flex-wrap items-center justify-between gap-2">
+      <div className="grid min-w-0 wrap-anywhere">
+        <strong className="text-sm">{value}</strong>
+        <span className="text-xs text-muted">{multiple ? `${files.size.toLocaleString()}/${observations.length.toLocaleString()} files` : [...sources].join(' · ')}</span>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        {releaseFields.filter(option => fields.has(option.value)).map(option =>
+          <Button key={option.value} variant="secondary" size="compact" disabled={disabled}
+            onClick={() => onSelect(option.value, value)}>Use as {option.label.toLowerCase()}</Button>)}
+      </div>
+    </div>)}
+  </section>;
+}
+
+export function BulkReleaseTagsDialog({ rootId, fileIds, folder, onSignedOut, onClose, onSaved }: {
+  rootId: string; fileIds: string[]; folder?: string; onSignedOut: () => void; onClose: () => void; onSaved: () => void;
 }) {
   const url = `/api/versions/${rootId}`;
   const selection = JSON.stringify({ fileIds });
   const bulkForm = useId();
   const [files, setFiles] = useState<SelectedRelease[] | null>(null);
-  const [field, setField] = useState<ReleaseField>('language');
-  const [value, setValue] = useState('');
-  const [clear, setClear] = useState(false);
+  const [evidence, setEvidence] = useState<SelectedRelease[] | null>(null);
+  const [changes, setChanges] = useState<FieldChanges>({});
+  const [findingEvidence, setFindingEvidence] = useState(false);
+  const evidenceRequest = useRef<AbortController>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const notify = useToast();
   const [stale, setStale] = useState(false);
-  const choices = field === 'color' ? colorOptions : field === 'censorship' ? censorshipOptions : null;
-  const fieldLabel = releaseFields.find(item => item.value === field)?.label;
   const count = new Set(files?.map(file => file.contentId)).size;
+  const current = Object.fromEntries(releaseFields.map(({ value }) => [value, files?.[0]?.tags[value] ?? null])) as FieldValues;
+  const mixed = new Set(releaseFields.flatMap(({ value }) =>
+    files?.some(file => file.tags[value] !== current[value]) ? [value] : []));
+  const savedConflicts = releaseFields.flatMap(({ value: field, label }) => mixed.has(field) ? [{
+    field, label,
+    choices: countedChoices(field, files?.map(file => [file.tags[field]]) ?? []),
+  }] : []);
+  const observations = releaseFields.flatMap(({ value: field, label }) => {
+    const observationsByFile = observedValues(evidence, field);
+    const choices = countedChoices(field, observationsByFile);
+    if (!choices.length) return [];
+    return [{ field, label, choices, status: choices.length > 1 ? 'Conflicting evidence' :
+      observationsByFile.some(values => values.length === 0) ? 'Evidence on some files' : undefined }];
+  });
+  const formBusy = busy || findingEvidence || stale;
+  useEffect(() => () => evidenceRequest.current?.abort(), []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -142,15 +267,66 @@ function BulkReleaseTagsDialog({ rootId, fileIds, onSignedOut, onClose, onSaved 
     return () => controller.abort();
   }, [url, selection, onSignedOut]);
 
+  function update(field: ReleaseField, value: string | null) {
+    setChanges(draft => {
+      const next = { ...draft };
+      if (!mixed.has(field) && value === current[field]) delete next[field];
+      else next[field] = value;
+      return next;
+    });
+  }
+
+  async function fillFromFiles() {
+    if (!files) return;
+    const request = new AbortController();
+    evidenceRequest.current = request;
+    setFindingEvidence(true);
+    setError('');
+    try {
+      const response = await fetch(`${url}/batch-preview`, { method: 'POST',
+        signal: request.signal,
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        body: JSON.stringify({ fileIds, includeEvidence: true }) });
+      if (response.status === 401) return onSignedOut();
+      if (response.status === 409) setStale(true);
+      if (!response.ok) throw new Error(response.status === 409
+        ? 'A selected file changed. Reopen the editor to review the selection again.' : 'Could not read release evidence.');
+      const observed = await response.json() as SelectedRelease[];
+      if (observed.length !== files.length || observed.some((file, index) => {
+        const original = files[index];
+        return !original || file.fileId !== original.fileId || file.contentId !== original.contentId ||
+          file.relativePath !== original.relativePath || file.tags.revision !== original.tags.revision;
+      })) {
+        setStale(true);
+        throw new Error('A selected file or its release tags changed. Reopen the editor to review the latest values.');
+      }
+      setEvidence(observed);
+      setChanges(draft => {
+        const next = { ...draft };
+        for (const { value: field } of releaseFields) {
+          if (field in next || mixed.has(field) || current[field] && current[field] !== 'unknown') continue;
+          const values = observedValues(observed, field);
+          const value = values[0]?.[0];
+          if (value && values.every(list => list.length === 1 && list[0] === value)) next[field] = value;
+        }
+        return next;
+      });
+    } catch (reason) {
+      if (!request.signal.aborted) setError(reason instanceof Error ? reason.message : 'Could not read release evidence.');
+    } finally {
+      if (!request.signal.aborted) setFindingEvidence(false);
+    }
+  }
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!files || stale || !clear && !value.trim()) return;
+    if (!files || formBusy || !Object.keys(changes).length) return;
     setBusy(true);
     setError('');
     try {
       const response = await fetch(`${url}/batch`, { method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
-        body: JSON.stringify({ field, value: clear ? null : value, targets: files.map(({ fileId, contentId, relativePath, tags }) =>
+        body: JSON.stringify({ changes, recordEvidence: !!evidence?.some(file => file.evidence?.length), targets: files.map(({ fileId, contentId, relativePath, tags }) =>
           ({ fileId, contentId, relativePath, revision: tags.revision })) }) });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {
@@ -167,32 +343,33 @@ function BulkReleaseTagsDialog({ rootId, fileIds, onSignedOut, onClose, onSaved 
     }
   }
 
-  return <Modal title="Edit selected release tags" wide onClose={() => { if (!busy) onClose(); }}>
+  return <Modal title={folder ? 'Edit folder release tags' : 'Edit selected release tags'} onClose={() => { if (!busy) onClose(); }}>
     {error && <p role="alert" className="m-0 text-danger">{error}</p>}
     {!files && !error && <p role="status">Loading selected releases…</p>}
     {files && <form id={bulkForm} onSubmit={save}>
+      {folder && <p className="m-0 text-sm text-muted wrap-anywhere">{folder}</p>}
       <p className="m-0 text-sm text-muted">{files.length} file {files.length === 1 ? 'location' : 'locations'} · {count} distinct {count === 1 ? 'release' : 'releases'}</p>
-      <div className="grid items-end gap-3 sm:grid-cols-2">
-        <Select label="Field to change" options={releaseFields} value={field} disabled={busy || stale}
-          onChange={next => { setField(next); setValue(''); setClear(false); }} />
-        {choices ? <Select label={`New ${fieldLabel?.toLowerCase()} value`} disabled={busy || stale} value={value}
-          options={[{ value: '', label: 'Choose a value' }, ...choices]} onChange={setValue} /> :
-          <label className="grid gap-1">{`New ${fieldLabel?.toLowerCase()}`}
-            <input value={value} onChange={event => setValue(event.target.value)} disabled={busy || stale || clear}
-              required={!clear} pattern={field === 'language' ? languagePattern : undefined} maxLength={field === 'language' ? 35 : 120} />
-          </label>}
-      </div>
-      {!choices && <label className="flex min-h-11 items-center gap-2">
-        <input type="checkbox" checked={clear} disabled={busy || stale} onChange={event => setClear(event.target.checked)} /> Clear existing values
-      </label>}
-      <ul aria-label="Selected files and current values" className="m-0 grid list-none gap-2 rounded-lg border border-line p-3" role="list">
-        {files.map(file => <li key={file.fileId} className="grid gap-0.5 wrap-anywhere">
-          <code>{file.relativePath}</code>
-          <span className="text-sm text-muted">{choices?.find(choice => choice.value === file.tags[field])?.label ?? file.tags[field] ?? 'Unset'}</span>
-        </li>)}
-      </ul>
+      <p className="m-0 text-sm text-muted">Changes apply to every selected file. Other fields keep their saved values.</p>
+      <ReleaseTagFields values={{ ...current, ...changes }} changes={changes} mixed={mixed} disabled={formBusy} onChange={update}
+        onReset={field => setChanges(draft => { const next = { ...draft }; delete next[field]; return next; })} />
+      {!!savedConflicts.length && <EvidencePanel title="Conflicting saved values" fields={savedConflicts} disabled={formBusy} onSelect={update} />}
+      <Button variant="secondary" icon={FileSearch} className="justify-self-start" disabled={formBusy}
+        onClick={() => void fillFromFiles()}>{findingEvidence ? 'Checking files…' : 'Fill from files'}</Button>
+      {evidence && <>
+        {(observations.length > 0 || !evidence.some(file => file.evidence?.length)) &&
+          <EvidencePanel title="Release tag evidence" fields={observations} disabled={formBusy} onSelect={update} />}
+        <UnassignedMarkers observations={evidence.map(file => file.evidence ?? [])} multiple disabled={formBusy} onSelect={update} />
+      </>}
+      <details className="rounded-lg border border-line p-3">
+        <summary className="cursor-pointer">Selected files ({files.length.toLocaleString()})</summary>
+        <ul className="mb-0 grid gap-1 wrap-anywhere">
+          {files.map(file => <li key={file.fileId}>
+            <code>{file.relativePath}</code><ReleaseTagSummary tags={file.tags} />
+          </li>)}
+        </ul>
+      </details>
       <ModalFooter>
-        <Button type="submit" form={bulkForm} disabled={busy || stale || !clear && !value.trim()}>{busy ? 'Saving…' : 'Apply to selected releases'}</Button>
+        <Button type="submit" form={bulkForm} disabled={formBusy || !Object.keys(changes).length}>{busy ? 'Saving…' : 'Save release tags'}</Button>
         <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>
       </ModalFooter>
     </form>}
@@ -211,7 +388,9 @@ export function EditReleaseTags({ iconOnly, ...props }: EditorProps & { iconOnly
 
 export function ReleaseTagSummary({ tags }: { tags: ReleaseTags }) {
   const text = [tags.language, tags.color !== 'unknown' && colorOptions.find(item => item.value === tags.color)?.label,
-    tags.censorship !== 'unknown' && censorshipOptions.find(item => item.value === tags.censorship)?.label, tags.edition, tags.group].filter(Boolean);
+    tags.censorship !== 'unknown' && censorshipOptions.find(item => item.value === tags.censorship)?.label,
+    tags.sourceType !== 'unknown' && sourceTypeOptions.find(item => item.value === tags.sourceType)?.label,
+    tags.edition, tags.group].filter(Boolean);
   return <p className="m-0 text-sm text-muted wrap-anywhere">{text.length ? text.join(' · ') : tags.revision ? 'Reviewed · No tags set' : 'Awaiting tag review'}</p>;
 }
 
@@ -252,7 +431,7 @@ function ReleaseTagsDialog({ rootId, fileId, onSignedOut, onSaved, onClose }: Ed
         if (!current) return current;
         const missing = releaseFields.flatMap(({ value: field }) => {
           if (current.tags[field] && current.tags[field] !== 'unknown') return [];
-          const values = new Set(observed.filter(item => item.field === field).map(item => item.value));
+          const values = new Set(observed.filter(item => item.field === field && !item.requiresReview).map(item => item.value));
           return values.size === 1 ? [[field, [...values][0]]] : [];
         });
         return { ...current, tags: { ...current.tags, ...Object.fromEntries(missing) } };
@@ -264,21 +443,25 @@ function ReleaseTagsDialog({ rootId, fileId, onSignedOut, onSaved, onClose }: Ed
     }
   }
 
-  const observations = releaseFields.flatMap(({ value, label }) => {
-    const matches = evidence?.filter(item => item.field === value) ?? [];
-    return matches.length ? [{ field: value, label, matches, values: [...new Set(matches.map(item => item.value))] }] : [];
+  const observations = releaseFields.flatMap(({ value: field, label }) => {
+    const matches = evidence?.filter(item => item.field === field && !item.requiresReview) ?? [];
+    return matches.length ? [{
+      field, label, status: new Set(matches.map(item => item.value)).size > 1 ? 'Conflicting evidence' : undefined,
+      choices: matches.map(({ source, value, marker }) => ({
+        value, key: JSON.stringify([source, value, marker]), label: `${source} · ${valueLabel(field, value)}`,
+        title: marker ? `${source} marker ${marker}` : undefined,
+      })),
+    }] : [];
   });
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!release || findingEvidence) return;
-    const fields = new FormData(event.currentTarget);
     setBusy(true);
     setError('');
     try {
       const response = await fetch(url, {
         method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
-        body: JSON.stringify({ ...release.tags, contentId: release.contentId, recordEvidence: !!evidence?.length,
-          language: fields.get('language'), edition: fields.get('edition'), group: fields.get('group') }),
+        body: JSON.stringify({ ...release.tags, contentId: release.contentId, recordEvidence: !!evidence?.length }),
       });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {
@@ -300,32 +483,14 @@ function ReleaseTagsDialog({ rootId, fileId, onSignedOut, onSaved, onClose }: Ed
     {!release && !error && <p role="status">Loading release tags…</p>}
     {release && <form id={releaseForm} onSubmit={save}>
       <p className="m-0 text-sm text-muted wrap-anywhere">{release.relativePath}</p>
-      <label className="grid gap-1">Language code<input name="language" maxLength={35} pattern={languagePattern}
-        placeholder="en, ja, zh-Hant" value={release.tags.language ?? ''} onChange={event => setField('language', event.target.value)} /></label>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Select label="Color" options={colorOptions} value={release.tags.color} disabled={busy}
-          onChange={color => setRelease(current => current && ({ ...current, tags: { ...current.tags, color } }))} />
-        <Select label="Censorship" options={censorshipOptions} value={release.tags.censorship} disabled={busy}
-          onChange={censorship => setRelease(current => current && ({ ...current, tags: { ...current.tags, censorship } }))} />
-      </div>
-      <label className="grid gap-1">Edition<input name="edition" maxLength={120} value={release.tags.edition ?? ''}
-        onChange={event => setField('edition', event.target.value)} /></label>
-      <label className="grid gap-1">Release group<input name="group" maxLength={120} value={release.tags.group ?? ''}
-        onChange={event => setField('group', event.target.value)} /></label>
+      <ReleaseTagFields values={release.tags} disabled={busy || findingEvidence} onChange={setField} />
       <Button variant="secondary" icon={FileSearch} className="justify-self-start" disabled={busy || findingEvidence}
         onClick={() => void fillFromFile()}>{findingEvidence ? 'Checking file…' : 'Fill from file'}</Button>
-      {evidence && <section className="grid gap-2 rounded-lg border border-line bg-inset p-3" aria-label="Release tag evidence">
-        {observations.length === 0 && <p className="m-0 text-sm text-muted">No recognized release tags in the filename, folders, or ComicInfo.</p>}
-        {observations.length > 0 && <p className="m-0 text-sm text-muted" role="status">Review the suggestions, then save to apply.</p>}
-        {observations.map(({ field, label, matches, values }) => <div key={field} className="grid gap-1">
-          <strong className="text-sm">{label}{values.length > 1 && <span className="font-normal text-warning"> · Conflicting evidence</span>}</strong>
-          <div className="flex flex-wrap gap-2">
-            {matches.map(({ source, value, marker }) => <Button key={JSON.stringify([source, value, marker])} variant="ghost" size="compact"
-              title={marker ? `${source} marker ${marker}` : undefined} disabled={busy}
-              onClick={() => setField(field, value)}>{source} · {value}</Button>)}
-          </div>
-        </div>)}
-      </section>}
+      {evidence && <>
+        {(observations.length > 0 || !evidence.length) &&
+          <EvidencePanel title="Release tag evidence" fields={observations} disabled={busy || findingEvidence} onSelect={setField} />}
+        <UnassignedMarkers observations={[evidence]} disabled={busy || findingEvidence} onSelect={setField} />
+      </>}
       <ModalFooter>
         <Button type="submit" form={releaseForm} disabled={busy || findingEvidence}>{busy ? 'Saving…' : 'Save release tags'}</Button>
         <Button variant="secondary" disabled={busy} onClick={onClose}>Cancel</Button>

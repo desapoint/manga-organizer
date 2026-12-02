@@ -7,7 +7,7 @@ import { duplicateCoverageHref, duplicateToolsHref, versionsToolsHref } from './
 import type { LibraryRoot, SeriesLocation } from './library';
 import { ReleaseAlternative } from './ReleaseAlternative';
 import { censorshipOptions, colorOptions, EditReleaseTags, ReleaseSelectionActions, ReleaseTagSummary, SelectReleaseCheckbox,
-  useReleaseSelection } from './ReleaseTagsEditor';
+  sourceTypeOptions, useReleaseSelection } from './ReleaseTagsEditor';
 import type { ReleaseTags } from './ReleaseTagsEditor';
 import { Select } from './Select';
 import { ActionLink, Button, SearchField } from './ui';
@@ -19,6 +19,7 @@ type ToolProps = { version: string; onSignedOut: () => void; onChanged: () => vo
 const reviews = [{ value: '', label: 'Any review status' }, { value: 'true', label: 'Reviewed' }, { value: 'false', label: 'Awaiting review' }] as const;
 const colors = [{ value: '', label: 'Any color' }, ...colorOptions] as const;
 const censorship = [{ value: '', label: 'Any censorship' }, ...censorshipOptions] as const;
+const sources = [{ value: '', label: 'Any release source' }, ...sourceTypeOptions] as const;
 
 export function VersionsTool({ roots, series, version, onSignedOut, onChanged }: ToolProps & {
   roots: LibraryRoot[] | null; series: SeriesLocation | null;
@@ -28,6 +29,7 @@ export function VersionsTool({ roots, series, version, onSignedOut, onChanged }:
   const [reviewed, setReviewed] = useState<typeof reviews[number]['value']>('');
   const [color, setColor] = useState<typeof colors[number]['value']>('');
   const [censored, setCensored] = useState<typeof censorship[number]['value']>('');
+  const [sourceType, setSourceType] = useState<typeof sources[number]['value']>('');
 
   function applyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -37,6 +39,7 @@ export function VersionsTool({ roots, series, version, onSignedOut, onChanged }:
     }
     if (color) params.set('color', color);
     if (censored) params.set('censorship', censored);
+    if (sourceType) params.set('sourceType', sourceType);
     if (reviewed) params.set('reviewed', reviewed);
     setQuery(params.toString());
   }
@@ -56,6 +59,7 @@ export function VersionsTool({ roots, series, version, onSignedOut, onChanged }:
       <label className="grid gap-1">Language code<input name="language" maxLength={35} pattern="[A-Za-z]{2,8}(-[A-Za-z0-9]{1,8})*" placeholder="en" /></label>
       <Select label="Color" value={color} onChange={setColor} options={colors} />
       <Select label="Censorship" value={censored} onChange={setCensored} options={censorship} />
+      <Select label="Release source" value={sourceType} onChange={setSourceType} options={sources} />
       <label className="grid gap-1">Edition<input name="edition" maxLength={120} /></label>
       <label className="grid gap-1">Release group<input name="group" maxLength={120} /></label>
       {!series && <Select label="Folder" value={root} onChange={setRoot} options={[{ value: '', label: 'All folders' },

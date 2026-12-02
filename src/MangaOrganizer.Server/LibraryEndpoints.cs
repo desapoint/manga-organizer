@@ -98,9 +98,10 @@ internal static class LibraryEndpoints
                 hasSeriesFilter ? relatedSeries : null, advanced, owner));
         });
 
-        library.MapGet("/{id:guid}/series/{key}/release-folders", (Guid id, string key, string? view, LibraryStore store) =>
-            IsSeriesKey(key) && IsCatalogView(view) && view is not ("library" or "unassociated")
-                ? Results.Ok(store.ReadIntakeReleaseFolders(id, key.ToLowerInvariant(), view))
+        library.MapGet("/{id:guid}/series/{key}/release-folders", (Guid id, string key, string? view, string? volume, LibraryStore store) =>
+            IsSeriesKey(key) && IsCatalogView(view) && view != "unassociated" &&
+            (volume is null || BookNumbers.IsNumber(volume))
+                ? Results.Ok(store.ReadReleaseFolders(id, key.ToLowerInvariant(), view, volume is null ? null : BookNumbers.Canonical(volume)))
                 : Results.BadRequest());
 
         library.MapGet("/{id:guid}/series", (Guid id, int? offset, int? limit, string? search, string? sort, bool? coverOnly, string? seriesKey, string? view, bool? includeReading, LibraryStore store, HttpContext context) =>

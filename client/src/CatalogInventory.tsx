@@ -1,7 +1,7 @@
 import {
   ArrowDown, ArrowDownAZ, ArrowDownWideNarrow, ArrowDownZA, ArrowLeft, ArrowUp, ArrowUpNarrowWide, BookOpen, ChevronLeft,
   ChevronRight, ChevronsLeft, ChevronsRight, Copy, Folders, Group, ImagePlus, Info, Library, ListChecks, ListMinus,
-  ListOrdered, ListPlus, ListTree, ListX, Pencil, RefreshCw, Search, Split, Trash2, X,
+  ListOrdered, ListPlus, ListTree, ListX, Pencil, RefreshCw, Search, Split, Tags, Trash2, X,
 } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -23,7 +23,8 @@ import { useToast } from './Toast';
 import { CoverDensity, CoverReadingBadge, CoverReadingOverlay, defaultCoverColumns, readingBadges } from './LibraryCoverSettings';
 import type { CoverReading } from './LibraryCoverSettings';
 import type { IntakeAniListMatch, IntakeCoverSource } from './IntakeSeriesMatch';
-import { EditReleaseTags, ReleaseSelectionActions, SelectReleaseCheckbox, useReleaseSelection } from './ReleaseTagsEditor';
+import { BulkReleaseTagsDialog, EditReleaseTags, maxReleaseBatchFiles, ReleaseSelectionActions, SelectReleaseCheckbox,
+  useReleaseSelection } from './ReleaseTagsEditor';
 import type { LibraryRoot } from './library';
 import type { Metadata, ReviewedFile } from './SeriesInfo';
 import { AniListSearchAction, AniListSearchDialog, MetadataDescription, MetadataDialogAction, MetadataDraftDialog,
@@ -76,8 +77,7 @@ type FileManagement = { onDataChanged: () => void; managedFolders: LibraryRoot[]
   intakeRootPath?: string;
   onQuickScan?: () => void; onMoved: (intakeTransfer?: boolean) => void };
 type InventoryActions = InventoryProps & FileManagement;
-type Inspection = { kind: 'series'; series: Series } | { kind: 'file'; file: CatalogEntry }
-  | { kind: 'folder'; directory: string };
+type Inspection = { kind: 'series'; series: Series } | { kind: 'file'; file: CatalogEntry };
 type Inspect = (item: Inspection) => void;
 type InventoryView = 'covers' | 'series' | 'files';
 const intakeViews = [
@@ -317,11 +317,11 @@ function fileCoverageLabel(file: CatalogEntry, compact: boolean) {
 }
 
 function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSignedOut, selection, onAssociationChanged, importGroupSize, onCoverageChanged,
-  showNumbering, publishedCoverage }:
+  onReleaseTagsChanged, showNumbering, publishedCoverage }:
   Pick<InventoryProps, 'rootId' | 'version'> & {
   file: CatalogEntry; seriesKey?: string; onInspect?: Inspect; onSignedOut: () => void; management?: FileManagement;
   selection: ReturnType<typeof useReleaseSelection>; onAssociationChanged?: () => void; importGroupSize?: number; onCoverageChanged?: () => void;
-  showNumbering: boolean; publishedCoverage: boolean;
+  onReleaseTagsChanged?: () => void; showNumbering: boolean; publishedCoverage: boolean;
 }) {
   const [showCoverage, setShowCoverage] = useState(false);
   const [move, setMove] = useState<'organize' | 'transfer' | null>(null);
@@ -401,8 +401,8 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
             intake={intake} onSignedOut={onSignedOut} onSaved={() => finish(updateAssociation)} />}
           {updateAssociation && (importGroupSize ?? 0) > 1 &&
             <SplitIntakeFile rootId={rootId} file={file} onSignedOut={onSignedOut} onChange={() => finish(updateAssociation)} />}
-          {management && !intake && <EditReleaseTags rootId={rootId} fileId={file.id} onSignedOut={onSignedOut}
-            onSaved={() => finish(management.onDataChanged)} />}
+          {onReleaseTagsChanged && !intake && <EditReleaseTags rootId={rootId} fileId={file.id} onSignedOut={onSignedOut}
+            onSaved={() => finish(onReleaseTagsChanged)} />}
           {!intake && coverageUrl && <Button variant="ghost" onClick={() => setShowCoverage(true)}>{coverageLabel}</Button>}
           {intake && file.associationConfirmed && !staysInPlace && <>
             {!file.intakePath && coverageUrl && <Button variant="secondary" onClick={() => setShowCoverage(true)}>Set chapter or volume</Button>}
@@ -467,14 +467,15 @@ function IntakeSelectionControls({ selection, pageIds, disabled = false, childre
 }
 
 export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut, management, onInspect, search = '', catalogView = 'all',
-  onAssociationChanged, importGroupSize, onCoverageChanged, seriesToolbar, sort, filters, reading }: InventoryProps & {
+  onAssociationChanged, importGroupSize, onCoverageChanged, seriesToolbar, sort, filters, reading, rootPath }: InventoryProps & {
   seriesKey?: string; volume?: string; management?: FileManagement; onInspect?: Inspect; search?: string; catalogView?: CatalogView;
   onAssociationChanged?: () => void; importGroupSize?: number; onCoverageChanged?: () => void;
   seriesToolbar?: (actions: ReactNode) => ReactNode;
   sort?: FileSort | IntakeFileSort;
   filters?: CatalogFilterValues;
-  reading?: ReadingStatus;
+  reading?: ReadingStatus; rootPath?: string;
 }) {
+  const [releaseFolder, setReleaseFolder] = useState<ReleaseFolder>();
   const bulkCoverage = useBulkFileCoverage(rootId, catalogView === 'library', onSignedOut, () => {
     selection.stop();
     (onCoverageChanged ?? management?.onDataChanged)?.();
@@ -491,19 +492,22 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   const { page, offset, setOffset, error, retry } = useInventoryPage<CatalogEntry>(`${ROOTS_URL}/${rootId}/files`, version, onSignedOut, params);
   const persistent = !!onInspect && !!management;
   const stickyFileActions = persistent && !seriesKey;
-  const foldersUrl = persistent && seriesKey ? `${ROOTS_URL}/${rootId}/series/${seriesKey}/release-folders?view=${catalogView}` : '';
+  const onReleaseTagsChanged = management?.onDataChanged ?? (catalogView === 'library' ? onCoverageChanged : undefined);
+  const foldersUrl = (persistent || catalogView === 'library') && seriesKey ? `${ROOTS_URL}/${rootId}/series/${seriesKey}/release-folders?${new URLSearchParams({
+    view: catalogView, ...(volume ? { volume } : {}),
+  })}` : '';
   const folderResult = useReleaseFolders(foldersUrl, version, onSignedOut);
   const folders = folderResult?.folders;
-  const showFolders = !!folders && folders.length > 1;
+  const showFolders = !!folders?.length;
   const pageIds = page?.items.flatMap(file => file.contentId ? [file.id] : []) ?? [];
   const seriesFileIds = folders?.flatMap(folder => folder.fileIds);
   const selection = useReleaseSelection(foldersUrl || `${rootId}:${params}:${offset}`,
-    seriesFileIds ?? pageIds, persistent);
+    seriesFileIds ?? pageIds, persistent || !!foldersUrl);
   const label = seriesKey ? 'Series files' : 'Catalog files';
   const showNumbering = !!onInspect || !!onCoverageChanged || catalogView === 'library';
   const rowLayout = [showNumbering && 'with-file-numbering', onInspect && 'with-file-actions'].filter(Boolean).join(' ');
-  const tagActions = management && (persistent || pageIds.length > 0) ? <ReleaseSelectionActions selection={selection}
-    pageIds={pageIds} rootId={rootId} onSignedOut={onSignedOut} onSaved={management.onDataChanged} persistent={persistent}
+  const tagActions = onReleaseTagsChanged && (persistent || pageIds.length > 0) ? <ReleaseSelectionActions selection={selection}
+    pageIds={pageIds} rootId={rootId} onSignedOut={onSignedOut} onSaved={onReleaseTagsChanged} persistent={persistent || !!foldersUrl}
     showSelectionControls={!stickyFileActions} /> : null;
   const editedStatus = <span role="status" className="text-sm text-muted">{bulkCoverage.drafts?.size ?? 0} edited</span>;
   const actions = editingCoverage ? <>
@@ -535,6 +539,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
     else visibleFolders.set(directory, [file]);
   }
   const idsByFolder = new Map(folders?.map(folder => [folder.directory, folder.fileIds]));
+  const folderName = (directory: string) => directory || rootPath || management?.intakeRootPath || 'Root folder';
 
   function selectionState(ids: string[]) {
     if (!ids.some(id => selection.selected.has(id))) return false;
@@ -575,19 +580,21 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
           <ul className={`catalog-files ${rowLayout}`} role="list" aria-label={label}>
             {[...visibleFolders].flatMap(([directory, entries]) => {
               const folderIds = idsByFolder.get(directory) ?? [];
-              const folderLabel = directory || management?.intakeRootPath || 'Intake root';
+              const folderLabel = folderName(directory);
               return [
-                showFolders && onInspect && <li key={`folder:${directory}`} className="catalog-folder-heading">
+                showFolders && <li key={`folder:${directory}`} className="catalog-folder-heading">
                   <SelectReleaseCheckbox label={`Select all eligible files in ${folderLabel}`} checked={selectionState(folderIds)}
                     disabled={!folderIds.length} onChange={() => selection.toggle(folderIds)} />
                   <span className="min-w-0 wrap-anywhere">{folderLabel}{' '}
                     <span className="text-muted tabular-nums">({folderIds.length.toLocaleString()})</span>
                   </span>
-                  <Button variant="ghost" icon={Info} aria-label={`Open ${folderLabel} details`} title="Folder details"
-                    onClick={() => onInspect({ kind: 'folder', directory })} />
+                  <Button variant="ghost" icon={Tags} aria-label={`Edit release tags in ${folderLabel}`} title="Edit folder release tags"
+                    disabled={!folderIds.length || folderIds.length > maxReleaseBatchFiles}
+                    onClick={() => setReleaseFolder({ directory, fileIds: folderIds })} />
                 </li>,
                 ...entries.map(file => <FileRow key={file.id} file={file} rootId={rootId} seriesKey={seriesKey} version={version}
                   onInspect={onInspect} onSignedOut={onSignedOut} management={management} selection={selection} showNumbering={showNumbering}
+                  onReleaseTagsChanged={onReleaseTagsChanged}
                   publishedCoverage={catalogView === 'library'}
                   onAssociationChanged={onAssociationChanged} importGroupSize={importGroupSize} onCoverageChanged={onCoverageChanged} />),
               ];
@@ -601,6 +608,10 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
           )}
         </div>
       )}
+      {releaseFolder && <BulkReleaseTagsDialog rootId={rootId} fileIds={releaseFolder.fileIds} folder={folderName(releaseFolder.directory)}
+        onSignedOut={onSignedOut} onClose={() => setReleaseFolder(undefined)} onSaved={() => {
+          setReleaseFolder(undefined); selection.stop(); onReleaseTagsChanged?.();
+        }} />}
     </>
   );
 }
@@ -838,7 +849,8 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
           {view === 'files' && <>
             <div className="action-row p-3"><ActionLink variant="ghost" href={organizeToolsHref(rootId, seriesKey)}>Organize series in Tools</ActionLink></div>
             {volume && <div className="action-row p-3"><span>Volume {volume}</span><Button variant="ghost" onClick={() => setVolume(null)}>Show all files</Button></div>}
-            <FileInventory key={volume ?? 'all-files'} {...catalog} seriesKey={seriesKey} volume={volume ?? undefined} catalogView={catalogView} onCoverageChanged={onDataChanged} />
+            <FileInventory key={volume ?? 'all-files'} {...catalog} seriesKey={seriesKey} volume={volume ?? undefined} catalogView={catalogView}
+              rootPath={rootPath} onCoverageChanged={onDataChanged} />
           </>}
           {view === 'chapters' && <>
             {volume && <div className="action-row p-3"><span>Volume {volume}{selectedVolumePages != null && ` (${pageCountLabel(selectedVolumePages)})`}</span><Button variant="ghost" onClick={() => setVolume(null)}>Show all chapters</Button></div>}
@@ -1016,7 +1028,7 @@ function IntakeDetails({ item, rootId, rootPath, version, onSignedOut, onClose }
     item.kind === 'series' ? { seriesKey: item.series.key, view: 'all' } : undefined);
   const separator = item.kind === 'file' ? item.file.relativePath.lastIndexOf('/') : -1;
   const evidence = item.kind === 'file' ? item.file.filenameEvidence : null;
-  const title = item.kind === 'series' ? 'Series intake details' : item.kind === 'folder' ? 'Folder intake details' : 'File intake details';
+  const title = item.kind === 'series' ? 'Series intake details' : 'File intake details';
   return (
     <Modal title={title} onClose={onClose}>
       <dl className="m-0 grid gap-3 text-sm wrap-anywhere">
@@ -1024,9 +1036,6 @@ function IntakeDetails({ item, rootId, rootPath, version, onSignedOut, onClose }
           <dt className="text-muted">Intake root</dt>
           <dd><code>{rootPath}</code></dd>
         </div>
-        {item.kind === 'folder' && <div>
-          <dt className="text-muted">Original folder</dt><dd><code>{item.directory || rootPath}</code></dd>
-        </div>}
         {item.kind === 'series' && <>
           <div><dt className="text-muted">Series</dt><dd className="font-semibold">{item.series.title}</dd></div>
           <div><dt className="text-muted">Indexed files</dt><dd>{item.series.fileCount.toLocaleString()}</dd></div>

@@ -616,17 +616,18 @@ def verify_numbered_archive_pages(owner, root, path):
 def verify_filename_release_evidence(owner, root, path):
     directory = path / "Release Evidence Fixture"
     directory.mkdir()
+    blue_box = [f"Blue Box (Digital) (1r0n)/Blue Box {number:03} (2021) (Digital) (1r0n).cbz" for number in (26, 27)]
     patterns = {
         "Harbor Sketch 2 (ENG) [Decensored].pdf": {("language", "en"), ("censorship", "uncensored")},
         "Harbor Sketch 3 [English v1.1] [AI Decensored].pdf": {("language", "en"), ("censorship", "uncensored")},
         "Harbor Sketch 4 (Digital Color) (FableTeam) [v02].pdf": {
-            ("edition", "Digital"), ("color", "full-color"),
+            ("sourceType", "digital"), ("color", "full-color"),
         },
         "[Maker Circle (Artist Name)] Harbor Sketch 5 (x3200) [Example Comics].pdf": set(),
         "Uncensored Diary Vol.01 [RAW].pdf": set(),
         "Harbor Sketch Vol.06 - Censored.pdf": set(),
         "Harbor Sketch 7 (Print Scan) (B&W) 【Français】.pdf": {
-            ("edition", "Print"), ("color", "black-and-white"), ("language", "fr"),
+            ("sourceType", "scan"), ("color", "black-and-white"), ("language", "fr"),
         },
         "Harbor Sketch 8 [English + FR] [Glasswork Scans] [Omnibus Edition].pdf": {
             ("language", "en"), ("language", "fr"), ("group", "Glasswork Scans"), ("edition", "Omnibus"),
@@ -636,9 +637,9 @@ def verify_filename_release_evidence(owner, root, path):
         },
         "Harbor Sketch 10 [ENG MTL] [Group - FableTeam].pdf": {("language", "en"), ("group", "FableTeam")},
         "[FableTeam] Harbor Sketch - Vol.11 (English).pdf": {("language", "en")},
-        "Harbor Sketch 12 (Digital) (x3200).pdf": {("edition", "Digital")},
-        "Harbor Sketch 13 (Digital) (Example Press).pdf": {("edition", "Digital")},
-        "Harbor Sketch 14 (Digital) (First Impression).pdf": {("edition", "Digital")},
+        "Harbor Sketch 12 (Digital) (x3200).pdf": {("sourceType", "digital")},
+        "Harbor Sketch 13 (Digital) (Example Press).pdf": {("sourceType", "digital")},
+        "Harbor Sketch 14 (Digital) (First Impression).pdf": {("sourceType", "digital")},
         "Harbor Sketch 15 [A Letter, Decensored].pdf": set(),
         "Harbor Sketch 16 [Censored].pdf": {("censorship", "censored")},
         "Harbor Sketch 17 [RAW+ENG].pdf": {("language", "en")},
@@ -648,26 +649,50 @@ def verify_filename_release_evidence(owner, root, path):
         "[FR]/Release group - FableTeam/Harbor Sketch 21 [ENG].pdf": {
             ("language", "en"), ("language", "fr"), ("group", "FableTeam"),
         },
+        "Source - Print Scan/Harbor Sketch Ch.22 [Group - Digital] [Omnibus Edition].pdf": {
+            ("sourceType", "scan"), ("edition", "Omnibus"),
+        },
+        "[Digital] Harbor Sketch - Vol.23 (English).pdf": {("sourceType", "digital"), ("language", "en")},
+        **{name: {("sourceType", "digital")} for name in blue_box},
     }
     for name in patterns:
         file = directory / name
         file.parent.mkdir(parents=True, exist_ok=True)
-        file.write_bytes(name.encode())
+        if name in blue_box:
+            with ZipFile(file, "w") as archive:
+                archive.writestr("001.png", synthetic_png(16, 20, 26 + blue_box.index(name)))
+                archive.writestr("ComicInfo.xml",
+                                 "<ComicInfo><Format>Digital</Format><ScanlationGroup>Digital</ScanlationGroup>"
+                                 "<ScanInformation>Scan Digital</ScanInformation></ComicInfo>")
+        else:
+            file.write_bytes(name.encode())
     owner.scan(root)
     rows = owner.files(root, "?search=Release+Evidence+Fixture")["items"]
     assert len(rows) == len(patterns)
     locations = {}
+    file_ids = {}
     for row in rows:
         name = row["relativePath"].split("/", 1)[1]
         url = f"/api/versions/{root}/files/{row['id']}"
         locations[name] = url
+        file_ids[name] = row["id"]
         before = json.loads(owner.request(url, 200))
         observations = json.loads(owner.request(url + "/evidence", 200))
-        assert {(item["field"], item["value"]) for item in observations} == patterns[name], (name, observations)
-        assert all(item["source"] in {"Filename", "Folder"} and item["marker"] for item in observations)
+        confirmed = {(item["field"], item["value"]) for item in observations if not item.get("requiresReview")}
+        assert confirmed == patterns[name], (name, observations)
+        unassigned = {(item["field"], item["value"]) for item in observations if item.get("requiresReview")}
+        assert all(item["source"] == "ComicInfo" or item["source"] in {"Filename", "Folder"} and item["marker"]
+                   for item in observations)
+        if "First Impression" in name:
+            assert unassigned == {("edition", "First Impression"), ("group", "First Impression")}
         if name.startswith("Language - French/"):
             assert row["chapter"] == "20" and row["volume"] == "2"
             assert {item["source"] for item in observations} == {"Folder"}
+        if name in blue_box:
+            assert row["chapter"] == str(26 + blue_box.index(name)), row
+            assert before["tags"]["sourceType"] == "unknown" and before["tags"]["group"] is None
+            assert {item["source"] for item in observations if item["field"] == "sourceType"} == {"Filename", "Folder", "ComicInfo"}
+            assert unassigned == {("edition", "1r0n"), ("group", "1r0n")}
         assert before["tags"]["revision"] == 0 and json.loads(owner.request(url, 200)) == before
     known = locations["Harbor Sketch 10 [ENG MTL] [Group - FableTeam].pdf"]
     release = json.loads(owner.request(known, 200))
@@ -675,7 +700,30 @@ def verify_filename_release_evidence(owner, root, path):
                   body={"contentId": release["contentId"], "revision": 0, "group": "FableTeam"})
     for name in ("Harbor Sketch 4 (Digital Color) (FableTeam) [v02].pdf", "[FableTeam] Harbor Sketch - Vol.11 (English).pdf"):
         observed = json.loads(owner.request(locations[name] + "/evidence", 200))
-        assert {value["value"] for value in observed if value["field"] == "group"} == {"FableTeam"}
+        assert {value["value"] for value in observed if value["field"] == "group" and not value.get("requiresReview")} == {"FableTeam"}
+    first_blue_box = locations[blue_box[0]]
+    release = json.loads(owner.request(first_blue_box, 200))
+    owner.request(first_blue_box, 204, method="PUT", token=owner.csrf(),
+                  body={"contentId": release["contentId"], "revision": 0, "language": "fr", "group": "Previous credit"})
+    batch = f"/api/versions/{root}/batch"
+    preview = json.loads(owner.request(batch + "-preview", 200, method="POST", token=owner.csrf(),
+                                      body={"fileIds": [file_ids[name] for name in blue_box], "includeEvidence": True}))
+    assert [file["tags"]["group"] for file in preview] == ["Previous credit", None]
+    assert all({(item["field"], item["value"], item.get("requiresReview", False)) for item in file["evidence"]} ==
+               {("sourceType", "digital", False), ("group", "1r0n", True), ("edition", "1r0n", True)} for file in preview)
+    targets = [{key: file[key] for key in ("fileId", "contentId", "relativePath")} | {"revision": file["tags"]["revision"]}
+               for file in preview]
+    owner.request(batch, 204, method="PUT", token=owner.csrf(),
+                  body={"targets": targets, "changes": {"sourceType": "digital", "group": "1r0n"}, "recordEvidence": True})
+    for index, name in enumerate(blue_box):
+        saved = json.loads(owner.request(locations[name], 200))
+        assert saved["tags"]["sourceType"] == "digital" and saved["tags"]["group"] == "1r0n"
+        assert saved["tags"]["language"] == ("fr" if index == 0 else None)
+        assert saved["tags"]["edition"] is None and saved["sourceEvidence"]
+        observed = json.loads(owner.request(locations[name] + "/evidence", 200))
+        assert {(item["field"], item["value"]) for item in observed if not item.get("requiresReview")} == {
+            ("sourceType", "digital"), ("group", "1r0n"),
+        }
     rmtree(directory)
     owner.scan(root)
 
@@ -2184,7 +2232,7 @@ def verify_catalog_visibility(owner, root, path):
     verify_bulk_file_coverage(owner, root, parchment, first, later)
     assert json.loads(owner.request(version, 200))["tags"] == {
         "language": "ja", "color": "black-and-white", "censorship": "uncensored",
-        "edition": None, "group": "Batch Fixture", "revision": 2,
+        "edition": None, "group": "Batch Fixture", "revision": 2, "sourceType": "unknown",
     }
     catalog_url = url + "/chapters?published=true"
     chapter_page = json.loads(owner.request(catalog_url + "&offset=2&limit=2", 200))
@@ -2371,7 +2419,7 @@ def verify_intake_folder_bulk_tags(owner, root, path):
     (series,) = owner.series(root, "?view=all&search=Folder+Tags+Fixture")["items"]
     folders_url = f"{LIBRARY_ROOTS}/{root}/series/{series['key']}/release-folders"
     Browser(owner.url).request(folders_url, 401)
-    owner.request(folders_url + "?view=library", 400)
+    assert json.loads(owner.request(folders_url + "?view=library", 200)) == []
     folders = json.loads(owner.request(folders_url + "?view=all", 200))
     assert {folder["directory"]: len(folder["fileIds"]) for folder in folders} == counts
     all_ids = set(id for folder in folders for id in folder["fileIds"])
@@ -2394,6 +2442,11 @@ def verify_intake_folder_bulk_tags(owner, root, path):
     after = json.loads(owner.request(versions + "/batch-preview", 200, method="POST", token=owner.csrf(),
                                      body={"fileIds": ids + folders[1]["fileIds"]}))
     assert all(row["tags"]["language"] == ("en" if row["fileId"] in ids else None) for row in after)
+    owner.request(f"{LIBRARY_ROOTS}/{root}/series/{series['key']}/metadata", 200, method="PUT", token=owner.csrf(),
+                  body={"title": name, "kind": "manga"})
+    published_folders = json.loads(owner.request(folders_url + "?view=library", 200))
+    assert published_folders == folders
+    assert json.loads(owner.request(folders_url + "?view=library&volume=10", 200)) == []
     for directory in counts:
         folder = path / directory
         for file in folder.iterdir():
@@ -3181,7 +3234,7 @@ def review_duplicates(owner, root, directory, *, shared_permissions=False):
                                        "&group=fixture&reviewed=true&limit=1", 200))
     assert filtered["total"] == 1 and filtered["items"][0]["tags"] == {
         "language": "en-us", "color": "full-color", "censorship": "mixed", "edition": "Digital edition",
-        "group": "Fixture group", "revision": 1,
+        "group": "Fixture group", "revision": 1, "sourceType": "unknown",
     }
     assert json.loads(owner.request(f"{operations}/duplicates/series?search=Safety+Fixture&kind=bytes", 200))["total"] == 1
 
