@@ -74,7 +74,7 @@ export function ChapterMappingDialog({ rootId, seriesKey, published, version, on
           onClick={() => void save(reference, chapter)}>Use this chapter</Button>} />
     </Modal>}
     {releases && <MappedReleases url={`${path}/${releases.id}/releases?published=${!!published}`} chapter={releases}
-      rootId={rootId} seriesKey={seriesKey} onSignedOut={onSignedOut} onClose={() => setReleases(null)} />}
+      rootId={rootId} seriesKey={seriesKey} preview={published === false} onSignedOut={onSignedOut} onClose={() => setReleases(null)} />}
   </>;
 }
 
@@ -109,8 +109,8 @@ function ChapterList({ path, published, version, onSignedOut, render }: {
   </div>;
 }
 
-function MappedReleases({ url, chapter, rootId, seriesKey, onSignedOut, onClose }: {
-  url: string; chapter: Chapter; rootId: string; seriesKey: string; onSignedOut: () => void; onClose: () => void;
+function MappedReleases({ url, chapter, rootId, seriesKey, preview, onSignedOut, onClose }: {
+  url: string; chapter: Chapter; rootId: string; seriesKey: string; preview: boolean; onSignedOut: () => void; onClose: () => void;
 }) {
   // This endpoint shares the regular chapter release contract.
   const [files, setFiles] = useState<{ contentId: string; relativePath: string; preferred: boolean }[] | null>(null);
@@ -132,7 +132,7 @@ function MappedReleases({ url, chapter, rootId, seriesKey, onSignedOut, onClose 
     <ul role="list" className="m-0 grid list-none gap-2 p-0">
       {files?.map(file => <li key={file.contentId} className="flex flex-wrap items-center justify-between gap-2 wrap-anywhere">
         <span>{file.relativePath}{file.preferred && ' · Preferred'}</span>
-        <ActionLink variant="secondary" href={seriesReaderHref(file.contentId, rootId, seriesKey)}>Read file</ActionLink>
+        <ActionLink variant="secondary" href={seriesReaderHref(file.contentId, rootId, seriesKey, preview)}>Read file</ActionLink>
       </li>)}
     </ul>
   </Modal>;

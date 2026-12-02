@@ -73,8 +73,8 @@ function updateId() {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
-export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId, seriesKey }: {
-  contentId: string; back: string; backLabel: string; onSignedOut: () => void; fileId?: string; rootId?: string; seriesKey?: string;
+export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId, seriesKey, preview }: {
+  contentId: string; back: string; backLabel: string; onSignedOut: () => void; fileId?: string; rootId?: string; seriesKey?: string; preview: boolean;
 }) {
   const url = '/api/reader/' + contentId;
   const source = new URLSearchParams();
@@ -152,10 +152,12 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       }
       const details = await response.json() as Book;
       if (request.signal.aborted) return;
-      latest.current = details.progress;
-      setProgress(details.progress);
+      if (!preview) {
+        latest.current = details.progress;
+        setProgress(details.progress);
+        setPage(Math.min(details.progress.pageIndex, details.pageCount - 1));
+      }
       setBook(details);
-      setPage(Math.min(details.progress.pageIndex, details.pageCount - 1));
     }
 
     void open().catch(error => {
@@ -165,7 +167,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       active.current = false;
       request.abort();
     };
-  }, [bookUrl, onSignedOut]);
+  }, [bookUrl, onSignedOut, preview]);
 
   function move(amount: number) {
     if (!book) return;
@@ -228,6 +230,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   }
 
   function savePosition(pageIndex: number, completed?: boolean) {
+    if (preview) return;
     serial.current = serial.current.then(async () => {
       if (blocked.current || retry.current) return;
       const current = latest.current;
@@ -263,6 +266,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
         bg-reader-panel px-3 py-2 md:grid md:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_minmax(0,1fr)]">
         <ActionLink variant="ghost" icon={ArrowLeft} href={back} className="justify-self-start">{backLabel}</ActionLink>
         <div className="order-last w-full min-w-0 text-center md:order-0">
+          {preview && <p className="m-0 text-xs text-reader-muted">Import preview</p>}
           <h1 className="m-0 line-clamp-2 text-lg leading-tight font-semibold wrap-anywhere" title={heading}>{heading}</h1>
           {book && <p className="m-0 truncate text-sm text-reader-muted" title={book.title}>{book.title}</p>}
         </div>
@@ -300,9 +304,9 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       </div>}
       {book && showControls && <ReaderPagination page={page + 1} count={book.pageCount} direction={direction}
         onPage={number => { setPage(number - 1); setPageError(false); }}>
-        {progress.completed ? <Button variant="ghost" disabled={saving || !!conflict || failed} onClick={() => savePosition(page, false)}>Mark unread</Button> :
+        {!preview && (progress.completed ? <Button variant="ghost" disabled={saving || !!conflict || failed} onClick={() => savePosition(page, false)}>Mark unread</Button> :
           page + 1 === book.pageCount && <Button disabled={saving || !!conflict || failed || loaded !== page}
-            onClick={() => savePosition(page, true)}>Mark finished</Button>}
+            onClick={() => savePosition(page, true)}>Mark finished</Button>)}
       </ReaderPagination>}
       {book && !showControls && <Button ref={visibilityButton} icon={Eye} aria-label="Show controls" title="Show controls"
         className="fixed end-[max(.75rem,env(safe-area-inset-right))] bottom-[max(.75rem,env(safe-area-inset-bottom))]"

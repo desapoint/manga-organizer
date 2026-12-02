@@ -33,10 +33,10 @@ export function Button({ type = 'button', variant = 'primary', size = 'regular',
   );
 }
 
-export function ActionLink({ variant = 'primary', icon: Icon, className = '', children, ...props }:
-  ComponentProps<'a'> & ActionStyle) {
+export function ActionLink({ variant = 'primary', size = 'regular', icon: Icon, className = '', children, ...props }:
+  ComponentProps<'a'> & ActionStyle & { size?: keyof typeof buttonSizes }) {
   return (
-    <a {...props} className={`${actionClass} justify-center ${buttonSizes.regular} ${buttonVariants[variant]} ${className}`}>
+    <a {...props} className={`${actionClass} justify-center ${buttonSizes[size]} ${buttonVariants[variant]} ${className}`}>
       {Icon && <Icon className="size-4 shrink-0" aria-hidden="true" />}
       {children}
     </a>

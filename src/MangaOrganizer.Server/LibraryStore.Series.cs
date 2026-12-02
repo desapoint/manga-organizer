@@ -8,6 +8,8 @@ namespace MangaOrganizer.Server;
 internal sealed record CoverReadingProgress(string Status, string? Unit, long Read, long Total);
 internal sealed record CatalogAniList(SeriesMetadata Metadata, string? Revision, bool Close,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SeriesMetadata>? Alternatives = null);
+internal sealed record RecentlyAddedSeries(Guid RootId, string SeriesKey, string Title, bool HasCover,
+    string? CoverSeriesKey, DateTimeOffset AddedAt);
 internal sealed record LibrarySeriesLocation(Guid RootId, string SeriesKey);
 internal sealed record CatalogSeries(Guid RootId, string Key, string Title, long FileCount, bool Suggested, bool HasCover, bool HasMetadata,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CatalogAniList? AniList = null,
@@ -65,15 +67,39 @@ internal sealed partial class LibraryStore
         command.ExecuteNonQuery();
     }
 
+    public IReadOnlyList<RecentlyAddedSeries> ReadRecentlyAddedSeries()
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.CommandText = SeriesQuery("library", sort: "first-added") + """
+            SELECT root_id, series_key, title, has_cover, cover_key, addition_date
+            FROM folder_series WHERE addition_date IS NOT NULL
+            ORDER BY addition_date DESC, title COLLATE NOCASE, series_key, root_id LIMIT 12;
+            """;
+        command.Parameters.AddWithValue("$id", DBNull.Value);
+        command.Parameters.AddWithValue("$seriesKey", DBNull.Value);
+        using var rows = command.ExecuteReader();
+        var items = new List<RecentlyAddedSeries>();
+        while (rows.Read())
+            items.Add(new(rows.GetGuid(0), rows.GetString(1), rows.GetString(2), rows.GetBoolean(3),
+                ReadText(rows, 4), rows.GetDateTimeOffset(5)));
+        return items;
+    }
+
     private static string SeriesQuery(string? view = null, bool review = false, string? sort = null)
     {
         var published = view == "library";
+        var firstAdded = sort == "first-added";
         var additionDate = sort switch
         {
+            "first-added" => $"CASE WHEN COUNT({LibraryAddedAt}) = COUNT(*) THEN MIN({LibraryAddedAt}) END",
             "added" or "oldest-added" => "MAX(" + LibraryAddedAt + ")",
             "indexed" or "oldest-indexed" => "MAX(f.indexed_at)",
             _ => "NULL",
         };
+        var cohortAddition = firstAdded
+            ? "CASE WHEN COUNT(addition_date) OVER cohort = COUNT(*) OVER cohort THEN MIN(addition_date) OVER cohort END"
+            : "MAX(addition_date) OVER cohort";
         var files = review ? """
             , json_group_array(json_object('FileId', f.id, 'ContentId', f.content_id) ORDER BY f.id)
                   FILTER (WHERE f.content_id IS NOT NULL) AS review_files
@@ -85,7 +111,7 @@ internal sealed partial class LibraryStore
                 (SELECT lower(hex(cover.sha256)) FROM library_series_cover cover
                     WHERE cover.root_id = f.root_id AND cover.series_key = f.series_key) AS local_cover_id,
         """ + " " + SharedSeriesId + " AS linked_metadata"
-            + ", " + additionDate + " AS latest_addition" + files + """
+            + ", " + additionDate + " AS addition_date" + files + """
 
             FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
             LEFT JOIN content_metadata cm ON cm.content_id = f.content_id
@@ -98,7 +124,7 @@ internal sealed partial class LibraryStore
             GROUP BY f.root_id, f.series_key
         ), local_series AS (
             SELECT g.root_id, g.series_key, m.provider_details, m.manual_tags, COALESCE(m.manual_tags, m.provider_details -> '$.Tags') AS tags, COALESCE(m.title, g.path_title) AS title, g.path_title, m.alternate_title, m.alternate_titles, g.file_count,
-                g.suggested AND m.id IS NULL AS suggested, g.latest, g.latest_addition, g.local_cover_id,
+                g.suggested AND m.id IS NULL AS suggested, g.latest, g.addition_date, g.local_cover_id,
                 g.local_cover_id IS NOT NULL AS has_local_cover, g.local_cover_id IS NOT NULL OR EXISTS(
                     SELECT 1 FROM series_cover_preference pref
                     WHERE pref.series_id = m.id
@@ -114,17 +140,17 @@ internal sealed partial class LibraryStore
         )
         """;
 
-        return groups + (published ? """
+        return groups + (published ? $$"""
             , published_members AS (
                 SELECT s.*, MIN(series_key) OVER cohort AS library_key,
                     SUM(file_count) OVER cohort AS library_count, MAX(latest) OVER cohort AS library_latest,
-                    MAX(latest_addition) OVER cohort AS library_latest_addition,
+                    {{cohortAddition}} AS library_addition_date,
                     MIN(CASE WHEN has_cover THEN series_key END) OVER cohort AS cover_key
                 FROM local_series s
                 WINDOW cohort AS (PARTITION BY root_id, shared_work, CASE WHEN shared_work IS NULL THEN series_key END)
             ), folder_series AS (
                 SELECT root_id, series_key, tags, title, library_count AS file_count,
-                    suggested, library_latest AS latest, library_latest_addition AS latest_addition,
+                    suggested, library_latest AS latest, library_addition_date AS addition_date,
                     cover_key IS NOT NULL AS has_cover, has_metadata, cover_key, total_chapters, total_volumes, status
                 FROM published_members WHERE series_key = library_key AND ($seriesKey IS NULL OR EXISTS(
                     SELECT 1 FROM published_members member WHERE member.root_id = published_members.root_id
@@ -187,10 +213,10 @@ internal sealed partial class LibraryStore
             "oldest-modified" => "latest, ",
             "files" => "file_count DESC, ",
             "fewest" => "file_count, ",
-            "added" => "latest_addition DESC, ",
-            "oldest-added" => "latest_addition IS NULL, latest_addition, ",
-            "indexed" => "latest_addition DESC, latest DESC, ",
-            "oldest-indexed" => "latest_addition IS NULL, latest_addition, latest, ",
+            "added" => "addition_date DESC, ",
+            "oldest-added" => "addition_date IS NULL, addition_date, ",
+            "indexed" => "addition_date DESC, latest DESC, ",
+            "oldest-indexed" => "addition_date IS NULL, addition_date, latest, ",
             _ => ""
         };
         const string matchFields = """

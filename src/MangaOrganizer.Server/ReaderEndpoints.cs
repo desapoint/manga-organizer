@@ -16,6 +16,9 @@ internal static class ReaderEndpoints
             return store.ReadResume(owner) is { } resume ? Results.Ok(resume) : Results.NoContent();
         });
 
+        reader.MapGet("/recent", (HttpContext context, LibraryStore store) =>
+            TryOwner(context, out var owner) ? Results.Ok(store.ReadRecentReads(owner)) : Results.Unauthorized());
+
         reader.MapGet("/{contentId}", (string contentId, string? file, Guid? root, string? series, HttpContext context, LibraryStore store, BookReader books,
             CancellationToken cancellationToken) =>
         {

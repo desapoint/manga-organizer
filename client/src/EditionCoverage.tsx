@@ -126,7 +126,7 @@ function VolumeReleasePicker({ volume, rootId, seriesKey, url, version, onSigned
           <p className="m-0 text-sm text-muted">{file.format.toUpperCase()}{file.unresolvedVolume && ' · Chapter coverage unknown'}
             {file.pageIndex !== null ? ` · Page ${file.pageIndex + 1} of ${file.pageCount}` : file.pageCount != null && ` · ${pageCountLabel(file.pageCount)}`}</p>
         </div>
-        <ActionLink href={seriesReaderHref(file.contentId, rootId, seriesKey)} icon={BookOpen} variant="secondary"
+        <ActionLink href={seriesReaderHref(file.contentId, rootId, seriesKey, published === false)} icon={BookOpen} variant="secondary"
           onClick={onClose}>{file.pageIndex === null ? 'Open file' : 'Resume file'}</ActionLink>
       </li>)}
     </ul>}
@@ -165,7 +165,7 @@ export function SeriesVolumeList({ details, rootId, seriesKey, onBrowse, ...tool
           <div className="action-row">
             {reading && <ActionLink variant="ghost" icon={BookOpen} className="size-11 px-0 py-0"
               aria-label={`Read volume ${volume}`} title={`Read volume ${volume}`}
-              href={seriesReaderHref(reading.contentId, rootId, seriesKey)} />}
+              href={seriesReaderHref(reading.contentId, rootId, seriesKey, tools.published === false)} />}
             {details.metadata && <Button variant="ghost" icon={Pencil} aria-label={`Edit volume ${volume} details`}
               title={`Edit volume ${volume} details`} className="size-11 px-0 py-0" onClick={() => setEditing({ volume })} />}
             <MoreOptions label={`More options for volume ${volume}`} options={[
@@ -225,7 +225,7 @@ function ReleasePicker({ chapter, rootId, seriesKey, url, version, onSignedOut, 
             {file.preferred && <p className="m-0 text-sm text-positive">Preferred release</p>}
           </div>
           <div className="action-row">
-            <ActionLink href={seriesReaderHref(file.contentId, rootId, seriesKey)} icon={BookOpen} variant="secondary"
+            <ActionLink href={seriesReaderHref(file.contentId, rootId, seriesKey, published === false)} icon={BookOpen} variant="secondary"
               onClick={onClose}>{file.pageIndex === null ? 'Open file' : 'Resume file'}</ActionLink>
             <Button variant="ghost" disabled={busy} onClick={() => void prefer(file)}>{file.preferred ? 'Clear preference' : 'Prefer this release'}</Button>
           </div>
@@ -285,11 +285,11 @@ export function SeriesChapterList({ volume, rootId, seriesKey, url, version, onS
         </span></div>
         <div className="action-row">
           {chapter.preferredContentId && chapter.readableFiles > 1 && <ActionLink icon={BookOpen} variant="secondary"
-            href={seriesReaderHref(chapter.preferredContentId, rootId, seriesKey)}>Read preferred</ActionLink>}
+            href={seriesReaderHref(chapter.preferredContentId, rootId, seriesKey, published === false)}>Read preferred</ActionLink>}
           {chapter.mapped || chapter.readableFiles > 1 ? <Button variant="secondary" onClick={() => setChosen(chapter)}>
             {chapter.mapped ? 'Choose release' : `Choose release (${chapter.readableFiles})`}
           </Button> :
-            chapter.contentId && <ActionLink variant="ghost" icon={BookOpen} href={seriesReaderHref(chapter.contentId, rootId, seriesKey)}>Read file</ActionLink>}
+            chapter.contentId && <ActionLink variant="ghost" icon={BookOpen} href={seriesReaderHref(chapter.contentId, rootId, seriesKey, published === false)}>Read file</ActionLink>}
           <Button variant="ghost" icon={chapter.completed ? undefined : Check} disabled={busy}
             onClick={() => void mark(chapter)}>{chapter.completed ? 'Mark unread' : 'Mark read'}</Button>
           {canEditDetails && <Button variant="ghost" icon={Pencil} aria-label={`Edit ${releaseLabel(chapter)} details`} onClick={() => setEditing(chapter)} />}
