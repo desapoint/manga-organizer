@@ -680,6 +680,118 @@ def verify_filename_release_evidence(owner, root, path):
     owner.scan(root)
 
 
+def verify_reviewed_deletion(owner, root, path, *, shared_permissions=False):
+    exclusive = path / "Deletion Harbor"
+    shared = path / "Shared Cover Deletion"
+    exclusive.mkdir()
+    shared.mkdir()
+    if shared_permissions:
+        exclusive.chmod(0o777)
+        shared.chmod(0o777)
+    chapter, volume = exclusive / "Chapter 1.cbz", exclusive / "Chapter 2.cbz"
+    selected, survivor = shared / "Select Ferry Ch.01.cbz", shared / "Keep Hill Ch.01.cbz"
+    cover, second_cover, shared_cover = exclusive / "cover.png", exclusive / "cover-2.png", shared / "cover.png"
+    for index, comic in enumerate((chapter, volume, selected, survivor)):
+        with ZipFile(comic, "w") as archive:
+            archive.writestr("001.png", synthetic_png(120, 31 + index, 80))
+    for index, art in enumerate((cover, second_cover, shared_cover)):
+        art.write_bytes(synthetic_png(16 + index, 90, 26))
+    owner.scan(root)
+    folder = next(item for item in owner.roots() if item["id"] == root)
+    assert not folder["allowDeletion"] and folder["kind"] == "both"
+    root_url = f"{LIBRARY_ROOTS}/{root}"
+    deletion = f"/api/file-operations/deletion/{root}"
+    token = owner.csrf()
+    rows = owner.files(root, "?search=Deletion+Harbor")["items"] + owner.files(root, "?search=Shared+Cover+Deletion")["items"]
+    files = {row["relativePath"]: row for row in rows}
+    key = files["Deletion Harbor/Chapter 1.cbz"]["seriesKey"]
+    chapter_id = files["Deletion Harbor/Chapter 1.cbz"]["id"]
+    first = {"scope": "import-files", "ids": [chapter_id]}
+    owner.request(deletion + "/preview", 400, method="POST", body=first)
+    owner.request(deletion + "/preview", 409, method="POST", token=token, body=first)
+
+    def permission(enabled):
+        result = json.loads(owner.request(root_url, 200, method="PUT", token=token,
+                            body={"path": folder["path"], "kind": folder["kind"], "name": folder["name"],
+                                  "managed": False, "allowDeletion": enabled}))
+        assert result["allowDeletion"] == enabled and not result["managed"]
+
+    def preview(selection):
+        return json.loads(owner.request(deletion + "/preview", 200, method="POST", token=token, body=selection))
+
+    def apply(selection, plan, status=200):
+        return json.loads(owner.request(deletion + "/apply", status, method="POST", token=token,
+                          body={**selection, "revision": plan["revision"]}))
+
+    def paths(items):
+        return {item["path"] for item in items}
+
+    permission(True)
+    owner.request(deletion + "/preview", 400, method="POST", token=token, body={**first, "ids": [chapter_id, key]})
+    plan = preview(first)
+    assert paths(plan["items"]) == {"Deletion Harbor/Chapter 1.cbz"}
+    assert chapter.exists() and cover.exists()
+    assert all(item["removed"] for item in apply(first, plan))
+    assert not chapter.exists() and volume.exists() and cover.exists() and second_cover.exists()
+
+    mixed = {"scope": "import-series", "ids": [files["Shared Cover Deletion/Select Ferry Ch.01.cbz"]["seriesKey"]]}
+    plan = preview(mixed)
+    assert paths(plan["items"]) == {"Shared Cover Deletion/Select Ferry Ch.01.cbz"}
+    assert all(item["removed"] for item in apply(mixed, plan))
+    assert not selected.exists() and survivor.exists() and shared_cover.exists()
+
+    series = f"{root_url}/series/{key}"
+    owner.request(series + "/metadata", 200, method="PUT", token=token, body={"title": "Deletion Harbor", "kind": "manga"})
+    owner.request(series + "/cover-upload", 204, method="PUT", token=token, body=synthetic_png(68, 90, 150))
+    group = {"scope": "library-series", "ids": [key]}
+    plan = preview(group)
+    assert paths(plan["items"]) == {"Deletion Harbor/Chapter 2.cbz", "Deletion Harbor/cover.png", "Deletion Harbor/cover-2.png"}
+    assert sum(item["cover"] for item in plan["items"]) == 2
+    foreign = exclusive / "New unindexed file.cbz"
+    foreign.write_bytes(b"An unindexed file sharing the folder")
+    apply(group, plan, 409)
+    assert volume.exists() and cover.exists() and foreign.exists()
+    foreign.unlink()
+    original = volume.read_bytes()
+    volume.write_bytes(original + b"changed")
+    apply(group, plan, 409)
+    assert volume.exists() and cover.exists()
+    volume.write_bytes(original)
+    permission(False)
+    apply(group, plan, 409)
+    assert volume.exists() and cover.exists()
+    permission(True)
+    assert all(item["removed"] for item in apply(group, preview(group)))
+    assert not any(file.exists() for file in (volume, cover, second_cover))
+    assert owner.series(root, f"?view=library&seriesKey={key}")["total"] == 0
+    owner.request(series + "/cover", 404)
+    owner.request(deletion + "/preview", 409, method="POST", token=token, body=group)
+
+    trash = "/api/file-operations/trash"
+    entries = json.loads(owner.request(trash, 200))["items"]
+    server_root = Path(folder["path"])
+    deleted = [entry for entry in entries if Path(entry["originalPath"]).parent == server_root / exclusive.name]
+    def trash_path(entry):
+        return path / Path(entry["trashPath"]).relative_to(server_root)
+    assert {Path(entry["originalPath"]).name for entry in deleted} == {item.name for item in (chapter, volume, cover, second_cover)}
+    assert all(trash_path(entry).is_file() for entry in deleted)
+    assert (next(trash_path(entry).read_bytes() for entry in deleted if Path(entry["originalPath"]).name == volume.name)) == original
+    restored = json.loads(owner.request(trash + "/restore", 200, method="POST", token=token, body={"ids": [entry["id"] for entry in deleted]}))
+    assert all(item["result"]["state"] == "restored" for item in restored), restored
+    assert not list(exclusive.glob("*.recovery"))
+    assert volume.read_bytes() == original and cover.exists() and second_cover.exists() and chapter.exists()
+    owner.scan(root)
+    assert owner.files(root, "?search=Deletion+Harbor")["total"] == 2
+    assert json.loads(owner.request(series + "/cover-options", 200))["preferredLabel"] is None
+    rmtree(exclusive)
+    rmtree(shared)
+    owner.request(root_url, 200, method="PUT", token=token, body={
+        "path": folder["path"], "name": folder["name"], "kind": folder["kind"],
+        "allowDeletion": False, "managed": folder["managed"],
+    })
+    owner.scan(root)
+
+
 def synthetic_png(red, green, blue, width=12, height=18):
     def chunk(tag, body):
         return struct.pack(">I", len(body)) + tag + body + struct.pack(">I", zlib.crc32(tag + body))
@@ -2852,6 +2964,7 @@ def verify_managed_files(start, media, *, shared_permissions=False, data_directo
 
         review_duplicates(owner, primary["id"], original.parent, shared_permissions=shared_permissions)
         verify_folder_duplicate_removal(owner, media, primary["id"], archive["id"])
+        verify_reviewed_deletion(owner, primary["id"], original.parent, shared_permissions=shared_permissions)
 
         changed = preview("Changed.cbz")
         old = original.stat()

@@ -9,7 +9,7 @@ internal sealed record FileOperation(Guid Id, string State, Guid SourceRoot, Gui
     string SourcePath, string TargetPath, string FileId, string ContentId, long Size, byte[] Sha256, string SeriesKey,
     string? SeriesTitle, string? Volume, string? Chapter, string? Message, FileOperationCover[] Covers,
     string? QuarantineKeepFile = null, string? QuarantineKeepPath = null, bool IntakeTransfer = false,
-    Guid? QuarantineKeepRoot = null, string? QuarantineKeepBase = null, int? TrashRetentionDays = null);
+    Guid? QuarantineKeepRoot = null, string? QuarantineKeepBase = null, int? TrashRetentionDays = null, string? DeletionKind = null);
 internal sealed record FileOperationCover(string SourcePath, string TargetPath, long Size, byte[] Sha256, bool Published = false);
 
 internal sealed partial class LibraryStore
@@ -17,7 +17,8 @@ internal sealed partial class LibraryStore
     private const string OperationColumns = """
         id, state, source_root, target_root, source_base, target_base, source_path, target_path,
         file_id, content_id, size, sha256, series_key, series_title, volume_hint, chapter_hint, message,
-        cover_plan, quarantine_keep_file, quarantine_keep_path, intake_transfer, quarantine_keep_root, quarantine_keep_base, trash_retention_days
+        cover_plan, quarantine_keep_file, quarantine_keep_path, intake_transfer, quarantine_keep_root, quarantine_keep_base, trash_retention_days,
+        deletion_kind
         """;
 
     public ManagedFile? ReadManagedFile(Guid root, string fileId)
@@ -93,16 +94,23 @@ internal sealed partial class LibraryStore
     {
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
+        WriteFileOperation(command, operation);
+    }
+
+    private static void WriteFileOperation(SqliteCommand command, FileOperation operation)
+    {
+        command.Parameters.Clear();
         command.CommandText = """
             INSERT INTO file_operation(id, state, source_root, target_root, source_base, target_base, source_path,
                 target_path, file_id, content_id, size, sha256, series_key, series_title, volume_hint, chapter_hint,
                 created_at, updated_at, cover_plan, quarantine_keep_file, quarantine_keep_path, intake_transfer,
-                quarantine_keep_root, quarantine_keep_base, trash_retention_days)
-            VALUES($id, 'planned', $sourceRoot, $targetRoot, $sourceBase, $targetBase, $sourcePath,
+                quarantine_keep_root, quarantine_keep_base, trash_retention_days, deletion_kind)
+            VALUES($id, $state, $sourceRoot, $targetRoot, $sourceBase, $targetBase, $sourcePath,
                 $targetPath, $file, $content, $size, $sha256, $series, $title, $volume, $chapter, $now, $now,
-                $covers, $keepFile, $keepPath, $intake, $keepRoot, $keepBase, $retention);
+                $covers, $keepFile, $keepPath, $intake, $keepRoot, $keepBase, $retention, $deletionKind);
             """;
         command.Parameters.AddWithValue("$id", operation.Id);
+        command.Parameters.AddWithValue("$state", operation.State);
         command.Parameters.AddWithValue("$sourceRoot", operation.SourceRoot);
         command.Parameters.AddWithValue("$targetRoot", operation.TargetRoot);
         command.Parameters.AddWithValue("$sourceBase", operation.SourceBase);
@@ -122,6 +130,7 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$keepRoot", (object?)operation.QuarantineKeepRoot ?? DBNull.Value);
         command.Parameters.AddWithValue("$keepBase", (object?)operation.QuarantineKeepBase ?? DBNull.Value);
         command.Parameters.AddWithValue("$retention", (object?)operation.TrashRetentionDays ?? DBNull.Value);
+        command.Parameters.AddWithValue("$deletionKind", (object?)operation.DeletionKind ?? DBNull.Value);
         command.ExecuteNonQuery();
     }
 
@@ -143,8 +152,10 @@ internal sealed partial class LibraryStore
         command.CommandText = """
             UPDATE file_operation AS op SET state = $next, updated_at = $now, message = NULL
             WHERE id = $id AND (($restore = 0 AND state = 'planned') OR ($restore = 1 AND state IN ('completed', 'review')))
-                AND EXISTS (SELECT 1 FROM library_folder f WHERE f.root_id = op.source_root AND f.path = op.source_base AND f.managed = 1)
-                AND EXISTS (SELECT 1 FROM library_folder f WHERE f.root_id = op.target_root AND f.path = op.target_base AND f.managed = 1)
+                AND EXISTS (SELECT 1 FROM library_folder f WHERE f.root_id = op.source_root AND f.path = op.source_base
+                    AND (f.managed = 1 OR ($restore = 1 AND op.deletion_kind IS NOT NULL AND f.allow_deletion = 1)))
+                AND EXISTS (SELECT 1 FROM library_folder f WHERE f.root_id = op.target_root AND f.path = op.target_base
+                    AND (f.managed = 1 OR ($restore = 1 AND op.deletion_kind IS NOT NULL AND f.allow_deletion = 1)))
                 AND NOT EXISTS (SELECT 1 FROM library_root r WHERE r.id IN (op.source_root, op.target_root) AND r.state IN ('queued', 'scanning'))
                 AND ($restore = 1 OR op.quarantine_keep_root IS NULL OR EXISTS (
                     SELECT 1 FROM library_folder f JOIN library_root r ON r.id = f.root_id
@@ -251,8 +262,10 @@ internal sealed partial class LibraryStore
         var path = restore ? operation.SourcePath : operation.TargetPath;
         using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
-        var publishToCatalog = restore || operation.QuarantineKeepFile is null;
-        var sidecar = publishToCatalog ? CacheManagedCovers(operation, restore, modified, database, transaction) : null;
+        var publishToCatalog = operation.DeletionKind != "cover" &&
+            (restore || operation.QuarantineKeepFile is null && operation.DeletionKind is null);
+        var sidecar = publishToCatalog || restore && operation.DeletionKind == "cover"
+            ? CacheManagedCovers(operation, restore, modified, database, transaction) : null;
         using var command = database.CreateCommand();
         command.Transaction = transaction;
         command.Parameters.AddWithValue("$id", operation.Id);
@@ -309,6 +322,8 @@ internal sealed partial class LibraryStore
             UPDATE file_operation SET state = $state, message = $message, updated_at = $now WHERE id = $id;
             """;
         command.ExecuteNonQuery();
+        if (!restore && operation.DeletionKind is not null)
+            CleanDeletedArtwork(database, transaction, operation);
         if (sidecar is not null) UpsertManagedCover(database, transaction, root, operation.SeriesKey, sidecar);
         if (!restore && operation.TrashRetentionDays is { } days)
         {
@@ -332,7 +347,7 @@ internal sealed partial class LibraryStore
         rows.GetInt64(10), rows.GetFieldValue<byte[]>(11), rows.GetString(12), ReadText(rows, 13), ReadText(rows, 14),
         ReadText(rows, 15), ReadText(rows, 16), JsonSerializer.Deserialize<FileOperationCover[]>(rows.GetString(17)) ?? [],
         ReadText(rows, 18), ReadText(rows, 19), rows.GetBoolean(20),
-        rows.IsDBNull(21) ? null : rows.GetGuid(21), ReadText(rows, 22), ReadInt(rows, 23));
+        rows.IsDBNull(21) ? null : rows.GetGuid(21), ReadText(rows, 22), ReadInt(rows, 23), ReadText(rows, 24));
 
     private static void AddSeriesParameters(SqliteCommand command, FileOperation operation)
     {

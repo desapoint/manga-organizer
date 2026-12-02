@@ -92,6 +92,8 @@ internal sealed partial class ManagedFileOperations(LibraryStore store, string d
         {
             var operation = store.ReadFileOperation(id);
             if (operation is null) return null;
+            if (!restore && operation.DeletionKind is not null)
+                throw new FileOperationException("Use the deletion review to apply a selection.");
             if (operation.State == (restore ? "restored" : "completed")) return View(operation);
             if (!store.BeginFileOperation(id, restore))
             {
@@ -103,7 +105,8 @@ internal sealed partial class ManagedFileOperations(LibraryStore store, string d
             try
             {
                 ValidateRoots(operation);
-                if (restore) Restore(operation);
+                if (restore && operation.DeletionKind is not null) RestoreDeletion(operation);
+                else if (restore) Restore(operation);
                 else Apply(operation);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or
@@ -300,7 +303,7 @@ internal sealed partial class ManagedFileOperations(LibraryStore store, string d
             Convert.ToHexStringLower(operation.Sha256), File.Exists(recovery) ? recovery : null, operation.Message,
             operation.Covers.Select(cover => new FileOperationCoverView(Path.Combine(operation.SourceBase, cover.SourcePath),
                 Path.Combine(operation.TargetBase, cover.TargetPath), cover.Published)).ToArray(),
-            operation.QuarantineKeepFile is null ? "move" : "quarantine", operation.SeriesKey);
+            operation.DeletionKind is not null ? "delete" : operation.QuarantineKeepFile is null ? "move" : "quarantine", operation.SeriesKey);
     }
 
     private static FileInfo Source(FileOperation operation) =>
