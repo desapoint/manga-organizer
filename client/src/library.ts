@@ -55,6 +55,7 @@ export type LibraryRoot = {
   skippedLinks: number;
   hasCovers: boolean;
   managed: boolean;
+  allowDeletion: boolean;
   scanProgress: ScanSnapshot | null;
   lastScan: ScanSnapshot | null;
   metadataProgress?: { total: number; completed: number } | null;

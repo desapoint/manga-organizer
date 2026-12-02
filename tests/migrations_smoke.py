@@ -44,6 +44,7 @@ def verified_snapshot(data, source_schema, target_schema):
 
 def drop_admission_and_chapter_schema(database):
     database.executescript("""
+        ALTER TABLE library_folder DROP COLUMN allow_deletion;
         ALTER TABLE library_settings DROP COLUMN cover_columns;
         ALTER TABLE library_file DROP COLUMN indexed_at;
         ALTER TABLE library_content DROP COLUMN archive_page_count;
@@ -112,6 +113,7 @@ def verify_canonical_upgrade(app, fresh, data, target_version):
         assert backup.execute("SELECT COUNT(*) FROM series_metadata WHERE provider_id = 321").fetchone() == (2,)
     with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
         assert database.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert database.execute("SELECT allow_deletion FROM library_folder").fetchall() == [(0,)]
         assert database.execute("SELECT id, title, provider_id FROM series_metadata ORDER BY id").fetchall() == [
             ("first", "Saved custom title", 321), ("local", "Independent manual work", None)
         ]

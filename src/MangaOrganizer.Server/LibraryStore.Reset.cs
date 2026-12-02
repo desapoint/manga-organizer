@@ -62,9 +62,9 @@ internal sealed partial class LibraryStore
         new("library_intake_target", "Saved intake targets for selected source folders", SelectedSource, "source_root"),
         new("library_intake_naming", "Intake naming patterns", SelectedRoot, "root_id"),
         new("library_intake_rule", "Intake routing rules", SelectedRoot, "root_id, priority"),
-        new("library_folder", "Folder names, roles and managed access",
-            SelectedRoot + " AND (name IS NOT NULL OR kind <> 'library' OR managed <> 0)", "root_id",
-            "name = NULL, kind = 'library', managed = 0"),
+        new("library_folder", "Folder names, roles and file permissions",
+            SelectedRoot + " AND (name IS NOT NULL OR kind <> 'library' OR managed <> 0 OR allow_deletion <> 0)", "root_id",
+            "name = NULL, kind = 'library', managed = 0, allow_deletion = 0"),
     ];
 
     public ResetPlan PreviewReset(Guid owner, ResetScope scope)

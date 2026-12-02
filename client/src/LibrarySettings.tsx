@@ -11,7 +11,7 @@ import { Select } from './Select';
 import type { SelectOption } from './Select';
 import { Button, Modal, ModalFooter, ScanBadge, SectionHeader } from './ui';
 
-type FolderDraft = { id?: string; path: string; name: string; kind: FolderKind; managed: boolean };
+type FolderDraft = { id?: string; path: string; name: string; kind: FolderKind; managed: boolean; allowDeletion: boolean };
 
 const folderKinds = {
   library: 'Library only',
@@ -102,7 +102,7 @@ export function LibrarySettings({ folders, onChange, onSignedOut }: {
         <SectionHeader id="library-folders-heading" title="Library folders" />
         <Button icon={Plus} disabled={busy} onClick={() => {
           setError('');
-          setDraft({ path: '', name: '', kind: 'library', managed: false });
+          setDraft({ path: '', name: '', kind: 'library', managed: false, allowDeletion: false });
         }}>Add folder</Button>
       </div>
       {folders.length === 0 && <p className="m-0 text-sm text-muted">Add a server folder to start indexing your collection.</p>}
@@ -115,7 +115,9 @@ export function LibrarySettings({ folders, onChange, onSignedOut }: {
               <div className="folder-description">
                 <strong>{folder.name || folder.path}</strong>
                 {folder.name && <code>{folder.path}</code>}
-                <div className="action-row text-sm text-muted">{folderKinds[folder.kind]} · {folder.managed ? 'Managed' : 'Read-only'}
+                <div className="action-row text-sm text-muted">
+                  {[folderKinds[folder.kind], folder.managed && 'Moves allowed', folder.allowDeletion && 'Deletion allowed',
+                    !folder.managed && !folder.allowDeletion && 'Read-only'].filter(Boolean).join(' · ')}
                   <ScanBadge state={folder.state} /></div>
                 {folder.kind !== 'library' && <span className="text-sm text-muted">
                   {target ? `Target library · ${target.name || target.path}` : 'Choose a target library'}
@@ -151,11 +153,16 @@ export function LibrarySettings({ folders, onChange, onSignedOut }: {
           <label htmlFor="folder-name">Display name (optional)</label>
           <input id="folder-name" value={draft.name} onChange={event => setDraft({ ...draft, name: event.target.value })} />
           <FolderField id="settings-folder" label="Folder location" required value={draft.path}
-            onChange={path => setDraft({ ...draft, path })} />
+            onChange={path => setDraft({ ...draft, path, allowDeletion: path === draft.path && draft.allowDeletion })} />
           <label className="flex min-h-11 items-center gap-2">
             <input type="checkbox" className="size-4 min-h-0 shrink-0 p-0 accent-accent" checked={draft.managed}
               onChange={event => setDraft({ ...draft, managed: event.target.checked })} />
             Allow reviewed file moves and renames
+          </label>
+          <label className="flex min-h-11 items-center gap-2">
+            <input type="checkbox" className="size-4 min-h-0 shrink-0 p-0 accent-accent" checked={draft.allowDeletion}
+              disabled={busy} onChange={event => setDraft({ ...draft, allowDeletion: event.target.checked })} />
+            Allow reviewed deletion
           </label>
           {error && <p role="alert" className="error">{error}</p>}
           <ModalFooter>

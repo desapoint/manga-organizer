@@ -52,6 +52,7 @@ internal static class DatabaseMigrations
         new("0038-intake-indexed-date"),
         new("0039-library-cover-columns"),
         new("0040-jpeg-xl-page-index"),
+        new("0041-folder-deletion-permission"),
     ];
 
     public static int Apply(string dataDirectory)
