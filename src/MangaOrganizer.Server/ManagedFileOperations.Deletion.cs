@@ -1,10 +1,12 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace MangaOrganizer.Server;
 
 internal sealed record DeletionItem(string Path, long Size, bool Cover);
-internal sealed record DeletionPreview(string Revision, string RootPath, DeletionItem[] Items);
+internal sealed record DeletionPreview(string Revision, string RootPath, DeletionItem[] Items,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DeletionExclusion[]? Exclusions);
 internal sealed record DeletionResult(string Path, bool Removed, string? Error);
 
 internal sealed partial class ManagedFileOperations
@@ -14,7 +16,7 @@ internal sealed partial class ManagedFileOperations
         var selection = InspectDeletion(root, scope, ids);
         return new(DeletionRevision(selection, scope, ids), selection.RootPath,
             selection.Media.Select(file => new DeletionItem(file.RelativePath, file.Size, false))
-                .Concat(selection.Covers.Select(file => new DeletionItem(file.RelativePath, file.Size, true))).ToArray());
+                .Concat(selection.Covers.Select(file => new DeletionItem(file.RelativePath, file.Size, true))).ToArray(), selection.Exclusions);
     }
 
     public async Task<IReadOnlyList<DeletionResult>> Delete(Guid root, string scope, string[] ids, string revision, CancellationToken cancellationToken)
@@ -26,9 +28,10 @@ internal sealed partial class ManagedFileOperations
             if (DeletionRevision(selection, scope, ids) != revision)
                 throw new FileOperationException("The files or covers changed since preview. Review the selection again.");
 
+            if (selection.Media.Length == 0) throw new FileOperationException("There are no eligible files to move to trash.");
             var operations = selection.Covers.Select(cover => NewDeletionOperation(root, selection.RootPath, cover, "cover"))
                 .Concat(selection.Media.Select(file => NewDeletionOperation(root, selection.RootPath, file,
-                    scope == "import-files" ? "file" : "series"))).ToArray();
+                    scope is "library-series" or "import-series" ? "series" : "file"))).ToArray();
             foreach (var operation in operations)
             {
                 cancellationToken.ThrowIfCancellationRequested();

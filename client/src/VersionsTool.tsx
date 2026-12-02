@@ -6,8 +6,9 @@ import { DuplicateReview } from './DuplicateReview';
 import { duplicateCoverageHref, duplicateToolsHref, versionsToolsHref } from './library';
 import type { LibraryRoot, SeriesLocation } from './library';
 import { ReleaseAlternative } from './ReleaseAlternative';
-import { censorshipOptions, colorOptions, EditReleaseTags, ReleaseSelectionActions, ReleaseTagSummary, SelectReleaseCheckbox,
-  sourceTypeOptions, useReleaseSelection } from './ReleaseTagsEditor';
+import { censorshipOptions, colorOptions, EditReleaseTags, ReleaseSelectionActions, ReleaseTagSummary,
+  sourceTypeOptions } from './ReleaseTagsEditor';
+import { SelectionCheckbox, useInventorySelection } from './InventorySelection';
 import type { ReleaseTags } from './ReleaseTagsEditor';
 import { Select } from './Select';
 import { ActionLink, Button, SearchField } from './ui';
@@ -101,7 +102,7 @@ function SeriesList({ params, version, roots, onSignedOut }: Omit<ToolProps, 'on
 function ReleaseList({ params, series, version, onSignedOut, onChanged }: ToolProps & { params: URLSearchParams; series: SeriesLocation }) {
   const query = useInventoryPage<VersionFile>(`/api/versions/${series.rootId}/series/${series.seriesKey}`, version, onSignedOut, params);
   const pageIds = query.page?.items.map(file => file.fileId) ?? [];
-  const selection = useReleaseSelection(String(query.offset), pageIds);
+  const selection = useInventorySelection(String(query.offset), pageIds);
   return <>
     <ListStatus query={query} empty="No alternate releases in this series match these filters." />
     {!!query.page?.items.length && <div className="action-row"><ReleaseSelectionActions selection={selection} pageIds={pageIds}
@@ -109,7 +110,7 @@ function ReleaseList({ params, series, version, onSignedOut, onChanged }: ToolPr
     {!!query.page?.items.length && <ul aria-label="Alternate releases" role="list" className="m-0 grid list-none gap-2 p-0">
       {query.page.items.map(file => <li key={file.fileId} className="surface flex min-w-0 flex-wrap items-center justify-between gap-2 p-3">
         <div className="flex min-w-0 items-center gap-2">
-          {selection.enabled && <SelectReleaseCheckbox label={`Select ${file.relativePath}`} checked={selection.selected.has(file.fileId)}
+          {selection.enabled && <SelectionCheckbox label={`Select ${file.relativePath}`} checked={selection.selected.has(file.fileId)}
             onChange={() => selection.toggle([file.fileId])} />}
           <div className="min-w-0">
             <code className="wrap-anywhere">{file.relativePath}</code>

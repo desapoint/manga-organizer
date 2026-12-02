@@ -55,6 +55,7 @@ internal sealed partial class LibraryStore
         new("reading_progress_event", "Reading progress events", "owner_id = $owner", "content_id, update_id"),
         new("reading_progress", "Saved reading positions and file completion", "owner_id = $owner", "content_id"),
         new("chapter_completion", "Chapter reading status", "owner_id = $owner", "work_key, volume, chapter"),
+        new("volume_completion", "Volume reading status", "owner_id = $owner", "work_key, volume"),
     ];
 
     private static readonly ResetStep[] ConfigurationReset =

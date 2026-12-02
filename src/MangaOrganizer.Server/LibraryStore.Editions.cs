@@ -121,7 +121,11 @@ internal sealed partial class LibraryStore
         return ReadReleases(command);
     }
 
-    public bool SaveChapterCompletion(Guid root, string series, string volume, string chapter, Guid owner, bool completed, bool published)
+    public bool SaveChapterCompletion(Guid root, string series, string volume, string chapter, Guid owner, bool completed, bool published) =>
+        SaveChapterCompletions(root, series, [new(volume, chapter)], owner, completed, published);
+
+    public bool SaveChapterCompletions(Guid root, string series, IReadOnlyList<SeriesChapter> chapters,
+        Guid owner, bool completed, bool published)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
@@ -130,29 +134,36 @@ internal sealed partial class LibraryStore
 
         var released = ReadMetadata(command)?.TotalChapters ?? 0;
         AddWorkKey(command, root);
-        command.Parameters.AddWithValue("$volume", volume);
-        command.Parameters.AddWithValue("$chapter", chapter);
+        command.Parameters.AddWithValue("$chapters", JsonSerializer.Serialize(chapters));
         command.Parameters.AddWithValue("$owner", owner);
         command.Parameters.AddWithValue("$completed", completed);
         command.Parameters.AddWithValue("$released", released);
         command.CommandText = "WITH covered AS (" + ScopedGroupCoverage(published) + "), verified AS (" + VerifiedChapterLabels + """
-
-            )
-            INSERT INTO chapter_completion(owner_id, work_key, volume, chapter, completed)
-            SELECT $owner, $work, $volume, $chapter, $completed
-            WHERE EXISTS(SELECT 1 FROM covered WHERE volume = $volume AND chapter = $chapter)
-                OR EXISTS(SELECT 1 FROM verified WHERE volume = $volume AND chapter = $chapter)
-                OR ($volume = '' AND CAST($chapter AS INTEGER) BETWEEN 1 AND $released
-                    AND CAST(CAST($chapter AS INTEGER) AS TEXT) = $chapter
-                    AND NOT EXISTS(SELECT 1 FROM covered WHERE chapter = $chapter)
-                    AND NOT EXISTS(SELECT 1 FROM verified WHERE chapter = $chapter))
-            ON CONFLICT(owner_id, work_key, volume, chapter) DO UPDATE SET completed = excluded.completed;
-            """;
-        var changed = command.ExecuteNonQuery() == 1;
-        if (changed) RecordChapterIdentities(database, command, GroupWorkKeys);
-        if (changed && FindChapterMapping(command) is { } canonical)
+        ), targets AS (
+            SELECT COALESCE(value ->> '$.Volume', '') AS volume, value ->> '$.Chapter' AS chapter FROM json_each($chapters)
+        )
+        INSERT INTO chapter_completion(owner_id, work_key, volume, chapter, completed)
+        SELECT $owner, $work, target.volume, target.chapter, $completed FROM targets target
+        WHERE EXISTS(SELECT 1 FROM covered c WHERE c.volume = target.volume AND c.chapter = target.chapter)
+            OR EXISTS(SELECT 1 FROM verified v WHERE v.volume = target.volume AND v.chapter = target.chapter)
+            OR (target.volume = '' AND CAST(target.chapter AS INTEGER) BETWEEN 1 AND $released
+                AND CAST(CAST(target.chapter AS INTEGER) AS TEXT) = target.chapter
+                AND NOT EXISTS(SELECT 1 FROM covered c WHERE c.chapter = target.chapter)
+                AND NOT EXISTS(SELECT 1 FROM verified v WHERE v.chapter = target.chapter))
+        ON CONFLICT(owner_id, work_key, volume, chapter) DO UPDATE SET completed = excluded.completed;
+        """;
+        if (command.ExecuteNonQuery() != chapters.Count) return false;
+        RecordChapterIdentities(database, command, GroupWorkKeys);
+        var targetVolume = command.Parameters.Add("$volume", SqliteType.Text);
+        var targetChapter = command.Parameters.Add("$chapter", SqliteType.Text);
+        var canonicalId = command.Parameters.Add("$canonical", SqliteType.Text);
+        canonicalId.Value = DBNull.Value;
+        foreach (var chapter in chapters)
         {
-            command.Parameters.AddWithValue("$canonical", canonical);
+            targetVolume.Value = chapter.Volume ?? "";
+            targetChapter.Value = chapter.Chapter;
+            if (FindChapterMapping(command) is not { } canonical) continue;
+            canonicalId.Value = canonical;
             command.CommandText = """
                 INSERT INTO chapter_completion(owner_id, work_key, volume, chapter, completed)
                 SELECT $owner, chapter.work_key, chapter.volume, chapter.label, $completed
@@ -166,7 +177,7 @@ internal sealed partial class LibraryStore
             command.ExecuteNonQuery();
         }
         transaction.Commit();
-        return changed;
+        return true;
     }
 
     public bool SavePreferredChapterRelease(Guid root, string series, string volume, string chapter, Guid owner, string? contentId, bool published)
@@ -303,7 +314,7 @@ internal sealed partial class LibraryStore
         using var database = fullVolume is null ? OpenDatabase() : OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, series, published);
-        if (!GroupExists(command, published)) return false;
+        if (!GroupExists(command, published) || GroupHasActiveDeletion(command)) return false;
 
         AddWorkKey(command, root);
         command.Parameters.AddWithValue("$volume", volume);

@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record DeletionRequest(string? Scope, string?[]? Ids, string? Revision = null);
+internal sealed record DeletionRequest(string? Scope, string?[]? Ids, string? Revision = null, string? SeriesKey = null);
 
 internal static class DeletionEndpoints
 {
@@ -44,6 +44,30 @@ internal static class DeletionEndpoints
     private static bool TrySelection(DeletionRequest request, out string[] ids)
     {
         ids = [];
+        if (request.Scope is "library-volumes" or "library-chapters")
+        {
+            if (request.SeriesKey is not { } series || !LibraryEndpoints.IsSeriesKey(series)
+                || request.Ids is not { Length: >= 1 and <= 5000 } labels) return false;
+            var normalized = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var label in labels)
+            {
+                if (label is null) return false;
+                if (request.Scope == "library-volumes")
+                {
+                    if (!BookNumbers.IsNumber(label)) return false;
+                    normalized.Add(BookNumbers.Canonical(label));
+                }
+                else
+                {
+                    var parts = label.Split(':', 2);
+                    if (parts.Length != 2 || parts[0].Length != 0 && !BookNumbers.IsNumber(parts[0]) ||
+                        !BookNumbers.IsChapter(parts[1])) return false;
+                    normalized.Add((parts[0].Length == 0 ? "" : BookNumbers.Canonical(parts[0])) + ":" + BookNumbers.ChapterLabel(parts[1]));
+                }
+            }
+            ids = [series.ToLowerInvariant(), .. normalized.Order(StringComparer.Ordinal)];
+            return true;
+        }
         if (request.Scope is not ("library-series" or "import-series" or "import-files") ||
             request.Ids is not { Length: >= 1 and <= 5000 } submitted || request.Scope == "library-series" && submitted.Length != 1)
             return false;
