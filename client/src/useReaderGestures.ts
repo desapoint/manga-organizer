@@ -83,7 +83,7 @@ export function useReaderGestures(view: string | null) {
     }
 
     function wheel(event: WheelEvent) {
-      if (!event.deltaY) return;
+      if (!event.ctrlKey || !event.deltaY) return;
       event.preventDefault();
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? port!.clientHeight : 1;
       queueZoom(-event.deltaY * unit * 0.002, { x: event.clientX, y: event.clientY });
