@@ -1,5 +1,6 @@
 import { Check, Eye, Hourglass, LayoutGrid } from 'lucide-react';
 import { useEffect, useEffectEvent, useId, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { getCsrfToken } from './api';
 import { useToast } from './Toast';
 import { RangeSlider } from './ui';
@@ -102,24 +103,29 @@ export function CoverReadingBadge({ status }: { status?: CoverReading['status'] 
   </span>;
 }
 
-export function CoverReadingOverlay({ reading }: { reading: CoverReading }) {
+export function LibraryCoverFrame({ children, reading }: { children: ReactNode; reading?: CoverReading }) {
   const [hoverX, setHoverX] = useState<number | null>(null);
-  const unit = reading.total === 1 ? reading.unit?.slice(0, -1) : reading.unit;
-  const count = `${reading.read}/${reading.total} ${unit}`;
-  return <>
-    <CoverReadingBadge status={reading.status} />
-    {!!reading.unit && reading.total > 0 && <div role="progressbar" aria-label="Reading progress"
-      aria-valuemin={0} aria-valuemax={reading.total} aria-valuenow={reading.read} aria-valuetext={count}
-      className="absolute inset-x-0 bottom-0 h-[5px] bg-black/65"
-      onPointerMove={event => {
-        if (event.pointerType !== 'touch') setHoverX(event.clientX - event.currentTarget.getBoundingClientRect().left);
-      }}
-      onPointerLeave={() => setHoverX(null)}>
-      <span className="block h-full max-w-full bg-accent" style={{ width: `${reading.read / reading.total * 100}%` }} />
-      {hoverX !== null && <span role="tooltip" className="pointer-events-none absolute bottom-full z-10 mb-1 -translate-x-1/2
-        whitespace-nowrap rounded-md border border-line bg-panel px-2 py-1 text-xs tabular-nums text-ink shadow-md" style={{ left: hoverX }}>
-        {count}
-      </span>}
-    </div>}
-  </>;
+  const showProgress = !!reading?.unit && reading.total > 0;
+  const unit = reading?.total === 1 ? reading.unit?.slice(0, -1) : reading?.unit;
+  const count = showProgress ? `${reading.read}/${reading.total} ${unit}` : '';
+  return <div className="relative [--cover-progress-height:5px]">
+    <div className="relative overflow-hidden rounded-lg">
+      {children}
+      <CoverReadingBadge status={reading?.status} />
+      {showProgress && <div role="progressbar" aria-label="Reading progress"
+        aria-valuemin={0} aria-valuemax={reading.total} aria-valuenow={reading.read} aria-valuetext={count}
+        className="absolute inset-x-0 bottom-0 h-(--cover-progress-height) bg-black/65"
+        onPointerMove={event => {
+          if (event.pointerType !== 'touch') setHoverX(event.clientX - event.currentTarget.getBoundingClientRect().left);
+        }}
+        onPointerLeave={() => setHoverX(null)}>
+        <span className="block h-full max-w-full bg-accent" style={{ width: `${reading.read / reading.total * 100}%` }} />
+      </div>}
+    </div>
+    {showProgress && hoverX !== null && <span role="tooltip"
+      className="pointer-events-none absolute bottom-(--cover-progress-height) z-10 mb-1 -translate-x-1/2 whitespace-nowrap
+        rounded-md border border-line bg-panel px-2 py-1 text-xs tabular-nums text-ink shadow-md" style={{ left: hoverX }}>
+      {count}
+    </span>}
+  </div>;
 }
