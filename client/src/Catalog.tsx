@@ -111,7 +111,8 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
     return <SeriesPage key={`${location.rootId}/${location.seriesKey}:${intakePreview}:${!!linkedKey}`} {...location} onSignedOut={onSignedOut}
       intakePreview={intakePreview} openFiles={!!linkedKey}
       version={`${inventoryVersion}:${refresh}`} coverVersion={`${seriesRoot?.lastScannedAt ?? ''}:${refresh}`}
-      rootPath={seriesRoot?.path} onInventoryChanged={() => setRefresh(value => value + 1)} />;
+      rootPath={seriesRoot?.path} allowDeletion={seriesRoot?.allowDeletion}
+      onInventoryChanged={() => setRefresh(value => value + 1)} />;
   }
 
   if (tools) return <ToolsHub route={tools} roots={roots} version={`${inventoryVersion}:${refresh}`} onSignedOut={onSignedOut}
@@ -179,7 +180,7 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
           <CatalogInventory key={`${view}:${selected.id}:${intakeSeries?.seriesKey ?? ''}`} rootId={selected.id}
             focusSeriesKey={intakeSeries?.seriesKey} version={`${inventoryVersion}:${refresh}`}
             onSignedOut={onSignedOut} scanComplete={selected.lastScannedAt !== null} intake={view === 'import'} rootPath={selected.path}
-            hasCovers={selected.hasCovers} coverVersion={`${selected.lastScannedAt ?? ''}:${refresh}`}
+            hasCovers={selected.hasCovers} coverVersion={`${selected.lastScannedAt ?? ''}:${refresh}`} allowDeletion={selected.allowDeletion}
             managedFolders={selected.managed && view === 'import' ? [selected] : []}
             intakeDestinations={view === 'import' && roots ? availableIntakeDestinations(selected, roots) : undefined}
             onQuickScan={view === 'import' && !scanPending && !scanActive && !paused ? () => void scanRequest('quick') : undefined}

@@ -4,6 +4,8 @@ internal sealed record LibraryFileFact(string RelativePath, string Extension, lo
 
 internal static class LibraryScanner
 {
+    internal static bool IsMediaExtension(string extension) => Extensions.Contains(extension);
+
     private static readonly HashSet<string> Extensions = new(StringComparer.OrdinalIgnoreCase)
     {
         ".cbz", ".cbr", ".cb7", ".zip", ".rar", ".7z", ".pdf", ".epub",
@@ -102,7 +104,7 @@ internal static class LibraryScanner
                 {
                     Visit(child);
                 }
-                else if (entry is FileInfo file && Extensions.Contains(file.Extension))
+                else if (entry is FileInfo file && IsMediaExtension(file.Extension))
                 {
                     var relativePath = Path.GetRelativePath(path, file.FullName).Replace(Path.DirectorySeparatorChar, '/');
                     var size = file.Length;

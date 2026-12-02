@@ -1,7 +1,7 @@
 import {
   ArrowDown, ArrowDownAZ, ArrowDownWideNarrow, ArrowDownZA, ArrowLeft, ArrowUp, ArrowUpNarrowWide, BookOpen, ChevronLeft,
   ChevronRight, ChevronsLeft, ChevronsRight, Copy, Folders, Group, ImagePlus, Info, Library, ListChecks, ListMinus,
-  ListOrdered, ListPlus, ListTree, ListX, Pencil, RefreshCw, Search, Split, X,
+  ListOrdered, ListPlus, ListTree, ListX, Pencil, RefreshCw, Search, Split, Trash2, X,
 } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -14,6 +14,7 @@ import { ChapterMappingDialog } from './ChapterMappingEditor';
 import { CatalogFilters, catalogFilterQuery, defaultCatalogFilters, filterCounts, readingOptions } from './CatalogFilters';
 import type { CatalogFilterValues, ReadingStatus } from './CatalogFilters';
 import { CollectionForm, SeriesCollectionMembership, useTagNames } from './CollectionControls';
+import { DeleteSelectionAction, DeleteSelectionDialog } from './DeleteSelection';
 import { FileAssociationEditor } from './FileAssociationEditor';
 import { FileMove } from './FileOperations';
 import { IntakeGroupingDialog } from './IntakeGrouping';
@@ -71,7 +72,7 @@ export type Series = { rootId: string; key: string; title: string; fileCount: nu
   lookupTitle?: string; reviewFiles?: ReviewedFile[]; readingProgress?: CoverReading };
 type Page<T> = { total: number; items: T[]; lookupQueued?: boolean };
 type InventoryProps = { rootId: string; version: string; onSignedOut: () => void };
-type FileManagement = { onDataChanged: () => void; managedFolders: LibraryRoot[]; intakeDestinations?: LibraryRoot[];
+type FileManagement = { onDataChanged: () => void; managedFolders: LibraryRoot[]; intakeDestinations?: LibraryRoot[]; allowDeletion?: boolean;
   intakeRootPath?: string;
   onQuickScan?: () => void; onMoved: (intakeTransfer?: boolean) => void };
 type InventoryActions = InventoryProps & FileManagement;
@@ -410,6 +411,9 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
           </>}
           {transferTarget && <Button variant="secondary" onClick={() => setMove('transfer')}>Transfer to library</Button>}
           {!!management?.managedFolders.length && <Button variant="ghost" onClick={() => setMove('organize')}>Move or rename</Button>}
+          {intake && management?.allowDeletion && <DeleteSelectionAction rootId={rootId}
+            title="Delete file" selection={{ scope: 'import-files', ids: [file.id] }} onSignedOut={onSignedOut}
+            onChanged={() => finish(management.onDataChanged)} />}
         </div>
         {showCoverage && coverageUrl && saveCoverage && <Modal title={coverageLabel} onClose={() => setShowCoverage(false)}>
           <p className="m-0 mb-3 text-sm"><code>{file.relativePath}</code></p>
@@ -514,6 +518,9 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
     {!stickyFileActions && editedStatus}
   </> : <>
     {tagActions}
+    {persistent && management?.allowDeletion && <DeleteSelectionAction rootId={rootId}
+      title="Delete selected files" selection={{ scope: 'import-files', ids: [...selection.selected] }}
+      onSignedOut={onSignedOut} onChanged={() => { selection.stop(); management.onDataChanged(); }} />}
     {onInspect && !!management?.intakeDestinations?.length && <BatchOrganizer source={{ id: rootId }} targets={management.intakeDestinations}
       selectedIds={[...selection.selected]} intakeTransfer version={version} onSignedOut={onSignedOut}
       onChanged={() => { selection.stop(); management.onDataChanged(); }} />}
@@ -648,7 +655,12 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
         <FileInventory {...inventory} seriesKey={series.key} onInspect={onInspect} management={inventory} catalogView={catalogView}
           importGroupSize={series.fileCount} seriesToolbar={actions => <SeriesInfo {...draft} rootId={inventory.rootId} seriesKey={series.key}
             title={series.title} lookupTitle={series.lookupTitle} version={inventory.version} onChange={inventory.onDataChanged} onSignedOut={inventory.onSignedOut}
-            suggestion={series.aniList?.revision ? selectedMatch : undefined} reviewFiles={series.reviewFiles} actions={actions} />} />
+            suggestion={series.aniList?.revision ? selectedMatch : undefined} reviewFiles={series.reviewFiles} actions={<>
+              {actions}
+              {inventory.allowDeletion && <DeleteSelectionAction rootId={inventory.rootId}
+                title="Delete this series" selection={{ scope: 'import-series', ids: [series.key] }}
+                onSignedOut={inventory.onSignedOut} onChanged={inventory.onDataChanged} />}
+            </>} />} />
       </>}
     </div>
   </li>;
@@ -712,12 +724,12 @@ function CollectionTotal({ label, value, total }: { label: string; value: number
   </div>;
 }
 
-export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChanged, intakePreview, openFiles, ...inventory }: InventoryProps & {
-  seriesKey: string; coverVersion: string; rootPath?: string; onInventoryChanged: () => void; intakePreview?: boolean; openFiles?: boolean;
+export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChanged, intakePreview, openFiles, allowDeletion, ...inventory }: InventoryProps & {
+  seriesKey: string; coverVersion: string; rootPath?: string; onInventoryChanged: () => void; intakePreview?: boolean; openFiles?: boolean; allowDeletion?: boolean;
 }) {
   const [revision, setRevision] = useState(0);
   const [refreshingProgress, setRefreshingProgress] = useState(false);
-  const [dialog, setDialog] = useState<'info' | 'cover' | 'cover-editor' | 'metadata' | 'anilist' | 'chapter-mappings' | null>(null);
+  const [dialog, setDialog] = useState<'info' | 'cover' | 'cover-editor' | 'metadata' | 'anilist' | 'chapter-mappings' | 'delete' | null>(null);
   const [selectedView, setView] = useState<SeriesView | null>(openFiles ? 'files' : null);
   const [volume, setVolume] = useState<string | null>(null);
   const catalog = { ...inventory, version: `${inventory.version}:${revision}` };
@@ -793,6 +805,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
               { label: 'Chapter mappings', icon: ListTree, onSelect: () => setDialog('chapter-mappings') },
               { label: 'Review duplicates in Tools', icon: Copy, href: duplicateCoverageHref({ rootId, seriesKey }) },
               { label: 'Compare folders in Tools', icon: Folders, href: duplicateFoldersHref({ rootId, seriesKey }) },
+              ...(allowDeletion ? [{ label: 'Delete series', icon: Trash2, onSelect: () => setDialog('delete') }] : []),
             ]} />
           </div>}
           {reading?.pageIndex != null && <p className="m-0 text-sm text-muted wrap-anywhere">
@@ -852,6 +865,12 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
       {dialog === 'metadata' && <MetadataDraftDialog {...editor} metadata={metadata} onClose={() => setDialog(null)} />}
       {dialog === 'anilist' && <AniListSearchDialog {...editor} onClose={() => setDialog(null)} />}
       {dialog === 'chapter-mappings' && <ChapterMappingDialog {...editor} version={version} onClose={() => setDialog(null)} />}
+      {dialog === 'delete' && <DeleteSelectionDialog rootId={rootId} title="Delete series" onSignedOut={onSignedOut}
+        selection={{ scope: published ? 'library-series' : 'import-series', ids: [seriesKey] }}
+        onClose={() => setDialog(null)} onChanged={allRemoved => {
+          onDataChanged();
+          if (allRemoved) window.location.hash = published ? '#library' : '#intake';
+        }} />}
     </section>
   );
 }
@@ -954,6 +973,9 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
         <IntakeCoverActions series={selected} active={batchAction === 'link' ? null : batchAction}
           disabled={batchBusy} onChangeActive={setBatchAction} onCoverDraftChange={setCoverDraft}
           onSignedOut={onSignedOut} onSaved={inventory.onDataChanged} />
+        {inventory.allowDeletion && <DeleteSelectionAction rootId={rootId}
+          title="Delete selected series" selection={{ scope: 'import-series', ids: selected.map(item => item.key) }}
+          disabled={batchBusy} onSignedOut={onSignedOut} onChanged={() => { selection.stop(); inventory.onDataChanged(); }} />}
       </StickyActionBar>}
       {grouping && <IntakeGroupingDialog rootId={rootId} series={grouping}
         pendingTargets={grouping.filter(item => selectedMatch(item))} onSignedOut={onSignedOut}
@@ -1048,11 +1070,11 @@ function IntakeDetails({ item, rootId, rootPath, version, onSignedOut, onClose }
   );
 }
 
-export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, coverVersion, managedFolders, intakeDestinations, onInventoryChanged,
+export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, coverVersion, managedFolders, intakeDestinations, onInventoryChanged, allowDeletion,
   focusSeriesKey, onQuickScan, ...inventory }:
   InventoryProps & { scanComplete: boolean; intake: boolean; rootPath: string; hasCovers: boolean; coverVersion: string;
     managedFolders: LibraryRoot[]; intakeDestinations?: LibraryRoot[]; onInventoryChanged: () => void; focusSeriesKey?: string;
-    onQuickScan?: () => void }) {
+    onQuickScan?: () => void; allowDeletion?: boolean }) {
   const [selectedView, setView] = useState<InventoryView | null>(null);
   const [intakeView, setIntakeView] = useState<typeof intakeViews[number]['value']>('pending');
   const [item, setItem] = useState<Inspection | null>(null);
@@ -1070,7 +1092,7 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
   const activeFilters = filterCounts(filters);
   const [catalogRevision, setCatalogRevision] = useState(0);
   const notify = useToast();
-  const catalog = { ...inventory, version: `${inventory.version}:${catalogRevision}`, managedFolders, intakeDestinations,
+  const catalog = { ...inventory, version: `${inventory.version}:${catalogRevision}`, managedFolders, intakeDestinations, allowDeletion,
     intakeRootPath: intake ? rootPath : undefined, onQuickScan,
     onDataChanged: () => {
       setCatalogRevision(value => value + 1);
