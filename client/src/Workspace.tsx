@@ -167,11 +167,11 @@ function SettingsDetails({ appearance, onAppearanceChange, serverId, onSignedOut
   );
 }
 
-export function Workspace({ location, serverId, signingOut, error, onSignOut, onSignedOut, appearance, onAppearanceChange }: {
+export function Workspace({ location, serverId, signingOut, serverUnavailable, onSignOut, onSignedOut, appearance, onAppearanceChange }: {
   location: string;
   serverId: string;
   signingOut: boolean;
-  error: string;
+  serverUnavailable: boolean;
   onSignOut: () => void;
   onSignedOut: () => void;
   appearance: Appearance;
@@ -235,9 +235,8 @@ export function Workspace({ location, serverId, signingOut, error, onSignOut, on
       </aside>
       <main className="min-w-0 px-[clamp(1rem,3vw,3rem)] pt-[clamp(1.5rem,4vw,3rem)]
         pb-[calc(6rem+env(safe-area-inset-bottom))] wrap-anywhere desktop:pb-10">
-        {error && <p role="alert" className="error">{error}</p>}
         <Catalog view={view.id} title={view.title} section={view.section} onSignedOut={onSignedOut} series={series}
-          intakeSeries={intakeSeries} tools={tools}>
+          intakeSeries={intakeSeries} tools={tools} serverUnavailable={serverUnavailable}>
           {view.id === 'settings' && <SettingsDetails appearance={appearance} onAppearanceChange={onAppearanceChange} serverId={serverId} onSignedOut={onSignedOut} />}
         </Catalog>
       </main>

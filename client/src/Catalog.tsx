@@ -12,23 +12,25 @@ import { Overview } from './Overview';
 import { ScanFolderInfo, ScanStatus } from './ScanStatus';
 import { Select } from './Select';
 import { ToolsHub } from './ToolsHub';
-import { useToast } from './Toast';
+import { usePersistentToast, useToast } from './Toast';
 import { ActionLink, Button, PageHeader, SectionHeader } from './ui';
 import { navigate } from './navigation';
 
 export type CatalogView = FolderRole | 'settings' | 'overview' | 'collections' | 'tools';
 
-export function Catalog({ view, title, section, onSignedOut, series, intakeSeries, tools, children }: {
+export function Catalog({ view, title, section, onSignedOut, series, intakeSeries, tools, serverUnavailable, children }: {
   view: CatalogView; title: string; section: string; onSignedOut: () => void; series?: (SeriesLocation & { linked?: boolean }) | null;
-  intakeSeries?: SeriesLocation | null; tools: ReturnType<typeof toolsLocation>; children?: ReactNode;
+  intakeSeries?: SeriesLocation | null; tools: ReturnType<typeof toolsLocation>; serverUnavailable: boolean; children?: ReactNode;
 }) {
   const [roots, setRoots] = useState<LibraryRoot[] | null>(null);
   const [selectedId, setSelectedId] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [scanPending, setScanPending] = useState(false);
-  const [rootsError, setRootsError] = useState('');
+  const [rootsStatus, setRootsStatus] = useState<'ready' | 'failed' | 'paused-failure'>();
   const [linkedResult, setLinkedResult] = useState<{ key: string; series: SeriesLocation | null; error?: boolean } | null>(null);
   const notify = useToast();
+  usePersistentToast('library-folders', 'error', rootsStatus === 'ready' ? null : rootsStatus && 'Could not load library folders. Retrying…',
+    rootsStatus === 'failed' && !serverUnavailable);
 
   const catalogView = view === 'library' || view === 'import';
   const visibleRoots = catalogView ? roots?.filter(root => root.kind === view || root.kind === 'both') : [];
@@ -54,22 +56,27 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
   }, [linkedKey, refresh, onSignedOut]);
 
   useEffect(() => {
+    if (serverUnavailable) {
+      setRootsStatus(current => current === 'failed' ? 'paused-failure' : current);
+      return;
+    }
     const request = new AbortController();
     let timer: number | undefined;
 
     async function loadRoots() {
       try {
-        const response = await fetch(ROOTS_URL, { signal: request.signal });
+        const response = await fetch(ROOTS_URL, { cache: 'no-store', signal: request.signal });
+        if (request.signal.aborted) return;
         if (response.status === 401) return onSignedOut();
         if (!response.ok) throw new Error();
         const available = await response.json() as LibraryRoot[];
         if (request.signal.aborted) return;
         setRoots(available);
-        setRootsError('');
+        setRootsStatus('ready');
         timer = window.setTimeout(loadRoots, available.some(scanIsActive) ? 500 : available.some(hasPendingScanLookups) ? 1500 : 4500);
       } catch {
         if (request.signal.aborted) return;
-        setRootsError('Could not load library folders. Retrying…');
+        setRootsStatus('failed');
         timer = window.setTimeout(loadRoots, 4500);
       }
     }
@@ -79,7 +86,7 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
       request.abort();
       window.clearTimeout(timer);
     };
-  }, [refresh, onSignedOut]);
+  }, [refresh, onSignedOut, serverUnavailable]);
 
   async function scanRequest(action: 'quick' | 'full' | 'pause' | 'resume' | 'stop') {
     if (!rootId) return;
@@ -126,8 +133,7 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
   return (
     <section className="workspace-page" aria-labelledby="catalog-heading">
       <PageHeader id="catalog-heading" section={section} title={title} />
-      {rootsError && <p role="alert" className="error">{rootsError}</p>}
-      {!roots && !rootsError && <p role="status">Loading library folders…</p>}
+      {!roots && !rootsStatus && !serverUnavailable && <p role="status">Loading library folders…</p>}
       {roots && intakeSeries && !selected && <div className="action-row">
         <p className="m-0">This Import folder is unavailable.</p><ActionLink variant="secondary" href="/intake">Back to Import</ActionLink>
       </div>}

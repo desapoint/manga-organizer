@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useState } from 'react';
 import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useAppearance } from './appearance';
@@ -8,7 +8,7 @@ import { PageSizeProvider } from './PageSize';
 import { Workspace } from './Workspace';
 import { FirstRunSetup } from './FirstRunSetup';
 import type { SetupStatus } from './FirstRunSetup';
-import { ToastProvider } from './Toast';
+import { ToastProvider, usePersistentToast, useToast } from './Toast';
 import { ContainerUpdateNotice } from './SoftwareUpdates';
 import { AuthLayout, Button, PageHeader } from './ui';
 import './styles.css';
@@ -17,9 +17,11 @@ type Server = { id: string };
 type Connection = 'checking' | 'signed-out' | 'unavailable' | Server | SetupStatus;
 
 async function loadServer(signal?: AbortSignal): Promise<Connection> {
-  const response = await fetch('/api/server', { signal });
+  const response = await fetch('/api/server', { cache: 'no-store', signal });
+  signal?.throwIfAborted();
   if (response.status === 401) {
-    const setup = await fetch('/api/setup', { signal });
+    const setup = await fetch('/api/setup', { cache: 'no-store', signal });
+    signal?.throwIfAborted();
     if (setup.status === 404) {
       leaveSetup();
       return 'signed-out';
@@ -50,17 +52,61 @@ function App() {
   const location = useWebLocation();
   const { appearance, setAppearance } = useAppearance();
   const [connection, setConnection] = useState<Connection>('checking');
+  const [serverUnavailable, setServerUnavailable] = useState<boolean>();
+  const [connectionAttempt, setConnectionAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const notify = useToast();
   const returnToSignIn = useCallback(() => setConnection('signed-out'), []);
+  usePersistentToast('server-connection', 'error', serverUnavailable === false ? null : serverUnavailable && 'Could not reach the server. Retrying…');
+
+  const probeServer = useEffectEvent(async (signal: AbortSignal) => {
+    if (connection === 'checking' || connection === 'unavailable') {
+      const next = await loadServer(signal);
+      if (signal.aborted || next === 'unavailable') return false;
+      setConnection(next);
+      return true;
+    }
+
+    // An expired session still means the server is reachable. The active view handles sign-in.
+    const response = await fetch('/api/server', { cache: 'no-store', signal });
+    return response.status === 401 || (response.ok && typeof (await response.json() as Partial<Server> | null)?.id === 'string');
+  });
 
   useEffect(() => {
     const request = new AbortController();
-    loadServer(request.signal).then(setConnection, () => {
-      if (!request.signal.aborted) setConnection('unavailable');
-    });
-    return () => request.abort();
-  }, []);
+    let timer: number | undefined;
+    let checking = false;
+
+    async function checkConnection() {
+      if (checking || request.signal.aborted) return;
+      checking = true;
+      window.clearTimeout(timer);
+      const signal = AbortSignal.any([request.signal, AbortSignal.timeout(5_000)]);
+      const reachable = await probeServer(signal).catch(() => false);
+      if (request.signal.aborted) return;
+      setServerUnavailable(!reachable);
+      if (!reachable) setConnection(current => current === 'checking' ? 'unavailable' : current);
+      checking = false;
+      timer = window.setTimeout(checkConnection, reachable ? 5_000 : 2_000);
+    }
+
+    function checkVisibleTab() {
+      if (document.visibilityState === 'visible') void checkConnection();
+    }
+
+    void checkConnection();
+    window.addEventListener('offline', checkConnection);
+    window.addEventListener('online', checkConnection);
+    document.addEventListener('visibilitychange', checkVisibleTab);
+    return () => {
+      request.abort();
+      window.clearTimeout(timer);
+      window.removeEventListener('offline', checkConnection);
+      window.removeEventListener('online', checkConnection);
+      document.removeEventListener('visibilitychange', checkVisibleTab);
+    };
+  }, [connectionAttempt]);
 
   async function signIn(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -80,8 +126,9 @@ function App() {
         form.reset();
         setConnection(await loadServer());
       }
-    } catch {
-      setError('Could not reach the server. Try again.');
+    } catch (cause) {
+      if (!(cause instanceof TypeError)) setError('The server could not sign you in. Try again.');
+      setConnectionAttempt(current => current + 1);
     } finally {
       setBusy(false);
     }
@@ -95,10 +142,11 @@ function App() {
       if (response.ok || response.status === 401) {
         setConnection('signed-out');
       } else {
-        setError('The server could not sign you out. Try again.');
+        notify('error', 'The server could not sign you out. Try again.');
       }
-    } catch {
-      setError('Could not reach the server. Try again.');
+    } catch (cause) {
+      if (!(cause instanceof TypeError)) notify('error', 'Could not sign out. Try again.');
+      setConnectionAttempt(current => current + 1);
     } finally {
       setBusy(false);
     }
@@ -115,7 +163,7 @@ function App() {
   if (typeof connection === 'object') {
     return <PageSizeProvider onSignedOut={returnToSignIn}>
       <ContainerUpdateNotice />
-      <Workspace location={location} serverId={connection.id} signingOut={busy} error={error}
+      <Workspace location={location} serverId={connection.id} signingOut={busy} serverUnavailable={serverUnavailable === true}
         onSignOut={signOut} onSignedOut={returnToSignIn} appearance={appearance} onAppearanceChange={setAppearance} />
     </PageSizeProvider>;
   }
@@ -125,12 +173,7 @@ function App() {
       <section className="surface auth-panel" aria-labelledby="server-heading">
         <PageHeader id="server-heading" section="Server access" title="Primary server" />
         {connection === 'checking' && <p role="status">Checking connection…</p>}
-        {connection === 'unavailable' && (
-          <>
-            <p role="alert">The server is unavailable.</p>
-            <Button onClick={() => window.location.reload()}>Try again</Button>
-          </>
-        )}
+        {connection === 'unavailable' && <Button onClick={() => setConnectionAttempt(current => current + 1)}>Try again</Button>}
         {connection === 'signed-out' && (
           <form className="mt-4" onSubmit={signIn}>
             <label htmlFor="password">Owner password</label>
