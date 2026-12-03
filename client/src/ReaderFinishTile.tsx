@@ -1,4 +1,5 @@
 import { ArrowLeft, ArrowRight, BookOpen, Check, Flag, TriangleAlert } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { Button } from './ui';
 
 type Continuation = { contentId: string; fileId: string; rootId: string; seriesKey: string;
@@ -6,6 +7,12 @@ type Continuation = { contentId: string; fileId: string; rootId: string; seriesK
 type Range = { first: number; last: number };
 export type ReaderEnding = { next: Continuation | null; gap: boolean;
   missingChapters: Range[]; missingVolumes: Range[]; coverageUnknown: boolean };
+
+export function ReaderFinishFrame({ children, className }: { children: ReactNode; className: string }) {
+  return <div data-reader-finish-frame className={`grid items-center-safe justify-items-center overflow-y-auto p-4 ${className}`}>
+    {children}
+  </div>;
+}
 
 function missingLabel(ranges: Range[], unit: string) {
   if (!ranges.length) return null;

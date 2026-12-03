@@ -14,14 +14,19 @@ function axisAnchor(pointer: number | undefined, viewportStart: number, viewport
   };
 }
 
-export function useReaderGestures(view: string | null, horizontalScroll: boolean, rtl: boolean) {
+export function useReaderGestures(view: string | null, horizontalScroll: boolean, rtl: boolean, zoomEnabled: boolean) {
   const viewport = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(100);
   const requestedZoom = useRef(100);
+  const zoomAllowed = useRef(zoomEnabled);
   const anchor = useRef<{ viewport: HTMLDivElement; x: AxisAnchor; y: AxisAnchor } | null>(null);
   const drag = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
   const suppressClick = useRef(false);
+
+  useLayoutEffect(() => {
+    zoomAllowed.current = zoomEnabled;
+  }, [zoomEnabled]);
 
   const resetZoom = useCallback((value: number) => {
     anchor.current = null;
@@ -30,6 +35,7 @@ export function useReaderGestures(view: string | null, horizontalScroll: boolean
   }, []);
 
   const changeZoom = useCallback((value: number, point?: Point) => {
+    if (!zoomAllowed.current) return;
     const next = Math.max(50, Math.min(300, value));
     if (Number.isNaN(next) || next === requestedZoom.current) return;
     requestedZoom.current = next;
@@ -87,8 +93,10 @@ export function useReaderGestures(view: string | null, horizontalScroll: boolean
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? port!.clientHeight : 1;
       if (event.ctrlKey) {
         event.preventDefault();
-        queueZoom(-event.deltaY * unit * 0.002, { x: event.clientX, y: event.clientY });
+        if (zoomAllowed.current) queueZoom(-event.deltaY * unit * 0.002, { x: event.clientX, y: event.clientY });
       } else if (horizontalScroll && !event.deltaX && !event.shiftKey && port!.scrollHeight <= port!.clientHeight) {
+        const finish = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-reader-finish-frame]') : null;
+        if (finish && (event.deltaY < 0 ? finish.scrollTop > 0 : finish.scrollTop + finish.clientHeight < finish.scrollHeight)) return;
         event.preventDefault();
         port!.scrollLeft += (rtl ? -1 : 1) * event.deltaY * unit;
       }
@@ -104,7 +112,7 @@ export function useReaderGestures(view: string | null, horizontalScroll: boolean
       if (event.cancelable) event.preventDefault();
       suppressClick.current = true;
       const distance = Math.hypot(first.clientX - second.clientX, first.clientY - second.clientY);
-      if (distance && pinchDistance) {
+      if (zoomAllowed.current && distance && pinchDistance) {
         queueZoom(Math.log(distance / pinchDistance), {
           x: (first.clientX + second.clientX) / 2,
           y: (first.clientY + second.clientY) / 2,
@@ -132,7 +140,7 @@ export function useReaderGestures(view: string | null, horizontalScroll: boolean
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
     if (event.isPrimary) suppressClick.current = false;
     if (event.pointerType !== 'mouse' || event.button !== 0) return;
-    if (event.target instanceof Element && event.target.closest('button, a, input, textarea, select, [contenteditable]')) return;
+    if (event.target instanceof Element && event.target.closest('button, a, input, textarea, select, [contenteditable], [data-reader-finish-frame]')) return;
     const port = event.currentTarget;
     const { left, top } = port.getBoundingClientRect();
     const x = event.clientX - left - port.clientLeft;

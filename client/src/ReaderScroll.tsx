@@ -1,5 +1,6 @@
 import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode, RefObject } from 'react';
+import { ReaderFinishFrame } from './ReaderFinishTile';
 import { initialReadingWidth } from './ReaderPreferences';
 import type { ReaderSettings } from './ReaderPreferences';
 
@@ -27,15 +28,15 @@ function scrollDistance(port: HTMLElement, axis: Axis) {
   return axis === 'rtl' ? port.scrollWidth - port.clientWidth - port.scrollLeft : port.scrollLeft;
 }
 
-function crossAxisSize(port: HTMLElement, axis: Axis) {
-  return axis === 'vertical' ? port.clientWidth : port.clientHeight;
+function sizeTrack(track: HTMLDivElement, port: HTMLElement) {
+  track.style.setProperty('--reader-width', `${port.clientWidth}px`);
+  track.style.setProperty('--reader-height', `${port.clientHeight}px`);
 }
 
-function positionPage(port: HTMLElement, strip: HTMLDivElement, axis: Axis, position: ScrollPosition) {
-  const slot = strip.children.item(position.page);
+function positionSlot(port: HTMLElement, slot: Element | null, axis: Axis, offset: number) {
   if (!slot) return;
   const { start, size } = axisBounds(slot.getBoundingClientRect(), axis);
-  const delta = start + size * position.offset / 1000 - viewportStart(port, axis);
+  const delta = start + size * offset / 1000 - viewportStart(port, axis);
   if (axis === 'vertical') port.scrollTop += delta;
   else port.scrollLeft += axis === 'rtl' ? -delta : delta;
 }
@@ -66,6 +67,8 @@ export function ReaderScroll({ canvas, url, pages, settings, zoom, target, onPos
   const axis: Axis = mode === 'vertical' ? 'vertical' : direction;
   const vertical = axis === 'vertical';
   const lastPage = pages.length - 1;
+  const trackRef = useRef<HTMLDivElement>(null);
+  const endSlot = useRef<HTMLDivElement>(null);
   const current = useRef<ScrollPosition>({ page: Math.min(target.page, lastPage), offset: target.offset });
   const activeTarget = useRef<ScrollTarget | null>(null);
   const readingPage = useRef<number | null>(target.resume || target.forward ? target.page : null);
@@ -127,9 +130,10 @@ export function ReaderScroll({ canvas, url, pages, settings, zoom, target, onPos
 
   useLayoutEffect(() => {
     const strip = canvas.current;
-    const port = strip?.parentElement;
-    if (!port || !strip) return;
-    strip.style.setProperty('--reader-strip-size', `${crossAxisSize(port, axis)}px`);
+    const track = trackRef.current;
+    const port = track?.parentElement;
+    if (!port || !track || !strip) return;
+    sizeTrack(track, port);
     const changed = activeTarget.current !== target;
     if (changed) {
       if (target.resume) pending.current = null;
@@ -138,12 +142,13 @@ export function ReaderScroll({ canvas, url, pages, settings, zoom, target, onPos
       readingPage.current = target.resume || target.forward ? target.page : null;
       awaitingPage.current = null;
     }
-    const position = changed ? target : current.current;
-    positionPage(port, strip, axis, position);
+    const position = changed ? target : reachedEnding.current ? { page: pages.length, offset: 0 } : current.current;
+    const atEnd = position.page === pages.length;
+    positionSlot(port, atEnd ? endSlot.current : strip.children.item(position.page), axis, position.offset);
     lastDistance.current = scrollDistance(port, axis);
     const page = Math.min(position.page, lastPage);
-    if (changed || position.page === pages.length) {
-      reachedEnding.current = position.page === pages.length;
+    if (changed || atEnd) {
+      reachedEnding.current = atEnd;
       setAtBoundary(reachedEnding.current);
     }
     setNearby(previous => previous.has(page) ? previous : new Set([...previous, page]));
@@ -157,7 +162,7 @@ export function ReaderScroll({ canvas, url, pages, settings, zoom, target, onPos
     zoomFrame.current = requestAnimationFrame(() => {
       zoomFrame.current = undefined;
       const strip = canvas.current;
-      const port = strip?.parentElement;
+      const port = trackRef.current?.parentElement;
       if (!port || !strip) return;
       lastDistance.current = scrollDistance(port, axis);
       syncPosition(visiblePosition(port, strip, axis, lastPage), false);
@@ -170,8 +175,9 @@ export function ReaderScroll({ canvas, url, pages, settings, zoom, target, onPos
 
   useLayoutEffect(() => {
     const strip = canvas.current;
-    const port = strip?.parentElement;
-    if (!port || !strip) return;
+    const track = trackRef.current;
+    const port = track?.parentElement;
+    if (!port || !track || !strip) return;
     const images = new IntersectionObserver(entries => {
       setNearby(previous => {
         const next = new Set(previous);
@@ -185,29 +191,29 @@ export function ReaderScroll({ canvas, url, pages, settings, zoom, target, onPos
     }, { root: port, rootMargin: '75%' });
     for (const slot of strip.querySelectorAll(':scope > [data-page]')) images.observe(slot);
 
-    let size = crossAxisSize(port, axis);
-    let viewportWidth = port.offsetWidth;
-    let viewportHeight = port.offsetHeight;
+    let viewportWidth = port.clientWidth;
+    let viewportHeight = port.clientHeight;
     const resize = new ResizeObserver(() => {
-      const nextSize = crossAxisSize(port, axis);
-      if (size === nextSize && viewportWidth === port.offsetWidth && viewportHeight === port.offsetHeight) return;
-      size = nextSize;
-      viewportWidth = port.offsetWidth;
-      viewportHeight = port.offsetHeight;
-      strip.style.setProperty('--reader-strip-size', `${size}px`);
-      positionPage(port, strip, axis, reachedEnding.current ? { page: pages.length, offset: 0 } : current.current);
+      if (viewportWidth === port.clientWidth && viewportHeight === port.clientHeight) return;
+      viewportWidth = port.clientWidth;
+      viewportHeight = port.clientHeight;
+      sizeTrack(track, port);
+      const { page, offset } = current.current;
+      if (reachedEnding.current) positionSlot(port, endSlot.current, axis, 0);
+      else positionSlot(port, strip.children.item(page), axis, offset);
       lastDistance.current = scrollDistance(port, axis);
     });
     resize.observe(port);
 
     function scroll() {
       if (!port || !strip || zoomFrame.current !== undefined) return;
+      if (viewportWidth !== port.clientWidth || viewportHeight !== port.clientHeight) return;
       const distance = scrollDistance(port, axis);
       if (distance === lastDistance.current) return;
       const forward = distance > lastDistance.current;
       lastDistance.current = distance;
       const position = visiblePosition(port, strip, axis, lastPage);
-      const end = strip.children.item(pages.length);
+      const end = endSlot.current;
       const pastPages = end && axisBounds(end.getBoundingClientRect(), axis).start <= viewportStart(port, axis) + 2;
       const hadSeenLast = current.current.page === lastPage;
       if (position.page !== current.current.page) {
@@ -242,25 +248,30 @@ export function ReaderScroll({ canvas, url, pages, settings, zoom, target, onPos
     };
   }, [canvas, axis, lastPage, pages.length]);
 
-  return <div ref={canvas} className={`flex w-max ${vertical ? 'mx-auto flex-col' :
-    `min-h-full min-w-full items-center justify-center ${axis === 'rtl' ? 'flex-row-reverse' : ''}`}`}>
-    {pages.map(({ width, height }, page) => <div key={page} data-page={page} className="relative shrink-0" style={{
-      aspectRatio: `${width} / ${height}`,
-      ...(vertical ? { width: `calc(var(--reader-strip-size, 100cqw) * ${readingWidth / 100} * ${zoom / 100})` } :
-        { height: `calc(var(--reader-strip-size, 100cqh) * ${zoom / 100})` }),
-    }}>
-      {nearby.has(page) && <img src={`${url}/pages/${page}`} data-page={page} alt={`Page ${page + 1} of ${pages.length}`}
-        draggable={false} decoding="async" className="absolute inset-0 size-full select-none object-contain"
-        hidden={unavailable.has(page)} />}
-      {unavailable.has(page) && nearby.has(page) && <p className="absolute inset-x-0 top-0 m-0 bg-reader-panel p-3 text-center text-danger">
-        Page {page + 1} could not be read.
-      </p>}
-    </div>)}
-    <div className={`grid shrink-0 place-items-center p-4 ${vertical ? 'min-h-[100cqh] w-[100cqw] self-center'
-      : 'min-h-[100cqh] w-[100cqw]'}`}>
-      {ending ?? (atBoundary && <p className="m-0 text-sm text-muted" role="status">
-        {unavailable.has(lastPage) ? 'The final page could not be read.' : 'Loading final page…'}
-      </p>)}
+  const rowDirection = axis === 'rtl' ? 'flex-row-reverse' : '';
+  return <div ref={trackRef} className={`flex w-max min-w-full ${vertical ? 'flex-col' : `min-h-full items-center ${rowDirection}`}`}>
+    <div ref={canvas} className={`flex w-max shrink-0 ${vertical ? 'mx-auto flex-col' : `items-center ${rowDirection}`}`}>
+      {pages.map(({ width, height }, page) => <div key={page} data-page={page} className="relative shrink-0" style={{
+        aspectRatio: `${width} / ${height}`,
+        ...(vertical ? { width: `calc(var(--reader-width, 100cqw) * ${readingWidth / 100} * ${zoom / 100})` } :
+          { height: `calc(var(--reader-height, 100cqh) * ${zoom / 100})` }),
+      }}>
+        {nearby.has(page) && <img src={`${url}/pages/${page}`} data-page={page} alt={`Page ${page + 1} of ${pages.length}`}
+          draggable={false} decoding="async" className="absolute inset-0 size-full select-none object-contain"
+          hidden={unavailable.has(page)} />}
+        {unavailable.has(page) && nearby.has(page) && <p className="absolute inset-x-0 top-0 m-0 bg-reader-panel p-3 text-center text-danger">
+          Page {page + 1} could not be read.
+        </p>}
+      </div>)}
+    </div>
+    {/* The ending keeps a viewport-sized frame even when the page strip overflows across the reading axis. */}
+    <div ref={endSlot} className={`shrink-0 ${vertical ? 'h-[var(--reader-height,100cqh)]' : 'w-[var(--reader-width,100cqw)] self-stretch'}`}>
+      <ReaderFinishFrame className={vertical ? 'sticky left-0 h-full w-[var(--reader-width,100cqw)]'
+        : 'sticky top-0 h-[var(--reader-height,100cqh)] w-full'}>
+        {ending ?? (atBoundary && <p className="m-0 text-sm text-muted" role="status">
+          {unavailable.has(lastPage) ? 'The final page could not be read.' : 'Loading final page…'}
+        </p>)}
+      </ReaderFinishFrame>
     </div>
   </div>;
 }
