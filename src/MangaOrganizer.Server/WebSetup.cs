@@ -22,7 +22,8 @@ internal static class WebSetup
             (IPAddress.TryParse(uri.IdnHost, out var address) && IPAddress.IsLoopback(address))));
     }
 
-    public static async Task<ServerIdentity?> RunAsync(WebApplicationBuilder builder, string dataDirectory, IReadOnlyList<string> libraryRoots)
+    public static async Task<ServerIdentity?> RunAsync(WebApplicationBuilder builder, string dataDirectory, IReadOnlyList<string> libraryRoots,
+        string? backgroundLogPath)
     {
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var tokenBytes = Encoding.ASCII.GetBytes(token);
@@ -96,7 +97,7 @@ internal static class WebSetup
         await app.StartAsync();
         var setupUrl = $"{app.Urls.First().TrimEnd('/')}/setup#setup={token}";
         await using var control = OperatingSystem.IsWindows()
-            ? new WindowsServerControl(WindowsServerControl.Name(AppContext.BaseDirectory), setupUrl, app.Lifetime.StopApplication) : null;
+            ? new WindowsServerControl(WindowsServerControl.Name(AppContext.BaseDirectory), setupUrl, backgroundLogPath, app.Lifetime.StopApplication) : null;
         Console.WriteLine($"Open this one-time link to set up Manga Organizer: {setupUrl}");
         OpenBrowserOnWindows(setupUrl);
         await app.WaitForShutdownAsync();

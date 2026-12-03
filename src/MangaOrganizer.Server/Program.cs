@@ -46,7 +46,7 @@ var dataDirectory = Path.GetFullPath(builder.Configuration["MANGA_ORGANIZER_DATA
     "MangaOrganizer"));
 using var dataLease = AcquireDataLease(dataDirectory);
 if (dataLease is null) return;
-using var backgroundLog = WindowsAppLauncher.RedirectBackgroundLog(dataDirectory);
+using var backgroundLog = WindowsAppLauncher.RedirectBackgroundLog(dataDirectory, out var backgroundLogPath);
 try
 {
     var schemaVersion = DatabaseMigrations.Apply(dataDirectory);
@@ -76,7 +76,7 @@ if (identity is null)
         return;
     }
 
-    identity = await WebSetup.RunAsync(builder, dataDirectory, LibraryScanner.ReadRoots(builder.Configuration, dataDirectory));
+    identity = await WebSetup.RunAsync(builder, dataDirectory, LibraryScanner.ReadRoots(builder.Configuration, dataDirectory), backgroundLogPath);
     if (identity is null)
     {
         return;
@@ -191,7 +191,7 @@ if (OperatingSystem.IsWindows())
     {
         await app.StartAsync();
         await using var control = new WindowsServerControl(WindowsServerControl.Name(AppContext.BaseDirectory),
-            WindowsServerControl.BrowserAddress(app.Urls), app.Lifetime.StopApplication);
+            WindowsServerControl.BrowserAddress(app.Urls), backgroundLogPath, app.Lifetime.StopApplication);
         await app.WaitForShutdownAsync();
     }
 }

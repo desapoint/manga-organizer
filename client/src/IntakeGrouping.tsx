@@ -3,6 +3,7 @@ import { useId, useState } from 'react';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import type { Series } from './CatalogInventory';
+import { SelectionCheckbox } from './InventorySelection';
 import { ROOTS_URL } from './library';
 import { Select } from './Select';
 import { draftForTags, SeriesTagFields, tagsFromDraft } from './SeriesTags';
@@ -75,10 +76,8 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, onClose, 
           <label className="grid gap-1">Series title<input required maxLength={300} value={title} onChange={event => setTitle(event.target.value)} /></label>}
         {pendingMatch ? <p className="m-0 text-sm text-muted">
           <strong>{pendingMatch.metadata.title}</strong> will stay selected for confirmation on the Import list.
-        </p> : <label className="flex min-h-11 items-center gap-2 text-sm">
-          <input type="checkbox" checked={confirm} onChange={event => setConfirm(event.target.checked)} />
-          {target ? 'Confirm the selected files for this series' : 'Confirm with manual metadata'}
-        </label>}
+        </p> : <SelectionCheckbox label={target ? 'Confirm the selected files for this series' : 'Confirm with manual metadata'}
+          checked={confirm} disabled={busy} showLabel onChange={() => setConfirm(!confirm)} />}
         {confirm && !target && <>
           <Select label="Publication type" value={kind} onChange={setKind} options={kinds} />
           <SeriesTagFields draft={tags} onChange={setTags} disabled={busy} />

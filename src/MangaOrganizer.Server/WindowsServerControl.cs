@@ -8,7 +8,7 @@ using System.Text.Json;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record WindowsServerState(int ProcessId, string? Url);
+internal sealed record WindowsServerState(int ProcessId, string? Url, string? LogPath);
 
 internal sealed class WindowsServerControl : IAsyncDisposable
 {
@@ -16,8 +16,8 @@ internal sealed class WindowsServerControl : IAsyncDisposable
     private readonly CancellationTokenSource shutdown = new();
     private readonly Task listener;
 
-    internal WindowsServerControl(string name, string? url, Action stop) =>
-        listener = ListenAsync(name, new(Environment.ProcessId, url), stop, shutdown.Token);
+    internal WindowsServerControl(string name, string? url, string? logPath, Action stop) =>
+        listener = ListenAsync(name, new(Environment.ProcessId, url, logPath), stop, shutdown.Token);
 
     [SupportedOSPlatform("windows")]
     internal static string Name(string directory)

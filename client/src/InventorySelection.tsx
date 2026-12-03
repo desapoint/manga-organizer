@@ -43,7 +43,7 @@ export function SelectionCheckbox({ label, checked, onChange, disabled = false, 
   return <label className={`shrink-0 has-enabled:cursor-pointer ${showLabel ? 'flex min-h-11 w-fit items-center gap-2' : 'grid size-11 place-items-center'}`}>
     <input ref={input} className="peer sr-only" type="checkbox" aria-label={showLabel ? undefined : label} checked={checked === true}
       disabled={disabled} onChange={onChange} />
-    <span aria-hidden="true" className="relative size-5 rounded-full border border-control bg-field
+    <span aria-hidden="true" className="relative size-5 shrink-0 rounded-full border border-control bg-field
       peer-checked:border-accent peer-checked:bg-accent peer-checked:text-accent-ink
       peer-indeterminate:border-accent peer-indeterminate:text-accent-readable peer-disabled:opacity-45
       peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent">

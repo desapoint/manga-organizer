@@ -794,6 +794,18 @@ def verify_reviewed_deletion(owner, root, path, *, shared_permissions=False):
     def paths(items):
         return {item["path"] for item in items}
 
+    def write_volume(data):
+        # Windows readers can briefly hold the fixture open after metadata is saved.
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                volume.write_bytes(data)
+                return
+            except PermissionError:
+                if os.name != "nt" or time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)
+
     permission(True)
     owner.request(deletion + "/preview", 400, method="POST", token=token, body={**first, "ids": [chapter_id, key]})
     plan = preview(first)
@@ -821,10 +833,10 @@ def verify_reviewed_deletion(owner, root, path, *, shared_permissions=False):
     assert volume.exists() and cover.exists() and foreign.exists()
     foreign.unlink()
     original = volume.read_bytes()
-    volume.write_bytes(original + b"changed")
+    write_volume(original + b"changed")
     apply(group, plan, 409)
     assert volume.exists() and cover.exists()
-    volume.write_bytes(original)
+    write_volume(original)
     permission(False)
     apply(group, plan, 409)
     assert volume.exists() and cover.exists()
@@ -1770,15 +1782,19 @@ def verify_reader_profiles(owner, peer, defaults, details, book_url, sibling_url
     Browser(owner.url).request(profiles_url, 401)
     config = json.loads(peer.request(profiles_url, 200))
     assert config["defaults"] == defaults
-    for profile in ("manga", "webtoon", "western"):
-        assert config["profiles"][profile] == {"inherited": defaults, "custom": None}
+    assert config["profiles"]["manga"] == {"inherited": defaults, "custom": None}
+    preset = {"direction": "rtl", "layout": "single", "fit": "page", "zoom": 100, "zoneWidth": 25,
+              "mode": "vertical", "readingWidth": 800, "readingWidthPercent": 60}
+    western = {**preset, "mode": "paged", "direction": "ltr"}
+    assert config["profiles"]["webtoon"] == {"inherited": defaults, "custom": preset}
+    assert config["profiles"]["western"] == {"inherited": defaults, "custom": western}
     assert json.loads(owner.request(series_profile, 200)) == {"profile": "automatic", "detectedProfile": None}
     owner.request(series_profile, 400, method="PUT", body={"profile": "webtoon"})
     owner.request(series_profile, 400, method="PUT", token=owner.csrf(), body={"profile": "unknown"})
     owner.request(profiles_url + "/default", 400, method="PUT", token=owner.csrf(), body={"settings": override})
     owner.request(series_profile, 200, method="PUT", token=owner.csrf(), body={"profile": "webtoon"})
     assert json.loads(peer.request(sibling_url, 200))["preferences"] == {
-        "defaults": defaults, "series": None, "profile": "webtoon", "profileSettings": defaults, "profileOrigin": "manual",
+        "defaults": defaults, "series": None, "profile": "webtoon", "profileSettings": preset, "profileOrigin": "manual",
     }
     webtoon_url = profiles_url + "/webtoon"
     custom = {**defaults, "direction": "rtl", "mode": "vertical", "readingWidthPercent": 75}
@@ -1790,12 +1806,22 @@ def verify_reader_profiles(owner, peer, defaults, details, book_url, sibling_url
     assert saved["series"] == override and saved["profileSettings"] == custom
     owner.request(webtoon_url, 204, method="PUT", token=owner.csrf(), body={"settings": None})
     saved = json.loads(peer.request(preferences_url, 200, method="PUT", token=peer.csrf(), body={"settings": None}))
-    assert saved["series"] is None and saved["profileSettings"] == defaults
+    assert saved["series"] is None and saved["profileSettings"] == preset
     defaults_url = "/api/reader/preferences"
     new_defaults = {**defaults, "mode": "horizontal", "direction": "ltr"}
     owner.request(defaults_url, 204, method="PUT", token=owner.csrf(), body=new_defaults)
+    assert json.loads(peer.request(book_url, 200))["preferences"]["profileSettings"] == preset
+    owner.request(series_profile, 200, method="PUT", token=owner.csrf(), body={"profile": "western"})
+    assert json.loads(peer.request(book_url, 200))["preferences"]["profileSettings"] == western
+    owner.request(series_profile, 200, method="PUT", token=owner.csrf(), body={"profile": "manga"})
+    assert json.loads(peer.request(book_url, 200))["preferences"]["profileSettings"] == new_defaults
+    manga_url = profiles_url + "/manga"
+    owner.request(manga_url, 204, method="PUT", token=owner.csrf(), body={"settings": custom})
+    assert json.loads(peer.request(book_url, 200))["preferences"]["profileSettings"] == custom
+    owner.request(manga_url, 204, method="PUT", token=owner.csrf(), body={"settings": None})
     assert json.loads(peer.request(book_url, 200))["preferences"]["profileSettings"] == new_defaults
     owner.request(defaults_url, 204, method="PUT", token=owner.csrf(), body=defaults)
+    owner.request(series_profile, 200, method="PUT", token=owner.csrf(), body={"profile": "webtoon"})
     saved = json.loads(owner.request(series_profile, 200, method="PUT", token=owner.csrf(), body={"profile": "custom", "settings": override}))
     assert saved["series"] == override and saved["profile"] == "webtoon"
     owner.request(series_profile, 200, method="PUT", token=owner.csrf(), body={"profile": "default"})
