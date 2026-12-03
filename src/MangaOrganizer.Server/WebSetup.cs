@@ -95,6 +95,8 @@ internal static class WebSetup
 
         await app.StartAsync();
         var setupUrl = $"{app.Urls.First().TrimEnd('/')}/setup#setup={token}";
+        await using var control = OperatingSystem.IsWindows()
+            ? new WindowsServerControl(WindowsServerControl.Name(AppContext.BaseDirectory), setupUrl, app.Lifetime.StopApplication) : null;
         Console.WriteLine($"Open this one-time link to set up Manga Organizer: {setupUrl}");
         OpenBrowserOnWindows(setupUrl);
         await app.WaitForShutdownAsync();
@@ -109,7 +111,7 @@ internal static class WebSetup
 
     private static void OpenBrowserOnWindows(string url)
     {
-        if (!OperatingSystem.IsWindows() || !Environment.UserInteractive || Console.IsOutputRedirected)
+        if (!OperatingSystem.IsWindows() || WindowsAppLauncher.IsBackground || !Environment.UserInteractive || Console.IsOutputRedirected)
         {
             return;
         }

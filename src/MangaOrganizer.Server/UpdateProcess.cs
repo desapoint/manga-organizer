@@ -31,6 +31,11 @@ internal static class UpdateProcess
     internal static void Restart(string target, string[] startupArguments)
     {
         var start = ServerProcess(target);
+        if (OperatingSystem.IsWindows())
+        {
+            start.CreateNoWindow = true;
+            start.Environment[WindowsAppLauncher.BackgroundSetting] = "1";
+        }
         foreach (var argument in startupArguments) start.ArgumentList.Add(argument);
         using var restarted = Process.Start(start) ?? throw new IOException("Could not restart Manga Organizer.");
     }

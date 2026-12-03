@@ -52,7 +52,7 @@ The backlog defines dependencies, PR boundaries, tests and existing implementati
 ### Planned reader types
 
 - [x] Detect a series’ reader profile when it enters Library. Backfill existing Library series and check pending detection on reader open. Use **Default** when the metadata and page evidence are inconclusive. Manual series choices take precedence.
-- [x] Configure Default, Manga, Webtoon and Western comics separately. Assign a profile from the series page. With **Use defaults**, the named profiles keep their built-in viewer mode and direction and inherit the other fields from Default. A saved series override takes precedence over its profile. Reader changes can still be tried for the current session.
+- [x] Configure Default, Manga, Webtoon and Western comics separately. Assign a profile from the series page. With **Use defaults**, a named profile follows all global reader settings, including viewer mode and direction. A saved series override takes precedence over its profile. Reader changes can still be tried for the current session.
 - [x] Add a **Viewer mode** dropdown with **Paged**, **Vertical scroll**, and **Horizontal scroll**. Paged mode offers single pages and two-page spreads. Vertical scroll stitches consecutive pages into one strip that can be scrolled up or down. Horizontal scroll stitches pages side by side in the selected reading direction. Both scrolling modes load nearby images as needed and resume at the saved reading position.
 - [x] Add a configurable initial reading width for vertical scroll. The strip starts at 60% of the available reader width and can be adjusted to show more of a tall page at once.
 

@@ -96,6 +96,7 @@ internal static class PortableUpdate
         var source = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
         target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target));
         if (PathComparer.Equals(source, target)) throw new IOException("The update must be staged separately.");
+        using var updating = OperatingSystem.IsWindows() ? WindowsServerControl.BeginUpdate(target) : null;
         var incoming = ReadManifest(source);
         var existing = CheckInstall(target, incoming);
         await UpdateProcess.WaitForServerAsync(parentId);

@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { getCsrfToken } from './api';
+import { SelectionCheckbox } from './InventorySelection';
 import { Select } from './Select';
 import { Button, RangeSlider, SectionHeader, SegmentedControl } from './ui';
 import { useToast } from './Toast';
@@ -37,7 +38,7 @@ export type ReaderPreferences = { defaults: ReaderSettings | null; series: Reade
   profile?: ReaderProfile; profileSettings?: ReaderSettings; profileOrigin?: 'manual' | 'detected' };
 type NamedProfile = Exclude<ReaderProfile, 'default'>;
 export type ProfileConfiguration = { defaults: ReaderSettings | null;
-  profiles: Record<NamedProfile, { inherited: ReaderSettings; custom: ReaderSettings | null }> };
+  profiles: Record<NamedProfile, { inherited: ReaderSettings | null; custom: ReaderSettings | null }> };
 
 export const readerDefaultsUrl = '/api/reader/preferences';
 export const readerProfileUrl = '/api/reader/profiles';
@@ -110,8 +111,8 @@ export function putReaderPreferences(url: string, body: ReaderSettings | { setti
   }));
 }
 
-export function ReaderPreferenceFields({ settings, onChange, disabled }: {
-  settings: ReaderSettings; onChange: (settings: ReaderSettings) => void; disabled: boolean;
+export function ReaderPreferenceFields({ settings, onChange, disabled = false }: {
+  settings: ReaderSettings; onChange: (settings: ReaderSettings) => void; disabled?: boolean;
 }) {
   const { direction, layout, fit, zoneWidth, mode } = settings;
   const width = initialReadingWidth(settings);
@@ -221,15 +222,14 @@ export function ReaderProfilesSetting({ onSignedOut }: { onSignedOut: () => void
         if (!current) return current;
         const profiles = { ...current.profiles };
         if (profile === 'default') {
-          for (const name of Object.keys(profiles) as NamedProfile[]) {
-            const { mode, direction } = profiles[name].inherited;
-            profiles[name] = { ...profiles[name], inherited: { ...edited.settings, mode, direction } };
-          }
+          for (const name of Object.keys(profiles) as NamedProfile[])
+            profiles[name] = { ...profiles[name], inherited: edited.settings };
           return { defaults: edited.settings, profiles };
         }
         profiles[profile] = { ...profiles[profile], custom: edited.inherit ? null : edited.settings };
         return { ...current, profiles };
       });
+      setDrafts(current => current[profile] === edited ? { ...current, [profile]: undefined } : current);
       notify('success', profile === 'default' ? 'Reader defaults saved.' : `${readerProfileLabel(profile)} reader profile saved.`);
     } catch {
       notify('error', `Could not save the ${readerProfileLabel(profile)} reader profile.`);
@@ -245,15 +245,13 @@ export function ReaderProfilesSetting({ onSignedOut }: { onSignedOut: () => void
         <Select label="Reader profile" value={active} options={readerProfiles} className="max-w-64"
           onChange={value => { setError(''); setActive(value); }} />
         {profile && <div className="grid gap-1">
-          <label className="flex w-fit cursor-pointer items-center gap-2 font-medium">
-            <input type="checkbox" checked={draft.inherit}
-              onChange={event => updateDraft({ ...draft, inherit: event.currentTarget.checked })} /> Use defaults
-          </label>
-          <span className="text-sm text-muted">Uses this profile’s built-in viewer mode and direction. Other settings follow Default.</span>
+          <SelectionCheckbox label="Use defaults" showLabel checked={draft.inherit}
+            onChange={() => updateDraft({ ...draft, inherit: !draft.inherit })} />
+          <span className="text-sm text-muted">Follow the global reader settings.</span>
         </div>}
       </div>
-      <ReaderPreferenceFields settings={draft.inherit && profile ? profile.inherited : draft.settings} disabled={draft.inherit}
-        onChange={settings => updateDraft({ ...draft, settings })} />
+      {!draft.inherit && <ReaderPreferenceFields settings={draft.settings}
+        onChange={settings => updateDraft({ ...draft, settings })} />}
     </div> : error ? <Button variant="secondary" className="justify-self-start" onClick={() => { setError(''); setAttempt(value => value + 1); }}>Retry</Button>
       : <p role="status" className="m-0">Loading reader profiles…</p>}
     {error && <p role="alert" className="m-0 text-danger">{error}</p>}

@@ -21,7 +21,9 @@ Android, Windows and Linux clients use the server's WebUI. Use the Windows priva
 
 ## Windows x64
 
-Run the setup program to install for your Windows user. Open **Manga Organizer** from the Start menu, or run `MangaOrganizer.Server.exe` from the extracted portable ZIP. On first launch the app opens a one-time link to the WebUI setup page. If the browser stays closed, open the link printed in the server window.
+Run the setup program to install for your Windows user. Open **Manga Organizer** from the Start menu or run `MangaOrganizer.exe` from the portable ZIP. It starts the server in the background and opens the WebUI, including the one-time setup page on first launch. Open **Manga Organizer** again to see the server status and choose **Open WebUI** or **Stop server**. After stopping it, choose **Start server** to run it again.
+
+Background logs appear in `server.log` in the server data folder. Run `MangaOrganizer.Server.exe` directly when you need a terminal or want to pass server startup options.
 
 Choose and confirm an owner password of 12–256 characters. Use **Browse server** to choose an optional library folder, then finish setup and sign in. The server shows setup until an owner has been configured. On later launches it opens directly in server mode. The default data folder is `%LOCALAPPDATA%\MangaOrganizer`.
 

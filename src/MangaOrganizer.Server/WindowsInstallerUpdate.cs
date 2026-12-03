@@ -22,6 +22,7 @@ internal static class WindowsInstallerUpdate
 
     internal static async Task ApplyAsync(string target, int parentId, string dataDirectory, string tag, string[] startupArguments)
     {
+        using var updating = OperatingSystem.IsWindows() ? WindowsServerControl.BeginUpdate(target) : null;
         var staging = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory))!;
         var setupPath = Path.Combine(staging, GitHubReleaseFeed.WindowsInstaller);
         var canRecover = false;
