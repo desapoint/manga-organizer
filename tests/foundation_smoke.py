@@ -1661,13 +1661,17 @@ def verify_reader(owner, peer, root_id, path):
 
     defaults_url = "/api/reader/preferences"
     legacy = {"direction": "ltr", "layout": "spread", "fit": "page", "zoom": 125, "zoneWidth": 15}
-    defaults = {**legacy, "mode": "vertical", "readingWidth": 720}
+    defaults = {**legacy, "mode": "vertical", "readingWidth": 720, "readingWidthPercent": 60}
     override = {**defaults, "direction": "rtl", "fit": "width", "zoneWidth": 0, "mode": "horizontal"}
     Browser(owner.url).request(defaults_url, 401)
     owner.request(defaults_url, 400, method="PUT", body=defaults)
     owner.request(defaults_url, 400, method="PUT", token=owner.csrf(), body={**defaults, "zoom": 301})
     owner.request(defaults_url, 400, method="PUT", token=owner.csrf(), body={**defaults, "mode": "other"})
     owner.request(defaults_url, 400, method="PUT", token=owner.csrf(), body={**defaults, "readingWidth": 319})
+    for width in (24, 101):
+        owner.request(defaults_url, 400, method="PUT", token=owner.csrf(), body={**defaults, "readingWidthPercent": width})
+    owner.request(defaults_url, 204, method="PUT", token=owner.csrf(), body={key: value for key, value in defaults.items() if key != "zoom"})
+    assert json.loads(peer.request(defaults_url, 200))["defaults"] == {**defaults, "zoom": 100}
     owner.request(defaults_url, 204, method="PUT", token=owner.csrf(), body=legacy)
     assert json.loads(peer.request(defaults_url, 200))["defaults"] == {**legacy, "mode": "paged", "readingWidth": 800}
     owner.request(defaults_url, 204, method="PUT", token=owner.csrf(), body=defaults)
@@ -1747,6 +1751,80 @@ def verify_reader(owner, peer, root_id, path):
     (new_file,) = owner.files(root_id, "?search=Relocated+volume")["items"]
     new_book = json.loads(owner.request("/api/reader/" + new_file["contentId"], 200))
     assert new_book["progress"]["revision"] == 0 and new_file["contentId"] != identity
+
+
+def verify_reader_continuation(owner, root_id, path):
+    samples = {
+        "Reading Sequence": ["Ch.01", "Ch.02", "Ch.03", "Ch.04", "Vol.01 Ch.1-3", "Vol.02 Ch.4-6"],
+        "Reading Switch": ["Vol.01 Ch.1-3", "Ch.04", "Vol.02 Ch.5-7", "Ch.08"],
+        "Reading Overlap": ["Ch.02", "Vol.01 Ch.2-4", "Ch.05"],
+        "Reading Volumes": ["Vol.01", "Vol.02", "Vol.04"],
+        "Reading Marks": [f"Ch.{number:02}" for number in range(1, 8)],
+    }
+    for index, (title, entries) in enumerate(samples.items()):
+        for number, entry in enumerate(entries):
+            with ZipFile(path / f"{title} {entry}.cbz", "w") as archive:
+                archive.writestr("01.png", synthetic_png(214, 70 + index, 100 + number))
+                archive.writestr("02.png", synthetic_png(215, 70 + index, 100 + number))
+    owner.scan(root_id)
+
+    def next_release(title, source, target=None, *, preview=False, volume=None, chapter=None):
+        current = files[title][source]
+        url = f"/api/reader/{current['contentId']}/next?" + urlencode({"file": current["id"], "preview": str(preview).lower()})
+        if target is None:
+            owner.request(url, 204)
+            return
+        result = json.loads(owner.request(url, 200))
+        entry = files[title][target]
+        assert result == {"contentId": entry["contentId"], "fileId": entry["id"], "seriesKey": entry["seriesKey"],
+                          "rootId": root_id, "volume": volume, "chapter": chapter, "volumeArchive": chapter is None}
+
+    files, endpoints = {}, {}
+    for title in samples:
+        query = "?" + urlencode({"search": title})
+        matches = owner.files(root_id, query)["items"]
+        files[title] = {file["relativePath"][len(title) + 1 : -4]: file for file in matches}
+        (series,) = owner.series(root_id, query)["items"]
+        endpoints[title] = f"{LIBRARY_ROOTS}/{root_id}/series/{series['key']}"
+
+    unconfirmed = files["Reading Sequence"]["Ch.03"]
+    Browser(owner.url).request(f"/api/reader/{unconfirmed['contentId']}/next", 401)
+    next_release("Reading Sequence", "Ch.03")
+    next_release("Reading Sequence", "Ch.03", "Ch.04", preview=True, chapter="4")
+    for title, endpoint in endpoints.items():
+        owner.request(endpoint + "/metadata", 200, method="PUT", token=owner.csrf(), body={"title": title, "kind": "manga"})
+
+    next_release("Reading Sequence", "Ch.03", "Ch.04", chapter="4")
+    next_release("Reading Sequence", "Vol.01 Ch.1-3", "Vol.02 Ch.4-6", volume="2")
+    next_release("Reading Switch", "Vol.01 Ch.1-3", "Ch.04", chapter="4")
+    next_release("Reading Switch", "Ch.04", "Vol.02 Ch.5-7", volume="2")
+    next_release("Reading Switch", "Vol.02 Ch.5-7", "Ch.08", chapter="8")
+    next_release("Reading Overlap", "Ch.02")
+    next_release("Reading Volumes", "Vol.01", "Vol.02", volume="2")
+    next_release("Reading Volumes", "Vol.02")
+
+    details = endpoints["Reading Marks"] + "/details?published=true"
+    chapter_one = files["Reading Marks"]["Ch.01"]["contentId"]
+    assert json.loads(owner.request(details, 200))["reading"]["contentId"] == chapter_one
+    owner.request(f"/api/reader/{chapter_one}/progress", 200, method="PUT", token=owner.csrf(),
+                  body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 1})
+    assert json.loads(owner.request(details, 200))["reading"]["pageIndex"] == 1
+    for number in range(1, 7):
+        owner.request(endpoints["Reading Marks"] + "/chapter-progress?published=true", 204, method="PUT", token=owner.csrf(),
+                      body={"chapter": str(number), "completed": True})
+    reading = json.loads(owner.request(details, 200))["reading"]
+    assert reading["hasFinishedFile"] and reading["pageIndex"] is None
+    assert reading["contentId"] == files["Reading Marks"]["Ch.07"]["contentId"]
+
+    owner.request(endpoints["Reading Volumes"] + "/volume-progress?published=true", 204, method="PUT", token=owner.csrf(),
+                  body={"volume": "1", "completed": True})
+    reading = json.loads(owner.request(endpoints["Reading Volumes"] + "/details?published=true", 200))["reading"]
+    assert reading["hasFinishedFile"] and reading["contentId"] == files["Reading Volumes"]["Vol.02"]["contentId"]
+
+    owner.request(endpoints["Reading Switch"] + "/volume-progress?published=true", 204, method="PUT", token=owner.csrf(),
+                  body={"volume": "1", "completed": True})
+    reading = json.loads(owner.request(endpoints["Reading Switch"] + "/details?published=true", 200))["reading"]
+    assert reading["hasFinishedFile"] and reading["contentId"] == files["Reading Switch"]["Ch.04"]["contentId"]
 
 
 def supports_quick_scan(path):
@@ -3010,6 +3088,7 @@ def smoke(start, media, *, readonly=False):
         verify_intake_file_split(first, roots[-1]["id"], media / "intake")
         verify_numbered_and_manual_intake_groups(first, roots[-1]["id"], media / "intake")
         verify_intake_folder_bulk_tags(first, roots[-1]["id"], media / "intake")
+        verify_reader_continuation(first, roots[-1]["id"], media / "intake")
         verify_maintenance(first)
         roots = first.roots()
         inventory = first.files(roots[0]["id"], "?limit=100")

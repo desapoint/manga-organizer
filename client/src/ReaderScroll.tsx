@@ -1,5 +1,6 @@
 import { useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import type { RefObject } from 'react';
+import { initialReadingWidth } from './ReaderPreferences';
 import type { ReaderSettings } from './ReaderPreferences';
 
 export type ReaderPageSize = { width: number; height: number };
@@ -56,12 +57,13 @@ function visiblePosition(port: HTMLElement, strip: HTMLDivElement, axis: Axis): 
   return { page: low, offset };
 }
 
-export function ReaderScroll({ canvas, url, pages, settings, target, onPosition, onRead }: {
+export function ReaderScroll({ canvas, url, pages, settings, zoom, target, onPosition, onRead }: {
   canvas: RefObject<HTMLDivElement | null>;
-  url: string; pages: ReaderPageSize[]; settings: ReaderSettings; target: ScrollTarget;
+  url: string; pages: ReaderPageSize[]; settings: ReaderSettings; zoom: number; target: ScrollTarget;
   onPosition: (position: ScrollPosition, status: PageStatus) => void; onRead: (position: ScrollPosition) => void;
 }) {
-  const { mode, direction, zoom, readingWidth } = settings;
+  const { mode, direction } = settings;
+  const readingWidth = initialReadingWidth(settings);
   const axis: Axis = mode === 'vertical' ? 'vertical' : direction;
   const vertical = axis === 'vertical';
   const current = useRef<ScrollPosition>(target);
@@ -217,7 +219,7 @@ export function ReaderScroll({ canvas, url, pages, settings, target, onPosition,
     `min-h-full min-w-full items-center justify-center ${axis === 'rtl' ? 'flex-row-reverse' : ''}`}`}>
     {pages.map(({ width, height }, page) => <div key={page} data-page={page} className="relative shrink-0" style={{
       aspectRatio: `${width} / ${height}`,
-      ...(vertical ? { width: `calc(min(var(--reader-strip-size, 100cqw), ${readingWidth}px) * ${zoom / 100})` } :
+      ...(vertical ? { width: `calc(var(--reader-strip-size, 100cqw) * ${readingWidth / 100} * ${zoom / 100})` } :
         { height: `calc(var(--reader-strip-size, 100cqh) * ${zoom / 100})` }),
     }}>
       {nearby.has(page) && <img src={`${url}/pages/${page}`} data-page={page} alt={`Page ${page + 1} of ${pages.length}`}

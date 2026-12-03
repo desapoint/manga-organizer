@@ -1,13 +1,14 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { Button, RangeSlider } from './ui';
+import { ActionLink, Button, RangeSlider } from './ui';
 
 export type ReadingDirection = 'rtl' | 'ltr';
 
-export function ReaderPagination({ page, first, last, count, direction, onPage, onMove, children }: {
+export function ReaderPagination({ page, first, last, count, direction, onPage, onMove, children, continuation }: {
   page: number; first: number; last: number; count: number; direction: ReadingDirection;
   onPage: (page: number) => void; onMove: (step: number) => void; children: ReactNode;
+  continuation?: { href: string; label: string };
 }) {
   const dragging = useRef(false);
   const [preview, setPreview] = useState<number>();
@@ -20,7 +21,10 @@ export function ReaderPagination({ page, first, last, count, direction, onPage, 
     title="Previous page" disabled={first <= 1} onClick={() => onMove(-1)}>
     <span className="sr-only sm:not-sr-only">Previous page</span>
   </Button>;
-  const next = <Button icon={rtl ? ChevronLeft : ChevronRight} variant="secondary" aria-label="Next page"
+  const next = continuation ? <ActionLink icon={rtl ? ChevronLeft : ChevronRight} href={continuation.href}
+    aria-label={continuation.label} title={continuation.label}>
+    <span className="sr-only sm:not-sr-only">{continuation.label}</span>
+  </ActionLink> : <Button icon={rtl ? ChevronLeft : ChevronRight} variant="secondary" aria-label="Next page"
     title="Next page" disabled={last >= count} onClick={() => onMove(1)}>
     <span className="sr-only sm:not-sr-only">Next page</span>
   </Button>;

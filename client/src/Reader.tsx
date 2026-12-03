@@ -1,7 +1,7 @@
 import { ArrowLeft, BookOpen, Eye, EyeOff, Info, Settings2 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { getCsrfToken } from './api';
-import { formatSize, pageCountLabel } from './library';
+import { formatSize, pageCountLabel, seriesReaderHref } from './library';
 import type { ReaderReleaseContext } from './library';
 import { ReaderCanvas } from './ReaderCanvas';
 import { ReaderScroll } from './ReaderScroll';
@@ -25,6 +25,8 @@ type Book = { title: string; pageCount: number; progress: Progress;
   file: { id: string; rootId: string; seriesKey: string; relativePath: string; rootPath: string; format: string; size: number; modifiedAt: string; sha256: string };
 };
 type Update = ReadingPosition & { updateId: string; baseRevision: number; completed?: boolean };
+type Continuation = { contentId: string; fileId: string; rootId: string; seriesKey: string;
+  volume: string | null; chapter: string | null; volumeArchive: boolean };
 const headerButton = 'size-11 shrink-0 px-0 py-0';
 
 function pageRange(page: number, count: number, layout: ReaderSettings['layout']) {
@@ -80,7 +82,6 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const pageStatus = settled && settled.view === view ? settled.readable ? 'ready' : 'error' : 'loading';
   const { viewport, canvas, zoom, changeZoom, resetZoom, mouseDrag, suppressClick } = useReaderGestures(view, mode === 'horizontal', direction === 'rtl');
   const previousPage = useRef<{ page: number; view: string } | null>(null);
-  const startingZoom = preferences.series?.zoom ?? preferences.defaults?.zoom ?? 100;
   const [bookError, setBookError] = useState('');
   const [progress, setProgress] = useState<Progress>({ pageIndex: 0, revision: 0, completed: false });
   const [conflict, setConflict] = useState<Progress | null>(null);
@@ -100,13 +101,19 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const heading = [title, series?.volume && `Vol. ${series.volume}`, chapters && `Ch. ${chapters}`].filter(Boolean).join(' · ');
   const controlDirection = mode === 'vertical' ? 'ltr' : direction;
   const forwardOnLeft = controlDirection === 'rtl';
+  const atEnd = !!book && last + 1 === book.pageCount;
+  const [nextRelease, setNextRelease] = useState<Continuation | null>(null);
+  const continuation = atEnd && pageStatus === 'ready' ? nextRelease : null;
+  const nextLabel = continuation ? continuation.volumeArchive ? 'Next volume' : 'Next chapter' : 'Next page';
+  const nextHref = continuation && seriesReaderHref(continuation.contentId, continuation.rootId, continuation.seriesKey, intake,
+    { fileId: continuation.fileId, volume: continuation.volume, chapter: continuation.chapter ?? undefined, doNotTrack });
 
   useLayoutEffect(() => setSettled(null), [view]);
   useLayoutEffect(() => {
     const previous = previousPage.current;
     previousPage.current = view === null ? null : { page, view };
-    if (view !== null && previous && previous.page !== page && previous.view !== view) resetZoom(startingZoom);
-  }, [page, view, startingZoom, resetZoom]);
+    if (view !== null && previous && previous.page !== page && previous.view !== view) resetZoom(100);
+  }, [page, view, resetZoom]);
 
   useEffect(() => {
     if (restoreControlsFocus.current) {
@@ -129,7 +136,6 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       setScrollTarget({ page, offset: paged ? offset : scrollPosition.current.offset, resume });
     }
     setReaderSettings(settings);
-    changeZoom(settings.zoom);
     setPreferencesStatus('');
     setPreferencesError('');
   }
@@ -150,7 +156,6 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       const settings = details.preferences.series ?? details.preferences.defaults ?? readBrowserReaderSettings();
       setPreferences(details.preferences);
       setReaderSettings(settings);
-      changeZoom(settings.zoom);
       if (!doNotTrack) {
         latest.current = details.progress;
         setProgress(details.progress);
@@ -168,14 +173,29 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       active.current = false;
       request.abort();
     };
-  }, [bookUrl, onSignedOut, doNotTrack, changeZoom]);
+  }, [bookUrl, onSignedOut, doNotTrack]);
+
+  useEffect(() => {
+    if (!atEnd) return;
+    const request = new AbortController();
+    const query = new URLSearchParams(bookUrl.split('?', 2)[1]);
+    if (intake) query.set('preview', 'true');
+    setNextRelease(null);
+    fetch(`${url}/next?${query}`, { signal: request.signal }).then(async response => {
+      if (response.status === 401) return onSignedOut();
+      if (response.status !== 200) return;
+      const release = await response.json() as Continuation;
+      if (!request.signal.aborted) setNextRelease(release);
+    }).catch(() => {});
+    return () => request.abort();
+  }, [atEnd, bookUrl, intake, onSignedOut, url]);
 
   async function saveReaderPreferences(scope: 'default' | 'series' | 'inherit') {
     if (!book || savingPreferences) return;
     setSavingPreferences(true);
     setPreferencesStatus('');
     setPreferencesError('');
-    const settings = { ...readerSettings, zoom: Math.round(zoom) };
+    const settings = readerSettings;
     try {
       if (scope === 'default') {
         const response = await putReaderPreferences(readerDefaultsUrl, settings);
@@ -202,6 +222,10 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
 
   const move = useCallback((amount: number) => {
     if (!book) return;
+    if (amount > 0 && atEnd && nextHref) {
+      window.location.hash = nextHref;
+      return;
+    }
     if (!paged) {
       const current = scrollPosition.current.page;
       const target = current + amount;
@@ -216,7 +240,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
         ? { page: end + 1, forward: pageStatus === 'ready' && current.page === page } : current;
       return start > 0 ? { page: pageRange(start - 1, book.pageCount, layout)[0], forward: false } : current;
     });
-  }, [book, layout, page, pageStatus, paged]);
+  }, [atEnd, book, layout, nextHref, page, pageStatus, paged]);
 
   useEffect(() => {
     if (!book) return;
@@ -365,7 +389,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
                 savePosition(last);
               }
             }} /> : <ReaderScroll canvas={canvas} url={url} pages={book.pageSizes}
-            settings={{ ...readerSettings, zoom }} target={scrollTarget} onPosition={(position, status) => {
+            settings={readerSettings} zoom={zoom} target={scrollTarget} onPosition={(position, status) => {
               scrollPosition.current = position;
               setNavigation(current => current.page === position.page ? current : { page: position.page, forward: false });
               if (status === 'loading') setSettled(null);
@@ -384,15 +408,16 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
         {/* The scrollport handles pointer clicks so touch panning stays native. */}
         {paged && zoneWidth > 0 && (['left', 'right'] as const).map(side => {
           const step = (side === 'left') === forwardOnLeft ? 1 : -1;
-          const label = `${step === 1 ? 'Next' : 'Previous'} page (${side} edge)`;
+          const label = `${step === 1 ? nextLabel : 'Previous page'} (${side} edge)`;
           return <button key={side} type="button" aria-label={label}
-            disabled={step < 0 ? first === 0 : last + 1 >= book.pageCount} onClick={() => move(step)}
+            disabled={step < 0 ? first === 0 : atEnd && !nextHref} onClick={() => move(step)}
             className={`reader-page-turn-zone pointer-events-none absolute inset-y-0 outline-offset-[-4px] ${side === 'left' ? 'left-0' : 'right-0'}
               ${dialog === 'settings' ? 'reader-page-turn-preview' : ''}`}
             style={{ width: `${zoneWidth}%` }} />;
         })}
       </div>}
       {book && showControls && <ReaderPagination page={page + 1} first={first + 1} last={last + 1} count={book.pageCount} direction={controlDirection}
+        continuation={nextHref ? { href: nextHref, label: nextLabel } : undefined}
         onPage={number => {
           if (paged) setNavigation({ page: number - 1, forward: false });
           else setScrollTarget({ page: number - 1, offset: 0 });
@@ -411,7 +436,8 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
             {preferences.series ? 'This series has its own saved settings. ' : 'This series follows the reader defaults. '}
             Changes apply to this session until you save them.
           </p>
-          <ReaderPreferenceFields settings={{ ...readerSettings, zoom }} onChange={applyReaderSettings} disabled={savingPreferences} inReader />
+          <ReaderPreferenceFields settings={readerSettings} onChange={applyReaderSettings} disabled={savingPreferences}
+            zoomControls={{ value: zoom, onChange: changeZoom }} />
           {preferencesStatus && <p role="status" className="m-0 text-sm text-muted">{preferencesStatus}</p>}
           {preferencesError && <p role="alert" className="m-0 text-sm text-danger">{preferencesError}</p>}
         </div>
