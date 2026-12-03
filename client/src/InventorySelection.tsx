@@ -31,8 +31,8 @@ export function useInventorySelection(scope: string, eligibleIds: string[], pers
   };
 }
 
-export function SelectionCheckbox({ label, checked, onChange, disabled = false }: {
-  label: string; checked: boolean | 'mixed'; onChange: () => void; disabled?: boolean;
+export function SelectionCheckbox({ label, checked, onChange, disabled = false, showLabel = false }: {
+  label: string; checked: boolean | 'mixed'; onChange: () => void; disabled?: boolean; showLabel?: boolean;
 }) {
   const input = useRef<HTMLInputElement>(null);
   const Mark = checked === 'mixed' ? Minus : Check;
@@ -40,8 +40,8 @@ export function SelectionCheckbox({ label, checked, onChange, disabled = false }
     if (input.current) input.current.indeterminate = checked === 'mixed';
   }, [checked]);
 
-  return <label className="grid size-11 shrink-0 place-items-center has-enabled:cursor-pointer">
-    <input ref={input} className="peer sr-only" type="checkbox" aria-label={label} checked={checked === true}
+  return <label className={`shrink-0 has-enabled:cursor-pointer ${showLabel ? 'flex min-h-11 w-fit items-center gap-2' : 'grid size-11 place-items-center'}`}>
+    <input ref={input} className="peer sr-only" type="checkbox" aria-label={showLabel ? undefined : label} checked={checked === true}
       disabled={disabled} onChange={onChange} />
     <span aria-hidden="true" className="relative size-5 rounded-full border border-control bg-field
       peer-checked:border-accent peer-checked:bg-accent peer-checked:text-accent-ink
@@ -49,6 +49,7 @@ export function SelectionCheckbox({ label, checked, onChange, disabled = false }
       peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-accent">
       {checked !== false && <Mark className="absolute inset-0 m-auto size-3.5" strokeWidth={3} />}
     </span>
+    {showLabel && <span className="font-medium peer-disabled:opacity-45">{label}</span>}
   </label>;
 }
 

@@ -1,10 +1,11 @@
-"""Exercise the packaged Windows update helper and its restart on the configured LAN port."""
+"""Exercise the Windows background launcher and unattended updates on the configured LAN port."""
 
 import argparse
 import json
 import os
 import shutil
 import socket
+import struct
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -29,6 +30,34 @@ def stop_listener(executable, port):
         path = subprocess.check_output(["powershell", "-NoProfile", "-NonInteractive", "-Command", script], text=True).strip()
         assert path and Path(path).samefile(executable), (path, executable)
         subprocess.run(["taskkill", "/PID", str(pid), "/F"], check=True, capture_output=True)
+
+
+def verify_launcher(launcher, browser, server_id, data, port, env):
+    with launcher.open("rb") as image:
+        image.seek(0x3C)
+        (header_offset,) = struct.unpack("<I", image.read(4))
+        image.seek(header_offset + 4 + 20 + 68)
+        assert struct.unpack("<H", image.read(2)) == (2,), "The launcher should use the Windows GUI subsystem."
+
+    def launch(option, expected=0):
+        command = subprocess.run([str(launcher), option], cwd=launcher.parent, env=env, timeout=55)
+        assert command.returncode == expected, (option, command.returncode)
+
+    restarted_pid = listener_pid(port)
+    launch("--status")
+    launch("--start")
+    assert restarted_pid is not None and listener_pid(port) == restarted_pid
+    launch("--stop")
+    assert listener_pid(port) is None
+    launch("--status", expected=1)
+
+    launch("--start")
+    launch("--status")
+    assert listener_pid(port) not in (None, restarted_pid)
+    assert browser.server_id() == server_id
+    assert (data / "server.log").is_file()
+    launch("--stop")
+    assert listener_pid(port) is None
 
 
 def verify(installation, setup, port):
@@ -84,10 +113,12 @@ def verify(installation, setup, port):
                     assert status["lastFailedTag"] == (tag if failing else None), status
                     assert status["version"] == current["version"], status
                     assert listener_pid(port) != old_pid
+                verify_launcher(installation / "MangaOrganizer.exe", browser, server_id, data, port,
+                                {**env, "MANGA_ORGANIZER_DATA_DIR": str(data)})
             finally:
                 stop_listener(executable, port)
                 server.wait(timeout=15)
-    print("Passed Windows LAN update eligibility, failed-setup recovery, silent setup and restart with the original session.")
+    print("Passed Windows LAN updates, failed-setup recovery, silent setup, and launcher stop and restart with the original session.")
 
 
 if __name__ == "__main__":

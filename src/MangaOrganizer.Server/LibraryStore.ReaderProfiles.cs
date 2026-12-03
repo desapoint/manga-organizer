@@ -2,7 +2,7 @@ using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record NamedReaderProfile(ReaderSettings Inherited, ReaderSettings? Custom);
+internal sealed record NamedReaderProfile(ReaderSettings? Inherited, ReaderSettings? Custom);
 internal sealed record SeriesReaderProfileChoice(string Profile, string? DetectedProfile);
 internal sealed record ReaderProfiles(ReaderSettings? Defaults, IReadOnlyDictionary<string, NamedReaderProfile> Profiles)
 {
@@ -45,15 +45,10 @@ internal sealed partial class LibraryStore
 
     private static NamedReaderProfile ReadNamedReaderProfile(SqliteCommand command, string profile, ReaderSettings? defaults)
     {
-        var inherited = (defaults ?? new("rtl", "single", "page", 25, ReadingWidthPercent: 60)) with
-        {
-            Mode = profile == "webtoon" ? "vertical" : "paged",
-            Direction = profile == "western" ? "ltr" : "rtl",
-        };
         if (!command.Parameters.Contains("$profileKey")) command.Parameters.Add("$profileKey", SqliteType.Text);
         command.Parameters["$profileKey"].Value = ProfilePreferenceKey(profile);
         command.CommandText = $"SELECT {ReaderSettingsColumns} FROM reader_preference WHERE owner_id = $owner AND work_key = $profileKey;";
-        return new(inherited, ReadReaderSettings(command));
+        return new(defaults, ReadReaderSettings(command));
     }
 
     public SeriesReaderProfileChoice? ReadSeriesReaderProfile(Guid root, string series, Guid owner)

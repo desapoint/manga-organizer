@@ -41,6 +41,11 @@ try {
         !(Test-Path -LiteralPath $installedSetup)) {
         throw 'Windows Installed Apps did not get a working Modify command.'
     }
+    $startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Manga Organizer.lnk'
+    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($startMenu)
+    if ($shortcut.TargetPath -ne "$installation\MangaOrganizer.exe") {
+        throw 'The Start menu shortcut did not target the background launcher.'
+    }
     python tests/foundation_smoke.py --app "$installation\MangaOrganizer.Server.exe"
 
     Run-Setup $installedSetup ($setupFlags + '/LANACCESS=1' + '/WEBPORT=18787')
@@ -70,6 +75,7 @@ try {
     Run-Setup "$installation\unins000.exe" $silent
 }
 if ((Test-Path -LiteralPath "$installation\MangaOrganizer.Server.exe") -or
+    (Test-Path -LiteralPath "$installation\MangaOrganizer.exe") -or
     (Test-Path -LiteralPath $installedSetup) -or (Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue)) {
     throw 'The uninstaller left installer files or a firewall rule in place.'
 }

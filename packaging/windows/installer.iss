@@ -9,7 +9,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\Manga Organizer
 DisableProgramGroupPage=yes
-UninstallDisplayIcon={app}\MangaOrganizer.Server.exe
+UninstallDisplayIcon={app}\MangaOrganizer.exe
 OutputBaseFilename=MangaOrganizer-Setup-win-x64
 Compression=lzma2
 SolidCompression=yes
@@ -21,7 +21,7 @@ RestartApplications=no
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{userprograms}\Manga Organizer"; Filename: "{app}\MangaOrganizer.Server.exe"; WorkingDir: "{app}"
+Name: "{userprograms}\Manga Organizer"; Filename: "{app}\MangaOrganizer.exe"; WorkingDir: "{app}"
 Name: "{userprograms}\Modify Manga Organizer"; Filename: "{app}\MangaOrganizer.Setup.exe"; WorkingDir: "{app}"
 
 [Registry]
@@ -31,7 +31,7 @@ Root: HKCU; Subkey: "Software\MangaOrganizer\Install"; Flags: uninsdeletekey
 Type: files; Name: "{app}\MangaOrganizer.Setup.exe"
 
 [Run]
-Filename: "{app}\MangaOrganizer.Server.exe"; Description: "Start Manga Organizer"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\MangaOrganizer.exe"; Description: "Start Manga Organizer"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Code]
 const

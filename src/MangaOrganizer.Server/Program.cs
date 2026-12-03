@@ -10,6 +10,11 @@ using Microsoft.Data.Sqlite;
 
 const string sessionScheme = CookieAuthenticationDefaults.AuthenticationScheme;
 const string bootstrapPasswordSetting = "MANGA_ORGANIZER_BOOTSTRAP_PASSWORD";
+if (OperatingSystem.IsWindows() && WindowsAppLauncher.IsLauncher)
+{
+    Environment.ExitCode = WindowsAppLauncher.Run(args);
+    return;
+}
 if (OperatingSystem.IsWindows() &&
     args is [WindowsInstallerUpdate.ApplyArgument, var installationPath, var serverPid, var updateData, var updateTag, .. var originalArgs] &&
     int.TryParse(serverPid, out var windowsParent) && windowsParent > 0 && ReleaseVersion.Parse(updateTag) is not null)
@@ -41,6 +46,7 @@ var dataDirectory = Path.GetFullPath(builder.Configuration["MANGA_ORGANIZER_DATA
     "MangaOrganizer"));
 using var dataLease = AcquireDataLease(dataDirectory);
 if (dataLease is null) return;
+using var backgroundLog = WindowsAppLauncher.RedirectBackgroundLog(dataDirectory);
 try
 {
     var schemaVersion = DatabaseMigrations.Apply(dataDirectory);
@@ -179,7 +185,17 @@ api.MapDelete("/session", async (HttpContext context, IAntiforgery antiforgery) 
     return Results.NoContent();
 }).RequireAuthorization();
 
-await app.RunAsync();
+if (OperatingSystem.IsWindows())
+{
+    await using (app)
+    {
+        await app.StartAsync();
+        await using var control = new WindowsServerControl(WindowsServerControl.Name(AppContext.BaseDirectory),
+            WindowsServerControl.BrowserAddress(app.Urls), app.Lifetime.StopApplication);
+        await app.WaitForShutdownAsync();
+    }
+}
+else await app.RunAsync();
 
 static FileStream? AcquireDataLease(string directory)
 {
