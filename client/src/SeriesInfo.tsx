@@ -67,7 +67,8 @@ export type Details = {
   chapters: { volume: string | null; chapter: string; contentId: string | null; readableFiles: number; completed: boolean;
     preferredContentId?: string; missing?: boolean; title?: string; mapped?: boolean; pageCount?: number; pagesRead?: number;
     fromVolumeArchive?: boolean; volumeLinked?: boolean }[];
-  reading: { contentId: string; relativePath: string; pageIndex: number | null; pageCount: number | null; hasFinishedFile: boolean } | null;
+  reading: { contentId: string; relativePath: string; pageIndex: number | null; pageCount: number | null; hasFinishedFile: boolean;
+    fileId?: string; seriesKey?: string; atEnding?: boolean } | null;
 };
 
 const kinds = [{ value: 'manga', label: 'Manga' }, { value: 'doujin', label: 'Doujin' }] as const;

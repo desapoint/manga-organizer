@@ -804,7 +804,8 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
             {metadata && ` · ${publicationType(metadata)}`}</p>}
           {metadata?.summary && <p className="m-0 line-clamp-3 max-w-prose text-sm text-detail">{metadata.summary}</p>}
           {series && <div className="action-row">
-            {reading && <ActionLink icon={BookOpen} href={seriesReaderHref(reading.contentId, rootId, seriesKey, !published)}>
+            {reading && <ActionLink icon={BookOpen} href={seriesReaderHref(reading.contentId, rootId, reading.seriesKey ?? seriesKey, !published,
+              { fileId: reading.fileId, atEnding: reading.atEnding })}>
               {!published ? 'Preview file' : reading.pageIndex !== null ? 'Continue reading' : reading.hasFinishedFile ? 'Read next file' : 'Start reading'}
             </ActionLink>}
             <Button variant="secondary" icon={Info} onClick={() => setDialog('info')}>More info</Button>

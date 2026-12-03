@@ -200,7 +200,8 @@ export function Workspace({ serverId, signingOut, error, onSignOut, onSignedOut,
       : scoped ? seriesHref(rootId, seriesKey) : '#library';
     return <Reader key={hash} contentId={contentId} onSignedOut={onSignedOut} rootId={rootId} seriesKey={seriesKey}
       fileId={file && /^[a-f0-9]{32}$/i.test(file) ? file : undefined}
-      intake={intake} doNotTrack={doNotTrack} releaseContext={{ chapter: query.get('chapter') ?? undefined, volume: query.get('volume') }}
+      intake={intake} doNotTrack={doNotTrack} resumeEnding={!doNotTrack && query.get('atEnding') === 'true'}
+      releaseContext={{ chapter: query.get('chapter') ?? undefined, volume: query.get('volume') }}
       back={back} backLabel={intake ? 'Back to intake' : scoped ? 'Back to series' : 'Back to library'} />;
   }
 

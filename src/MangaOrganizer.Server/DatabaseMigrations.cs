@@ -63,6 +63,7 @@ internal static class DatabaseMigrations
         new("0049-reader-width-percent"),
         new("0050-reader-profiles"),
         new("0051-reader-profile-detection", (_, command, _) => LibraryStore.InitializeReaderDetections(command)),
+        new("0052-reader-finish-tile"),
     ];
 
     public static int Apply(string dataDirectory)

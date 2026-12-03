@@ -122,6 +122,18 @@ internal static class ReaderEndpoints
             return Results.NoContent();
         });
 
+        reader.MapGet("/{contentId}/ending", (string contentId, string? file, Guid? root, string? series, bool? preview,
+            HttpContext context, LibraryStore store, BookReader books, CancellationToken cancellationToken) =>
+        {
+            if (!TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!TryContentId(contentId, out var content)) return Results.NotFound();
+            if (books.Open(content, cancellationToken, file, root, series) is not { } book) return Unavailable();
+            var source = book.Source;
+            return Results.Ok(store.ReadReaderEnding(source.RootId, source.SeriesKey, source.FileId, content, owner, preview != true,
+                candidate => books.Open(candidate.ContentId, cancellationToken, candidate.FileId, candidate.RootId, candidate.SeriesKey)
+                    ?.Source.FileId == candidate.FileId));
+        });
+
         reader.MapGet("/{contentId}/pages/{index:int}", (string contentId, int index, HttpContext context, BookReader books,
             CancellationToken cancellationToken) =>
         {
@@ -150,6 +162,7 @@ internal static class ReaderEndpoints
                 return Results.BadRequest();
             if (books.Open(content, cancellationToken) is not { } book) return Unavailable();
             if (change.PageIndex >= book.Pages.Count) return Results.BadRequest();
+            if (change.FinishBoundary && (change.Completed != true || change.PageIndex != book.Pages.Count - 1)) return Results.BadRequest();
             if (books.Page(content, book.Pages[change.PageIndex], cancellationToken) is null) return Unavailable();
 
             var result = store.SaveProgress(owner, content, change, book.Pages.Count);

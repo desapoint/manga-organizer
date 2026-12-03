@@ -30,6 +30,7 @@ export type ReaderSettings = {
   mode: typeof modes[number]['value'];
   readingWidth: number;
   readingWidthPercent?: number;
+  hideFinishTile?: boolean;
 };
 
 export type ReaderPreferences = { defaults: ReaderSettings | null; series: ReaderSettings | null;
@@ -123,6 +124,11 @@ export function ReaderPreferenceFields({ settings, onChange, disabled }: {
     <div className="grid min-w-0 content-start gap-4">
       <Select label="Viewer mode" options={modes} value={mode} disabled={disabled} className="max-w-64"
         onChange={mode => onChange({ ...settings, mode })} />
+      <label className="flex max-w-max items-start gap-2 text-sm">
+        <input type="checkbox" checked={settings.hideFinishTile ?? false}
+          onChange={event => onChange({ ...settings, hideFinishTile: event.currentTarget.checked })} />
+        <span>Hide finish tile between consecutive files</span>
+      </label>
       {mode !== 'vertical' && <div className="grid justify-items-start gap-1.5">
         <span className={labelClass} aria-hidden="true">Reading direction</span>
         <SegmentedControl label="Reading direction" options={directions} value={direction} onChange={direction => onChange({ ...settings, direction })} />

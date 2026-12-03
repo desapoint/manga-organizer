@@ -132,6 +132,7 @@ export function useReaderGestures(view: string | null, horizontalScroll: boolean
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
     if (event.isPrimary) suppressClick.current = false;
     if (event.pointerType !== 'mouse' || event.button !== 0) return;
+    if (event.target instanceof Element && event.target.closest('button, a, input, textarea, select, [contenteditable]')) return;
     const port = event.currentTarget;
     const { left, top } = port.getBoundingClientRect();
     const x = event.clientX - left - port.clientLeft;
