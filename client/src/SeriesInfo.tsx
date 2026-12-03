@@ -9,7 +9,7 @@ import { getCsrfToken } from './api';
 import { linkedSeriesAction, publicationStatuses, ROOTS_URL } from './library';
 import { MultiValueField } from './MultiValueField';
 import { Select } from './Select';
-import { ProviderCoverPreview } from './SeriesCover';
+import { CoverPreview, ProviderCoverPreview } from './SeriesCover';
 import { SeriesCoverEditor } from './SeriesCoverEditor';
 import { ChooseSeriesCover, coverForMatch, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
@@ -644,6 +644,29 @@ export function MetadataDescription({ metadata, layout = 'standard' }: { metadat
     {metadata.providerDetails && <ProviderFacts details={metadata.providerDetails} tiles={preview} />}
     <SeriesTagDetails tags={metadata.tags} />
   </div>;
+}
+
+export function SeriesMetadataDialog({ metadata, fallbackTitle = 'Series metadata', cover, reviewActions, onClose }: {
+  metadata: Metadata | null; fallbackTitle?: string; cover?: { src: string; largeSrc?: string };
+  reviewActions?: ReactNode; onClose: () => void;
+}) {
+  const title = metadata?.title ?? fallbackTitle;
+  return <Modal title={title} wide onClose={onClose}
+    headerClassName="border-b border-line pb-3 sm:pb-4 [&_h2]:wrap-anywhere [&_h2]:text-xl sm:[&_h2]:text-2xl">
+    <div className="grid gap-5 sm:grid-cols-[9rem_minmax(0,1fr)] sm:gap-6">
+      <aside aria-label="Cover and publication status" className="grid min-w-0 justify-items-start self-start gap-2.5">
+        <CoverPreview title={title} src={cover?.src ?? metadata?.providerDetails?.coverUrl ?? undefined}
+          largeSrc={cover ? cover.largeSrc : metadata?.providerDetails?.coverLargeUrl ?? undefined} source={cover ? undefined : 'AniList'}
+          className="h-36 max-h-[45dvh] w-24 rounded-lg sm:h-54 sm:w-36 [&_img]:object-top" />
+        {reviewActions && metadata?.providerUrl && <ActionLink variant="secondary" icon={ExternalLink} href={metadata.providerUrl}
+          target="_blank" rel="noreferrer">Open AniList</ActionLink>}
+        {metadata && <MetadataStatus metadata={metadata} showProviderLink={!reviewActions} />}
+      </aside>
+      {metadata ? <MetadataDescription key={metadata.providerId} metadata={metadata} layout="preview" /> :
+        <p className="m-0 text-sm text-muted">No series metadata has been assigned.</p>}
+    </div>
+    {reviewActions && <ModalFooter>{reviewActions}</ModalFooter>}
+  </Modal>;
 }
 
 export function SeriesInfo({ onChange, suggestion, actions, reviewFiles, lookupTitle, coverDraft, onCoverDraftChange, ...context }: SeriesContext & CoverDraftProps & {

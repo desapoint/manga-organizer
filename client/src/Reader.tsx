@@ -12,7 +12,7 @@ import type { ProfileConfiguration, ReaderPreferences, ReaderProfileChoice, Read
 import { ReaderReleaseMenu } from './ReaderReleaseMenu';
 import { EditReleaseTags } from './ReleaseTagsEditor';
 import { ReaderPagination } from './ReaderPagination';
-import { MetadataDescription, MetadataStatus } from './SeriesInfo';
+import { SeriesMetadataDialog } from './SeriesInfo';
 import { Select } from './Select';
 import { useToast } from './Toast';
 import type { Metadata } from './SeriesInfo';
@@ -105,6 +105,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const visibilityButton = useRef<HTMLButtonElement>(null);
   const restoreControlsFocus = useRef(false);
   const series = book?.series;
+  const seriesCover = book && `${ROOTS_URL}/${book.file.rootId}/series/${book.file.seriesKey}/cover`;
   const title = series?.releaseTitle ?? series?.title ?? book?.title ?? 'Reader';
   const chapters = series && chapterLabel(series.chapters);
   const heading = [title, series?.volume && `Vol. ${series.volume}`, chapters && `Ch. ${chapters}`].filter(Boolean).join(' · ');
@@ -475,14 +476,9 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
           <ReaderPreferenceFields settings={readerSettings} onChange={updateSeriesSettings} disabled={!book || selectingProfile} />
         </div>
       </Modal>}
-      {dialog === 'series' && <Modal title="Series metadata" onClose={() => setDialog(null)}>
-        <div className="grid gap-4">
-          <strong>{series?.title ?? book?.title}</strong>
-          {series?.metadata ? <><MetadataStatus metadata={series.metadata} showProviderLink />
-            <MetadataDescription metadata={series.metadata} /></> :
-            <p className="m-0 text-sm text-muted">No series metadata has been assigned.</p>}
-        </div>
-      </Modal>}
+      {dialog === 'series' && <SeriesMetadataDialog metadata={series?.metadata ?? null} fallbackTitle={series?.title ?? book?.title}
+        cover={seriesCover ? { src: seriesCover, largeSrc: `${seriesCover}?highResolution=true` } : undefined}
+        onClose={() => setDialog(null)} />}
       {dialog === 'file' && book && <Modal title="File details" onClose={() => setDialog(null)}>
         <dl className="m-0 grid gap-3 text-sm wrap-anywhere">
           <div><dt className="text-muted">Filename</dt><dd>{book.title}</dd></div>
