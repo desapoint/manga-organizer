@@ -10,6 +10,18 @@ using Microsoft.Data.Sqlite;
 
 const string sessionScheme = CookieAuthenticationDefaults.AuthenticationScheme;
 const string bootstrapPasswordSetting = "MANGA_ORGANIZER_BOOTSTRAP_PASSWORD";
+if (OperatingSystem.IsWindows() &&
+    args is [WindowsInstallerUpdate.ApplyArgument, var installationPath, var serverPid, var updateData, var updateTag, .. var originalArgs] &&
+    int.TryParse(serverPid, out var windowsParent) && windowsParent > 0 && ReleaseVersion.Parse(updateTag) is not null)
+{
+    try { await WindowsInstallerUpdate.ApplyAsync(installationPath, windowsParent, updateData, updateTag, originalArgs); }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException or OperationCanceledException or System.ComponentModel.Win32Exception)
+    {
+        Console.Error.WriteLine($"Windows update failed: {error.Message}");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
 if (args is [PortableUpdate.ApplyArgument, var installPath, var parentId, .. var startupArguments] &&
     int.TryParse(parentId, out var pid) && pid > 0)
 {
@@ -81,7 +93,7 @@ builder.Services.AddSingleton(services => new ManagedFileOperations(services.Get
 builder.Services.AddSingleton(_ => new MetadataAgent(builder.Configuration["MANGA_ORGANIZER_METADATA_SERVICE_URL"]));
 builder.Services.AddSingleton<AniListProgressSync>();
 builder.Services.AddSingleton<GitHubReleaseFeed>();
-builder.Services.AddSingleton(services => new ServerUpdater(services.GetRequiredService<GitHubReleaseFeed>(), installation, args));
+builder.Services.AddSingleton(services => new ServerUpdater(services.GetRequiredService<GitHubReleaseFeed>(), installation, dataDirectory, args));
 builder.Services.AddHostedService(services => services.GetRequiredService<LibraryScanQueue>());
 builder.Services.AddHostedService<MetadataSuggestionWorker>();
 builder.Services.AddHostedService<ReaderProfileDetectionWorker>();

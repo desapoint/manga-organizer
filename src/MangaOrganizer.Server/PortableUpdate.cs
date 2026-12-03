@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Formats.Tar;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
@@ -12,7 +11,7 @@ internal static class PortableUpdate
     private const long MaxExtractedBytes = 1536L * 1024 * 1024;
     private const int MaxFiles = 4096;
     private static readonly StringComparer PathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-    private static string Executable => OperatingSystem.IsWindows() ? "MangaOrganizer.Server.exe" : "MangaOrganizer.Server";
+    internal static string Executable => OperatingSystem.IsWindows() ? "MangaOrganizer.Server.exe" : "MangaOrganizer.Server";
 
     internal static string? AssetName => (OperatingSystem.IsWindows(), OperatingSystem.IsLinux(), RuntimeInformation.ProcessArchitecture) switch
     {
@@ -77,16 +76,19 @@ internal static class PortableUpdate
     internal static void Start(string stagedPayload, string[] startupArguments)
     {
         CheckInstall(AppContext.BaseDirectory, ReadManifest(stagedPayload));
-        var probe = Path.Combine(AppContext.BaseDirectory, ".manga-update-" + Guid.NewGuid().ToString("N"));
+        VerifyWritable(AppContext.BaseDirectory);
+        UpdateProcess.StartHelper(stagedPayload, ApplyArgument, AppContext.BaseDirectory, [], startupArguments);
+    }
+
+    internal static void VerifyWritable(string directory)
+    {
+        var probe = Path.Combine(directory, ".manga-update-" + Guid.NewGuid().ToString("N"));
         using (new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) { }
-        var process = PrepareProcess(stagedPayload);
-        process.ArgumentList.Add(ApplyArgument);
-        process.ArgumentList.Add(AppContext.BaseDirectory);
-        process.ArgumentList.Add(Environment.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        foreach (var argument in startupArguments) process.ArgumentList.Add(argument);
-        // Keep the original working directory for relative server configuration.
-        process.WorkingDirectory = Environment.CurrentDirectory;
-        using var helper = Process.Start(process) ?? throw new IOException("Could not start the portable updater.");
+    }
+
+    internal static void CopyPayload(string source, string target)
+    {
+        foreach (var relative in ReadManifest(source)) Copy(ResolvePath(source, relative), ResolvePath(target, relative));
     }
 
     internal static async Task ApplyAsync(string target, int parentId, string[] startupArguments)
@@ -96,13 +98,7 @@ internal static class PortableUpdate
         if (PathComparer.Equals(source, target)) throw new IOException("The update must be staged separately.");
         var incoming = ReadManifest(source);
         var existing = CheckInstall(target, incoming);
-        try
-        {
-            using var parent = Process.GetProcessById(parentId);
-            using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(2));
-            await parent.WaitForExitAsync(deadline.Token);
-        }
-        catch (ArgumentException) { } // The server already exited.
+        await UpdateProcess.WaitForServerAsync(parentId);
 
         var backup = Path.Combine(Path.GetDirectoryName(source)!, "previous");
         var touched = new HashSet<string>(PathComparer);
@@ -125,7 +121,7 @@ internal static class PortableUpdate
                 File.Delete(ResolvePath(target, relative));
                 touched.Add(relative);
             }
-            Restart(target, startupArguments);
+            UpdateProcess.Restart(target, startupArguments);
             Console.WriteLine($"Updated Manga Organizer. Previous portable binaries: {backup}");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
@@ -138,7 +134,7 @@ internal static class PortableUpdate
                 if (File.Exists(from)) Copy(from, destination);
                 else File.Delete(destination);
             }
-            Restart(target, startupArguments);
+            UpdateProcess.Restart(target, startupArguments);
             throw;
         }
     }
@@ -197,15 +193,5 @@ internal static class PortableUpdate
         {
             File.Delete(temporary);
         }
-    }
-
-    private static ProcessStartInfo PrepareProcess(string target) => new(Path.Combine(target, Executable)) { UseShellExecute = false };
-
-    private static void Restart(string target, string[] startupArguments)
-    {
-        var start = PrepareProcess(target);
-        start.WorkingDirectory = Environment.CurrentDirectory;
-        foreach (var argument in startupArguments) start.ArgumentList.Add(argument);
-        using var restarted = Process.Start(start) ?? throw new IOException("Could not restart Manga Organizer.");
     }
 }

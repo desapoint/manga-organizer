@@ -6,12 +6,13 @@ import { useToast } from './Toast';
 import { ActionLink, Button, SectionHeader } from './ui';
 
 const url = '/api/updates';
+const installedUpdate = 'manga-organizer:installed-update';
 const channels = [
   { value: 'stable', label: 'Stable releases' },
   { value: 'prerelease', label: 'Include prereleases' },
 ] as const;
 type Channel = typeof channels[number]['value'];
-type Configuration = { channel: Channel; version: string; method: 'installer' | 'portable' | 'container'; canInstall: boolean };
+type Configuration = { channel: Channel; version: string; method: 'installer' | 'portable' | 'container'; canInstall: boolean; lastFailedTag?: string };
 type Result = {
   configuration: Configuration; channelHasReleases: boolean;
   available: { tag: string; title: string; url: string; prerelease: boolean; image: string | null } | null;
@@ -52,8 +53,11 @@ export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
   const [configuration, setConfiguration] = useState<Configuration>();
   const [result, setResult] = useState<Result>();
   const [error, setError] = useState('');
-  const [activity, setActivity] = useState<'saving' | 'checking' | 'installing'>();
+  const [activity, setActivity] = useState<'saving' | 'checking' | 'installing' | 'restarting'>();
+  const updateRequest = useRef<AbortController>(null);
   const notify = useToast();
+
+  useEffect(() => () => updateRequest.current?.abort(), []);
 
   useEffect(() => {
     const request = new AbortController();
@@ -62,11 +66,17 @@ export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error();
       const settings = await response.json() as Configuration;
-      if (!request.signal.aborted) setConfiguration(settings);
+      if (!request.signal.aborted) {
+        setConfiguration(settings);
+        if (sessionStorage.getItem(installedUpdate) === settings.version) {
+          sessionStorage.removeItem(installedUpdate);
+          notify('success', `Manga Organizer ${settings.version} is ready.`);
+        }
+      }
     }
     void load().catch(() => { if (!request.signal.aborted) setError('Could not load the update settings.'); });
     return () => request.abort();
-  }, [onSignedOut]);
+  }, [notify, onSignedOut]);
 
   async function saveChannel(channel: Channel) {
     if (!configuration) return;
@@ -111,6 +121,8 @@ export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
   async function install() {
     const tag = result?.available?.tag;
     if (!tag) return;
+    const request = new AbortController();
+    updateRequest.current = request;
     setError('');
     setActivity('installing');
     try {
@@ -118,19 +130,41 @@ export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
         body: JSON.stringify({ tag }),
+        signal: request.signal,
       });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {
         const details = await response.json().catch(() => null);
         throw new Error(details?.message ?? 'Could not stage the update.');
       }
-      const { method } = await response.json() as { method: Configuration['method'] };
-      notify('success', method === 'installer' ? 'Setup opened on the server PC.' : 'Update verified. The server is restarting.');
       setResult(undefined);
+      setActivity('restarting');
+      const version = tag.replace(/^v/, '');
+      const deadline = Date.now() + 6 * 60_000;
+      while (!request.signal.aborted && Date.now() < deadline) {
+        await new Promise(resolve => window.setTimeout(resolve, 3_000));
+        if (request.signal.aborted) return;
+        const status = await fetch(url, { cache: 'no-store', signal: AbortSignal.any([request.signal, AbortSignal.timeout(5_000)]) })
+          .catch(() => null);
+        if (status?.status === 401) return onSignedOut();
+        if (!status?.ok) continue;
+        const installed = await status.json().catch(() => null) as Configuration | null;
+        if (installed?.version === version) {
+          sessionStorage.setItem(installedUpdate, version);
+          window.location.reload();
+          return;
+        }
+        if (installed?.lastFailedTag === tag) {
+          setConfiguration(installed);
+          throw new Error('Windows setup could not complete. The previous server is running.');
+        }
+      }
+      if (!request.signal.aborted) throw new Error('Could not confirm that the updated server is ready. Check the server again in a moment.');
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Could not stage the update.');
+      if (!request.signal.aborted) setError(failure instanceof Error ? failure.message : 'Could not stage the update.');
     } finally {
-      setActivity(undefined);
+      if (!request.signal.aborted) setActivity(undefined);
+      updateRequest.current = null;
     }
   }
 
@@ -146,6 +180,10 @@ export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
       </Button>
     </div>
     {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}
+    {!error && !activity && configuration?.lastFailedTag && <p role="status" className="m-0 text-sm text-danger">
+      Windows setup could not install {configuration.lastFailedTag}.
+    </p>}
+    {activity === 'restarting' && <p role="status" className="m-0 text-sm text-muted">Installing update and waiting for the server to restart…</p>}
     {result && !available && <p role="status" className="m-0 text-sm text-muted">
       {result.channelHasReleases ? 'You’re up to date on this channel.' : 'No release is available for this build on the selected channel.'}
     </p>}
@@ -156,10 +194,10 @@ export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
         <code className="select-all text-sm wrap-anywhere">{available.image}</code>
       </>}
       {configuration?.method === 'installer' && !configuration.canInstall &&
-        <p className="m-0 text-sm text-muted">Open Settings from the Windows server’s loopback address to start setup.</p>}
+        <p className="m-0 text-sm text-muted">Run the Windows installer on the server to update this installation.</p>}
       <div className="action-row">
         {configuration?.canInstall && <Button icon={Download} disabled={!!activity} onClick={() => void install()}>
-          {activity === 'installing' ? 'Downloading and verifying…' : configuration.method === 'installer' ? 'Open update installer' : 'Install and restart'}
+          {activity === 'installing' ? 'Downloading and verifying…' : 'Install and restart'}
         </Button>}
         <ActionLink variant="secondary" icon={ExternalLink} href={available.url} target="_blank" rel="noreferrer">Release notes</ActionLink>
       </div>

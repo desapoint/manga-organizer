@@ -130,7 +130,12 @@ begin
   NewLan := NetworkPage.SelectedValueIndex = 1;
   Result := '';
   if (NewPort < 1) or (NewPort > 65535) then
-    Result := 'Choose a port between 1 and 65535.';
+    Result := 'Choose a port between 1 and 65535.'
+  else if (ExpandConstant('{param:MOUPDATE|0}') = '1') and
+    ((CompareText(ExpandConstant('{app}'), PreviousPath) <> 0) or
+     not FileExists(ExpandConstant('{app}\MangaOrganizer.Server.exe')) or
+     (NewPort <> PreviousPort) or (NewLan <> (PreviousLan = 1))) then
+    Result := 'An unattended update requires the registered installation and its saved network settings.';
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);

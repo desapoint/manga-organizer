@@ -56,7 +56,7 @@ try {
         throw 'Modify did not create the scoped firewall rule and matching listener settings.'
     }
 
-    Run-Setup "$outputPath\MangaOrganizer-Setup-win-x64.exe" ($setupFlags + '/MOUPDATE=1')
+    python tests/windows_update_smoke.py --installation "$installation" --setup "$outputPath\MangaOrganizer-Setup-win-x64.exe" --port 18787
     $preserved = Get-ItemProperty -LiteralPath $registryKey
     if ($preserved.Port -ne 18787 -or $preserved.Lan -ne 1) {
         throw 'An in-app upgrade did not preserve the installed listener settings.'
