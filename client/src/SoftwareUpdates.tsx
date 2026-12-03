@@ -2,7 +2,7 @@ import { Download, ExternalLink, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { getCsrfToken } from './api';
 import { Select } from './Select';
-import { useToast } from './Toast';
+import { usePersistentToast, useToast } from './Toast';
 import { ActionLink, Button, SectionHeader } from './ui';
 
 const url = '/api/updates';
@@ -52,10 +52,15 @@ export function ContainerUpdateNotice() {
 export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
   const [configuration, setConfiguration] = useState<Configuration>();
   const [result, setResult] = useState<Result>();
-  const [error, setError] = useState('');
+  const [loadError, setLoadError] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [activity, setActivity] = useState<'saving' | 'checking' | 'installing' | 'restarting'>();
   const updateRequest = useRef<AbortController>(null);
   const notify = useToast();
+  const failedTag = configuration?.lastFailedTag;
+  usePersistentToast('windows-update-failure', 'error', failedTag
+    ? `Windows setup could not install ${failedTag}. The previous server is running.`
+    : configuration ? null : undefined, !activity);
 
   useEffect(() => () => updateRequest.current?.abort(), []);
 
@@ -68,19 +73,24 @@ export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
       const settings = await response.json() as Configuration;
       if (!request.signal.aborted) {
         setConfiguration(settings);
+        setLoadError(false);
         if (sessionStorage.getItem(installedUpdate) === settings.version) {
           sessionStorage.removeItem(installedUpdate);
           notify('success', `Manga Organizer ${settings.version} is ready.`);
         }
       }
     }
-    void load().catch(() => { if (!request.signal.aborted) setError('Could not load the update settings.'); });
+    void load().catch(() => {
+      if (!request.signal.aborted) {
+        setLoadError(true);
+        notify('error', 'Could not load the update settings.');
+      }
+    });
     return () => request.abort();
-  }, [notify, onSignedOut]);
+  }, [loadAttempt, notify, onSignedOut]);
 
   async function saveChannel(channel: Channel) {
     if (!configuration) return;
-    setError('');
     setActivity('saving');
     try {
       const response = await fetch(url + '/channel', {
@@ -94,14 +104,13 @@ export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
       setResult(undefined);
       notify('success', 'Update channel saved.');
     } catch {
-      setError('Could not save the update channel.');
+      notify('error', 'Could not save the update channel.');
     } finally {
       setActivity(undefined);
     }
   }
 
   async function check() {
-    setError('');
     setActivity('checking');
     try {
       const response = await fetch(url + '/check');
@@ -112,7 +121,7 @@ export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
       setResult(update);
     } catch {
       setResult(undefined);
-      setError('Could not check GitHub Releases. Try again later.');
+      notify('error', 'Could not check GitHub Releases. Try again later.');
     } finally {
       setActivity(undefined);
     }
@@ -123,7 +132,6 @@ export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
     if (!tag) return;
     const request = new AbortController();
     updateRequest.current = request;
-    setError('');
     setActivity('installing');
     try {
       const response = await fetch(url + '/install', {
@@ -156,12 +164,12 @@ export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
         }
         if (installed?.lastFailedTag === tag) {
           setConfiguration(installed);
-          throw new Error('Windows setup could not complete. The previous server is running.');
+          return;
         }
       }
       if (!request.signal.aborted) throw new Error('Could not confirm that the updated server is ready. Check the server again in a moment.');
     } catch (failure) {
-      if (!request.signal.aborted) setError(failure instanceof Error ? failure.message : 'Could not stage the update.');
+      if (!request.signal.aborted) notify('error', failure instanceof Error ? failure.message : 'Could not stage the update.');
     } finally {
       if (!request.signal.aborted) setActivity(undefined);
       updateRequest.current = null;
@@ -175,14 +183,16 @@ export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
     <div className="flex flex-wrap items-end gap-2">
       <Select label="Update channel" className="w-56 max-w-full" options={channels} value={configuration?.channel ?? 'stable'}
         disabled={!configuration || !!activity} onChange={channel => void saveChannel(channel)} />
-      <Button variant="secondary" icon={RefreshCw} disabled={!configuration || !!activity} onClick={() => void check()}>
-        {activity === 'checking' ? 'Checking…' : 'Check for updates'}
+      <Button variant="secondary" icon={RefreshCw} disabled={(!configuration && !loadError) || !!activity} onClick={() => {
+        if (configuration) void check();
+        else {
+          setLoadError(false);
+          setLoadAttempt(attempt => attempt + 1);
+        }
+      }}>
+        {loadError ? 'Retry loading update settings' : activity === 'checking' ? 'Checking…' : 'Check for updates'}
       </Button>
     </div>
-    {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}
-    {!error && !activity && configuration?.lastFailedTag && <p role="status" className="m-0 text-sm text-danger">
-      Windows setup could not install {configuration.lastFailedTag}.
-    </p>}
     {activity === 'restarting' && <p role="status" className="m-0 text-sm text-muted">Installing update and waiting for the server to restart…</p>}
     {result && !available && <p role="status" className="m-0 text-sm text-muted">
       {result.channelHasReleases ? 'You’re up to date on this channel.' : 'No release is available for this build on the selected channel.'}
