@@ -1661,13 +1661,17 @@ def verify_reader(owner, peer, root_id, path):
 
     defaults_url = "/api/reader/preferences"
     legacy = {"direction": "ltr", "layout": "spread", "fit": "page", "zoom": 125, "zoneWidth": 15}
-    defaults = {**legacy, "mode": "vertical", "readingWidth": 720}
+    defaults = {**legacy, "mode": "vertical", "readingWidth": 720, "readingWidthPercent": 60}
     override = {**defaults, "direction": "rtl", "fit": "width", "zoneWidth": 0, "mode": "horizontal"}
     Browser(owner.url).request(defaults_url, 401)
     owner.request(defaults_url, 400, method="PUT", body=defaults)
     owner.request(defaults_url, 400, method="PUT", token=owner.csrf(), body={**defaults, "zoom": 301})
     owner.request(defaults_url, 400, method="PUT", token=owner.csrf(), body={**defaults, "mode": "other"})
     owner.request(defaults_url, 400, method="PUT", token=owner.csrf(), body={**defaults, "readingWidth": 319})
+    for width in (24, 101):
+        owner.request(defaults_url, 400, method="PUT", token=owner.csrf(), body={**defaults, "readingWidthPercent": width})
+    owner.request(defaults_url, 204, method="PUT", token=owner.csrf(), body={key: value for key, value in defaults.items() if key != "zoom"})
+    assert json.loads(peer.request(defaults_url, 200))["defaults"] == {**defaults, "zoom": 100}
     owner.request(defaults_url, 204, method="PUT", token=owner.csrf(), body=legacy)
     assert json.loads(peer.request(defaults_url, 200))["defaults"] == {**legacy, "mode": "paged", "readingWidth": 800}
     owner.request(defaults_url, 204, method="PUT", token=owner.csrf(), body=defaults)

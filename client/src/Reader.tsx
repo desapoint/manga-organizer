@@ -82,7 +82,6 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const pageStatus = settled && settled.view === view ? settled.readable ? 'ready' : 'error' : 'loading';
   const { viewport, canvas, zoom, changeZoom, resetZoom, mouseDrag, suppressClick } = useReaderGestures(view, mode === 'horizontal', direction === 'rtl');
   const previousPage = useRef<{ page: number; view: string } | null>(null);
-  const startingZoom = preferences.series?.zoom ?? preferences.defaults?.zoom ?? 100;
   const [bookError, setBookError] = useState('');
   const [progress, setProgress] = useState<Progress>({ pageIndex: 0, revision: 0, completed: false });
   const [conflict, setConflict] = useState<Progress | null>(null);
@@ -113,8 +112,8 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   useLayoutEffect(() => {
     const previous = previousPage.current;
     previousPage.current = view === null ? null : { page, view };
-    if (view !== null && previous && previous.page !== page && previous.view !== view) resetZoom(startingZoom);
-  }, [page, view, startingZoom, resetZoom]);
+    if (view !== null && previous && previous.page !== page && previous.view !== view) resetZoom(100);
+  }, [page, view, resetZoom]);
 
   useEffect(() => {
     if (restoreControlsFocus.current) {
@@ -137,7 +136,6 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       setScrollTarget({ page, offset: paged ? offset : scrollPosition.current.offset, resume });
     }
     setReaderSettings(settings);
-    changeZoom(settings.zoom);
     setPreferencesStatus('');
     setPreferencesError('');
   }
@@ -158,7 +156,6 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       const settings = details.preferences.series ?? details.preferences.defaults ?? readBrowserReaderSettings();
       setPreferences(details.preferences);
       setReaderSettings(settings);
-      changeZoom(settings.zoom);
       if (!doNotTrack) {
         latest.current = details.progress;
         setProgress(details.progress);
@@ -176,7 +173,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       active.current = false;
       request.abort();
     };
-  }, [bookUrl, onSignedOut, doNotTrack, changeZoom]);
+  }, [bookUrl, onSignedOut, doNotTrack]);
 
   useEffect(() => {
     if (!atEnd) return;
@@ -198,7 +195,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     setSavingPreferences(true);
     setPreferencesStatus('');
     setPreferencesError('');
-    const settings = { ...readerSettings, zoom: Math.round(zoom) };
+    const settings = readerSettings;
     try {
       if (scope === 'default') {
         const response = await putReaderPreferences(readerDefaultsUrl, settings);
@@ -392,7 +389,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
                 savePosition(last);
               }
             }} /> : <ReaderScroll canvas={canvas} url={url} pages={book.pageSizes}
-            settings={{ ...readerSettings, zoom }} target={scrollTarget} onPosition={(position, status) => {
+            settings={readerSettings} zoom={zoom} target={scrollTarget} onPosition={(position, status) => {
               scrollPosition.current = position;
               setNavigation(current => current.page === position.page ? current : { page: position.page, forward: false });
               if (status === 'loading') setSettled(null);
@@ -439,7 +436,8 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
             {preferences.series ? 'This series has its own saved settings. ' : 'This series follows the reader defaults. '}
             Changes apply to this session until you save them.
           </p>
-          <ReaderPreferenceFields settings={{ ...readerSettings, zoom }} onChange={applyReaderSettings} disabled={savingPreferences} inReader />
+          <ReaderPreferenceFields settings={readerSettings} onChange={applyReaderSettings} disabled={savingPreferences}
+            zoomControls={{ value: zoom, onChange: changeZoom }} />
           {preferencesStatus && <p role="status" className="m-0 text-sm text-muted">{preferencesStatus}</p>}
           {preferencesError && <p role="alert" className="m-0 text-sm text-danger">{preferencesError}</p>}
         </div>
