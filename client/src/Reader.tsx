@@ -4,6 +4,8 @@ import { getCsrfToken } from './api';
 import { formatSize, pageCountLabel } from './library';
 import type { ReaderReleaseContext } from './library';
 import { ReaderCanvas } from './ReaderCanvas';
+import { ReaderScroll } from './ReaderScroll';
+import type { ReaderPageSize, ScrollPosition, ScrollTarget } from './ReaderScroll';
 import { putReaderPreferences, readBrowserReaderSettings, readerDefaultsUrl, ReaderPreferenceFields } from './ReaderPreferences';
 import type { ReaderPreferences, ReaderSettings } from './ReaderPreferences';
 import { ReaderReleaseMenu } from './ReaderReleaseMenu';
@@ -14,13 +16,15 @@ import type { Metadata } from './SeriesInfo';
 import { ActionLink, Button, Modal, ModalFooter } from './ui';
 import { useReaderGestures } from './useReaderGestures';
 
-type Progress = { pageIndex: number; revision: number; completed: boolean };
+type ReadingPosition = { pageIndex: number; scrollOffset?: number };
+type Progress = ReadingPosition & { revision: number; completed: boolean };
 type Book = { title: string; pageCount: number; progress: Progress;
+  pageSizes: ReaderPageSize[];
   preferences: ReaderPreferences;
   series: { title: string | null; releaseTitle: string | null; volume: string | null; chapters: string[]; metadata: Metadata | null } | null;
   file: { id: string; rootId: string; seriesKey: string; relativePath: string; rootPath: string; format: string; size: number; modifiedAt: string; sha256: string };
 };
-type Update = { updateId: string; baseRevision: number; pageIndex: number; completed?: boolean };
+type Update = ReadingPosition & { updateId: string; baseRevision: number; completed?: boolean };
 const headerButton = 'size-11 shrink-0 px-0 py-0';
 
 function pageRange(page: number, count: number, layout: ReaderSettings['layout']) {
@@ -59,6 +63,8 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const [releaseRevision, setReleaseRevision] = useState(0);
   const [book, setBook] = useState<Book | null>(null);
   const [{ page, forward }, setNavigation] = useState({ page: 0, forward: false });
+  const [scrollTarget, setScrollTarget] = useState<ScrollTarget>({ page: 0, offset: 0 });
+  const scrollPosition = useRef<ScrollPosition>({ page: 0, offset: 0 });
   const [settled, setSettled] = useState<{ view: string | null; readable: boolean } | null>(null);
   const [showControls, setShowControls] = useState(true);
   const [dialog, setDialog] = useState<'settings' | 'series' | 'file' | null>(null);
@@ -67,11 +73,12 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const [savingPreferences, setSavingPreferences] = useState(false);
   const [preferencesStatus, setPreferencesStatus] = useState('');
   const [preferencesError, setPreferencesError] = useState('');
-  const { fit, layout, direction, zoneWidth } = readerSettings;
-  const [first, last] = pageRange(page, book?.pageCount ?? 1, layout);
-  const view = book ? `${first}:${last}` : null;
+  const { fit, layout, direction, zoneWidth, mode } = readerSettings;
+  const paged = mode === 'paged';
+  const [first, last] = pageRange(page, book?.pageCount ?? 1, paged ? layout : 'single');
+  const view = book ? paged ? `${first}:${last}` : mode : null;
   const pageStatus = settled && settled.view === view ? settled.readable ? 'ready' : 'error' : 'loading';
-  const { viewport, canvas, zoom, changeZoom, resetZoom, mouseDrag, suppressClick } = useReaderGestures(view);
+  const { viewport, canvas, zoom, changeZoom, resetZoom, mouseDrag, suppressClick } = useReaderGestures(view, mode === 'horizontal', direction === 'rtl');
   const previousPage = useRef<{ page: number; view: string } | null>(null);
   const startingZoom = preferences.series?.zoom ?? preferences.defaults?.zoom ?? 100;
   const [bookError, setBookError] = useState('');
@@ -82,7 +89,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const latest = useRef(progress);
   const blocked = useRef(false);
   const retry = useRef<Update | null>(null);
-  const qualifiedPosition = useRef<number | null>(null);
+  const qualifiedPosition = useRef<ReadingPosition | null>(null);
   const active = useRef(true);
   const serial = useRef(Promise.resolve());
   const visibilityButton = useRef<HTMLButtonElement>(null);
@@ -91,7 +98,8 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const title = series?.releaseTitle ?? series?.title ?? book?.title ?? 'Reader';
   const chapters = series && chapterLabel(series.chapters);
   const heading = [title, series?.volume && `Vol. ${series.volume}`, chapters && `Ch. ${chapters}`].filter(Boolean).join(' · ');
-  const forwardOnLeft = direction === 'rtl';
+  const controlDirection = mode === 'vertical' ? 'ltr' : direction;
+  const forwardOnLeft = controlDirection === 'rtl';
 
   useLayoutEffect(() => setSettled(null), [view]);
   useLayoutEffect(() => {
@@ -113,7 +121,13 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   }
 
   function applyReaderSettings(settings: ReaderSettings) {
-    if (settings.layout !== layout) setNavigation(current => ({ ...current, forward: false }));
+    if (settings.layout !== layout || settings.mode !== mode) setNavigation(current => ({ ...current, forward: false }));
+    if (settings.mode !== mode && settings.mode !== 'paged') {
+      const saved = qualifiedPosition.current ?? latest.current;
+      const resume = saved.pageIndex === page && page > 0;
+      const offset = saved.pageIndex === page ? saved.scrollOffset ?? 0 : 0;
+      setScrollTarget({ page, offset: paged ? offset : scrollPosition.current.offset, resume });
+    }
     setReaderSettings(settings);
     changeZoom(settings.zoom);
     setPreferencesStatus('');
@@ -140,7 +154,9 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       if (!doNotTrack) {
         latest.current = details.progress;
         setProgress(details.progress);
-        setNavigation({ page: Math.min(details.progress.pageIndex, details.pageCount - 1), forward: false });
+        const page = Math.min(details.progress.pageIndex, details.pageCount - 1);
+        setNavigation({ page, forward: false });
+        setScrollTarget({ page, offset: details.progress.scrollOffset ?? 0, resume: true });
       }
       setBook(details);
     }
@@ -186,13 +202,21 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
 
   const move = useCallback((amount: number) => {
     if (!book) return;
+    if (!paged) {
+      const current = scrollPosition.current.page;
+      const target = current + amount;
+      if (target >= 0 && target < book.pageCount) {
+        setScrollTarget({ page: target, offset: 0, forward: amount > 0 && pageStatus === 'ready' });
+      }
+      return;
+    }
     setNavigation(current => {
       const [start, end] = pageRange(current.page, book.pageCount, layout);
       if (amount > 0) return end + 1 < book.pageCount
         ? { page: end + 1, forward: pageStatus === 'ready' && current.page === page } : current;
       return start > 0 ? { page: pageRange(start - 1, book.pageCount, layout)[0], forward: false } : current;
     });
-  }, [book, layout, page, pageStatus]);
+  }, [book, layout, page, pageStatus, paged]);
 
   useEffect(() => {
     if (!book) return;
@@ -247,14 +271,15 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     }
   }
 
-  function savePosition(pageIndex: number, completed?: boolean) {
+  function savePosition(pageIndex: number, completed?: boolean, scrollOffset?: number) {
     if (doNotTrack) return;
-    qualifiedPosition.current = completed === undefined ? pageIndex : null;
+    qualifiedPosition.current = completed === undefined ? { pageIndex, scrollOffset } : null;
     serial.current = serial.current.then(async () => {
       if (blocked.current || retry.current) return;
       const current = latest.current;
-      if (completed === undefined && current.revision > 0 && current.pageIndex === pageIndex) return;
-      await write({ updateId: updateId(), baseRevision: current.revision, pageIndex, completed });
+      if (completed === undefined && current.revision > 0 && current.pageIndex === pageIndex
+        && (scrollOffset === undefined || scrollOffset <= (current.scrollOffset ?? -1))) return;
+      await write({ updateId: updateId(), baseRevision: current.revision, pageIndex, completed, scrollOffset });
     });
   }
 
@@ -264,6 +289,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     qualifiedPosition.current = null;
     setProgress(conflict);
     setNavigation({ page: conflict.pageIndex, forward: false });
+    setScrollTarget({ page: conflict.pageIndex, offset: conflict.scrollOffset ?? 0, resume: true });
     setConflict(null);
     blocked.current = false;
   }
@@ -273,8 +299,10 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       if (!retry.current || blocked.current) return;
       await write(retry.current);
       const position = qualifiedPosition.current;
-      if (!retry.current && !blocked.current && position !== null && latest.current.pageIndex !== position) {
-        await write({ updateId: updateId(), baseRevision: latest.current.revision, pageIndex: position });
+      const current = latest.current;
+      if (!retry.current && !blocked.current && position && (current.pageIndex !== position.pageIndex
+        || position.scrollOffset !== undefined && position.scrollOffset > (current.scrollOffset ?? -1))) {
+        await write({ updateId: updateId(), baseRevision: current.revision, ...position });
       }
     });
   }
@@ -312,9 +340,10 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
         <Button onClick={retryPosition} disabled={saving}>Retry save</Button>
       </div>}
       {book && <div className="relative isolate min-h-0 min-w-0 flex-1">
-        <div key={view} ref={viewport} dir="ltr" aria-label="Reading page"
-          className="absolute inset-0 overflow-auto overscroll-contain [container-type:size] [overflow-anchor:none]
-            [touch-action:pan-x_pan-y] data-[dragging=true]:cursor-grabbing"
+        <div key={view} ref={viewport} dir="ltr" aria-label="Reading page" tabIndex={paged ? undefined : 0}
+          className={`absolute inset-0 overscroll-contain [container-type:size] [overflow-anchor:none]
+            [touch-action:pan-x_pan-y] data-[dragging=true]:cursor-grabbing ${paged ? 'overflow-auto' :
+                mode === 'vertical' ? 'overflow-x-auto overflow-y-scroll' : 'overflow-x-scroll overflow-y-auto'}`}
           {...mouseDrag}
           onClick={event => {
             if (suppressClick.current || event.detail === 0) return;
@@ -325,23 +354,35 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
             if (x < port.clientLeft || y < port.clientTop || x >= port.clientLeft + port.clientWidth
               || y >= port.clientTop + port.clientHeight) return;
             const position = x / bounds.width;
-            if (zoneWidth > 0 && position < zoneWidth / 100) move(forwardOnLeft ? 1 : -1);
-            else if (zoneWidth > 0 && position >= 1 - zoneWidth / 100) move(forwardOnLeft ? -1 : 1);
-            else if (!showControls && zoom === 100 && fit === 'page' && pageStatus !== 'error') toggleControls();
+            if (paged && zoneWidth > 0 && position < zoneWidth / 100) move(forwardOnLeft ? 1 : -1);
+            else if (paged && zoneWidth > 0 && position >= 1 - zoneWidth / 100) move(forwardOnLeft ? -1 : 1);
+            else if (!showControls && (!paged || zoom === 100 && fit === 'page') && pageStatus !== 'error') toggleControls();
           }}>
-          <ReaderCanvas viewport={viewport} canvas={canvas} url={url} first={first} last={last} count={book.pageCount} direction={direction}
+          {paged ? <ReaderCanvas viewport={viewport} canvas={canvas} url={url} first={first} last={last} count={book.pageCount} direction={direction}
             fit={fit} zoom={zoom} onSettled={readable => {
               setSettled({ view, readable });
-              if (readable && forward && !conflict && last > (qualifiedPosition.current ?? latest.current.pageIndex)) {
+              if (readable && forward && !conflict && last > (qualifiedPosition.current ?? latest.current).pageIndex) {
                 savePosition(last);
               }
-            }} />
+            }} /> : <ReaderScroll canvas={canvas} url={url} pages={book.pageSizes}
+            settings={{ ...readerSettings, zoom }} target={scrollTarget} onPosition={(position, status) => {
+              scrollPosition.current = position;
+              setNavigation(current => current.page === position.page ? current : { page: position.page, forward: false });
+              if (status === 'loading') setSettled(null);
+              else setSettled(current => current?.view === view && current.readable === (status === 'ready')
+                ? current : { view, readable: status === 'ready' });
+            }} onRead={position => {
+              const saved = qualifiedPosition.current ?? latest.current;
+              if (!conflict && (position.page > saved.pageIndex || position.page === saved.pageIndex && position.offset > (saved.scrollOffset ?? -1))) {
+                savePosition(position.page, undefined, position.offset);
+              }
+            }} />}
         </div>
-        {pageStatus === 'error' && <p role="alert" className="pointer-events-none absolute inset-x-0 bottom-0 m-0 bg-reader-panel p-3 text-center text-danger">
+        {paged && pageStatus === 'error' && <p role="alert" className="pointer-events-none absolute inset-x-0 bottom-0 m-0 bg-reader-panel p-3 text-center text-danger">
           A page changed or could not be read. Return to the folder and rescan.
         </p>}
         {/* The scrollport handles pointer clicks so touch panning stays native. */}
-        {zoneWidth > 0 && (['left', 'right'] as const).map(side => {
+        {paged && zoneWidth > 0 && (['left', 'right'] as const).map(side => {
           const step = (side === 'left') === forwardOnLeft ? 1 : -1;
           const label = `${step === 1 ? 'Next' : 'Previous'} page (${side} edge)`;
           return <button key={side} type="button" aria-label={label}
@@ -351,8 +392,11 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
             style={{ width: `${zoneWidth}%` }} />;
         })}
       </div>}
-      {book && showControls && <ReaderPagination page={page + 1} first={first + 1} last={last + 1} count={book.pageCount} direction={direction}
-        onPage={number => setNavigation({ page: number - 1, forward: false })} onMove={move}>
+      {book && showControls && <ReaderPagination page={page + 1} first={first + 1} last={last + 1} count={book.pageCount} direction={controlDirection}
+        onPage={number => {
+          if (paged) setNavigation({ page: number - 1, forward: false });
+          else setScrollTarget({ page: number - 1, offset: 0 });
+        }} onMove={move}>
         {!doNotTrack && (progress.completed ? <Button variant="ghost" disabled={saving || !!conflict || failed} onClick={() => savePosition(progress.pageIndex, false)}>Mark unread</Button> :
           last + 1 === book.pageCount && <Button disabled={saving || !!conflict || failed || pageStatus !== 'ready'}
             onClick={() => savePosition(last, true)}>Mark finished</Button>)}

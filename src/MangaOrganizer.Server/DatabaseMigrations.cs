@@ -59,6 +59,7 @@ internal static class DatabaseMigrations
         new("0045-chapter-volume-links"),
         new("0046-volume-reading-marks"),
         new("0047-reader-preferences"),
+        new("0048-continuous-reader"),
     ];
 
     public static int Apply(string dataDirectory)

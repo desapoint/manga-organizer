@@ -1,12 +1,15 @@
 import { ZoomIn, ZoomOut } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { getCsrfToken } from './api';
+import { Select } from './Select';
 import { Button, RangeSlider, SectionHeader, SegmentedControl } from './ui';
 
 const fitOptions = [{ value: 'page', label: 'Fit page' }, { value: 'width', label: 'Fit width' },
   { value: 'height', label: 'Fit height' }, { value: 'original', label: 'Original size' }] as const;
 const directions = [{ value: 'rtl', label: 'Right to left' }, { value: 'ltr', label: 'Left to right' }] as const;
 const layouts = [{ value: 'single', label: 'Single page' }, { value: 'spread', label: 'Two pages' }] as const;
+const modes = [{ value: 'paged', label: 'Paged' }, { value: 'vertical', label: 'Vertical scroll' },
+  { value: 'horizontal', label: 'Horizontal scroll' }] as const;
 
 export type ReaderSettings = {
   direction: typeof directions[number]['value'];
@@ -14,6 +17,8 @@ export type ReaderSettings = {
   fit: typeof fitOptions[number]['value'];
   zoom: number;
   zoneWidth: number;
+  mode: typeof modes[number]['value'];
+  readingWidth: number;
 };
 
 export type ReaderPreferences = { defaults: ReaderSettings | null; series: ReaderSettings | null };
@@ -26,15 +31,16 @@ function readOption<T extends string>(key: string, options: readonly { value: T 
 }
 
 export function readBrowserReaderSettings(): ReaderSettings {
-  const builtIn: ReaderSettings = { direction: 'rtl', layout: 'single', fit: 'page', zoom: 100, zoneWidth: 25 };
+  const builtIn: ReaderSettings = { direction: 'rtl', layout: 'single', fit: 'page', zoom: 100, zoneWidth: 25,
+    mode: 'paged', readingWidth: 800 };
   try {
     const savedZone = localStorage.getItem('manga-organizer-reader-zone-width');
     const zoneWidth = Number(savedZone);
     return {
+      ...builtIn,
       direction: readOption('manga-organizer-reader-direction', directions, builtIn.direction),
       layout: readOption('manga-organizer-reader-layout', layouts, builtIn.layout),
       fit: readOption('manga-organizer-reader-fit', fitOptions, builtIn.fit),
-      zoom: builtIn.zoom,
       zoneWidth: savedZone !== null && Number.isInteger(zoneWidth) && zoneWidth >= 0 && zoneWidth <= 50 ? zoneWidth : builtIn.zoneWidth,
     };
   } catch {
@@ -51,13 +57,22 @@ export function putReaderPreferences(url: string, body: ReaderSettings | { setti
 export function ReaderPreferenceFields({ settings, onChange, disabled, inReader = false }: {
   settings: ReaderSettings; onChange: (settings: ReaderSettings) => void; disabled: boolean; inReader?: boolean;
 }) {
-  const { direction, layout, fit, zoom, zoneWidth } = settings;
+  const { direction, layout, fit, zoom, zoneWidth, mode, readingWidth } = settings;
   const adjustZoom = (value: number) => onChange({ ...settings, zoom: Math.max(50, Math.min(300, value)) });
   return <fieldset disabled={disabled} className="m-0 grid min-w-0 gap-4 border-0 p-0">
     <legend className="sr-only">Reader behavior</legend>
-    <SegmentedControl label="Reading direction" options={directions} value={direction} onChange={direction => onChange({ ...settings, direction })} />
-    <SegmentedControl label="Page layout" options={layouts} value={layout} onChange={layout => onChange({ ...settings, layout })} />
-    <SegmentedControl label="Image fitting" options={fitOptions} value={fit} onChange={fit => onChange({ ...settings, fit })} compactOnNarrowScreens />
+    <Select label="Viewer mode" options={modes} value={mode} disabled={disabled} className="max-w-64"
+      onChange={mode => onChange({ ...settings, mode })} />
+    {mode !== 'vertical' && <SegmentedControl label="Reading direction" options={directions} value={direction} onChange={direction => onChange({ ...settings, direction })} />}
+    {mode === 'paged' && <>
+      <SegmentedControl label="Page layout" options={layouts} value={layout} onChange={layout => onChange({ ...settings, layout })} />
+      <SegmentedControl label="Image fitting" options={fitOptions} value={fit} onChange={fit => onChange({ ...settings, fit })} compactOnNarrowScreens />
+    </>}
+    {mode === 'vertical' && <label className="grid gap-1">
+      <span className="flex justify-between gap-2">Maximum reading width <span aria-hidden="true">{readingWidth} px</span></span>
+      <RangeSlider min={320} max={1600} step={20} value={readingWidth} aria-valuetext={`${readingWidth} pixels`}
+        onChange={event => onChange({ ...settings, readingWidth: event.currentTarget.valueAsNumber })} />
+    </label>}
     <div className="action-row" role="group" aria-label={inReader ? 'Page zoom' : 'Starting zoom'}>
       {!inReader && <span className="text-sm">Starting zoom</span>}
       <Button variant="secondary" icon={ZoomOut} aria-label="Zoom out" disabled={zoom <= 50} onClick={() => adjustZoom(zoom - 25)} />
@@ -65,7 +80,7 @@ export function ReaderPreferenceFields({ settings, onChange, disabled, inReader 
       <Button variant="secondary" icon={ZoomIn} aria-label="Zoom in" disabled={zoom >= 300} onClick={() => adjustZoom(zoom + 25)} />
       <Button variant="ghost" onClick={() => adjustZoom(100)} disabled={zoom === 100}>Reset zoom</Button>
     </div>
-    <label className="grid gap-1">
+    {mode === 'paged' && <label className="grid gap-1">
       <span className="flex justify-between gap-2">Page turn zone width <span aria-hidden="true">{zoneWidth}%</span></span>
       <RangeSlider min={0} max={50} value={zoneWidth} aria-valuetext={`${zoneWidth}% on each side`}
         onChange={event => onChange({ ...settings, zoneWidth: event.currentTarget.valueAsNumber })} />
@@ -76,7 +91,7 @@ export function ReaderPreferenceFields({ settings, onChange, disabled, inReader 
         </>}
       </span>}
       <span className="text-sm text-muted">Each edge uses this width. Set to 0% to turn off.</span>
-    </label>
+    </label>}
   </fieldset>;
 }
 
