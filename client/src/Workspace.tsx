@@ -7,29 +7,30 @@ import type { CatalogView } from './Catalog';
 import { PageSizeSetting } from './PageSize';
 import { Reader } from './Reader';
 import { ReaderProfilesSetting } from './ReaderPreferences';
-import { seriesHref, seriesLocation, toolsLocation } from './library';
+import { intakeSeriesHref, readerLocation, seriesHref, seriesLocation, toolsLocation } from './library';
 import { toolsNavigation } from './toolsNavigation';
 import { Brand, Button, SectionHeader, SegmentedControl } from './ui';
+import { webPath, WebLink } from './navigation';
 
 type Destination = { id: CatalogView; href: string; label: string; title: string; section: string; icon: LucideIcon };
 
 const destinations = [
-  { id: 'overview', href: '#overview', label: 'Overview', title: 'Your next chapter awaits.', section: 'Library', icon: LayoutGrid },
-  { id: 'library', href: '#library', label: 'Library', title: 'Library catalog', section: 'Library', icon: Library },
-  { id: 'import', href: '#intake', label: 'Import intake', title: 'Import intake', section: 'Management', icon: Inbox },
-  { id: 'settings', href: '#settings', label: 'Settings', title: 'Library settings', section: 'System', icon: SlidersHorizontal },
-  { id: 'collections', href: '#collections', label: 'Collections', title: 'Collections', section: 'Library', icon: Folders },
-  { id: 'tools', href: '#tools', label: 'Tools', title: 'Tools', section: 'Management', icon: Wrench },
+  { id: 'overview', href: '/', label: 'Overview', title: 'Your next chapter awaits.', section: 'Library', icon: LayoutGrid },
+  { id: 'library', href: '/library', label: 'Library', title: 'Library catalog', section: 'Library', icon: Library },
+  { id: 'import', href: '/intake', label: 'Import intake', title: 'Import intake', section: 'Management', icon: Inbox },
+  { id: 'settings', href: '/settings', label: 'Settings', title: 'Library settings', section: 'System', icon: SlidersHorizontal },
+  { id: 'collections', href: '/collections', label: 'Collections', title: 'Collections', section: 'Library', icon: Folders },
+  { id: 'tools', href: '/tools', label: 'Tools', title: 'Tools', section: 'Management', icon: Wrench },
 ] as const satisfies readonly Destination[];
 
 const sidebarSections = ['Library', 'Management', 'System'] as const;
 const overflowDestinations = [destinations[5], destinations[4], destinations[3]];
 
-function currentDestination(hash: string) {
-  if (seriesLocation(hash)) return destinations[1];
-  if (seriesLocation(hash, 'intake')) return destinations[2];
-  if (toolsLocation(hash)) return destinations[5];
-  return destinations.find(item => item.href === hash) ?? destinations[0];
+function currentDestination(path: string) {
+  if (seriesLocation(path)) return destinations[1];
+  if (seriesLocation(path, 'intake')) return destinations[2];
+  if (toolsLocation(path)) return destinations[5];
+  return destinations.find(item => item.href === path) ?? destinations[0];
 }
 
 function NavigationItem({ destination: { href, label, icon: Icon }, current, mobile, compact, onNavigate }: {
@@ -39,7 +40,7 @@ function NavigationItem({ destination: { href, label, icon: Icon }, current, mob
     ? 'min-h-14 flex-col justify-center gap-1 px-1 py-1 text-center text-[.72rem]'
     : 'min-h-11 gap-2.5 px-2 py-1.5 text-sm';
   return (
-    <a href={href} onClick={onNavigate} aria-current={current ? 'page' : undefined} title={compact ? label : undefined}
+    <WebLink href={href} onClick={onNavigate} aria-current={current ? 'page' : undefined} title={compact ? label : undefined}
       className={`group flex min-w-0 items-center rounded-xl border border-transparent font-semibold leading-tight text-muted no-underline
         transition-colors duration-200 hover:bg-nav-hover hover:text-ink motion-reduce:transition-none
         aria-[current=page]:border-nav-line aria-[current=page]:bg-nav-active aria-[current=page]:text-ink ${layout}`}>
@@ -47,7 +48,7 @@ function NavigationItem({ destination: { href, label, icon: Icon }, current, mob
         <Icon className="size-4" aria-hidden="true" />
       </span>
       <span className={compact ? 'sr-only' : undefined}>{label}</span>
-    </a>
+    </WebLink>
   );
 }
 
@@ -79,8 +80,8 @@ function ToolsMenu({ active, compact, onNavigate }: { active?: ToolsModule; comp
   </div>;
 }
 
-function MobileNavigation({ view, tools, signingOut, onSignOut }: {
-  view: CatalogView; tools?: ToolsModule; signingOut: boolean; onSignOut: () => void;
+function MobileNavigation({ location, view, tools, signingOut, onSignOut }: {
+  location: string; view: CatalogView; tools?: ToolsModule; signingOut: boolean; onSignOut: () => void;
 }) {
   const overflow = useRef<HTMLDetailsElement>(null);
 
@@ -88,11 +89,7 @@ function MobileNavigation({ view, tools, signingOut, onSignOut }: {
     if (overflow.current) overflow.current.open = false;
   }
 
-  useEffect(() => {
-    closeOverflow();
-    window.addEventListener('hashchange', closeOverflow);
-    return () => window.removeEventListener('hashchange', closeOverflow);
-  }, []);
+  useEffect(closeOverflow, [location]);
 
   return (
     <nav aria-label="Library views" className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-4 gap-1 border-t border-line bg-sidebar
@@ -162,7 +159,8 @@ function SettingsDetails({ appearance, onAppearanceChange, serverId, onSignedOut
   );
 }
 
-export function Workspace({ serverId, signingOut, error, onSignOut, onSignedOut, appearance, onAppearanceChange }: {
+export function Workspace({ location, serverId, signingOut, error, onSignOut, onSignedOut, appearance, onAppearanceChange }: {
+  location: string;
   serverId: string;
   signingOut: boolean;
   error: string;
@@ -171,34 +169,26 @@ export function Workspace({ serverId, signingOut, error, onSignOut, onSignedOut,
   appearance: Appearance;
   onAppearanceChange: (appearance: Appearance) => void;
 }) {
-  const [hash, setHash] = useState(() => window.location.hash);
   const [compact, setCompact] = useState(false);
-  const view = currentDestination(hash);
-  const series = seriesLocation(hash);
-  const intakeSeries = seriesLocation(hash, 'intake');
-  const tools = toolsLocation(hash);
+  const queryStart = location.indexOf('?');
+  const path = webPath(queryStart < 0 ? location : location.slice(0, queryStart));
+  const view = currentDestination(path);
+  const series = seriesLocation(path);
+  const intakeSeries = seriesLocation(path, 'intake');
+  const tools = toolsLocation(path);
 
-  useEffect(() => {
-    const handleNavigation = () => {
-      setHash(window.location.hash);
-      window.scrollTo(0, 0);
-    };
-    window.addEventListener('hashchange', handleNavigation);
-    return () => window.removeEventListener('hashchange', handleNavigation);
-  }, []);
+  useEffect(() => { window.scrollTo(0, 0); }, [location]);
 
-  const [readerPath, readerQuery] = hash.split('?', 2);
-  const [, contentId, readerView, rootId, seriesKey] =
-    /^#read\/([a-f0-9]{32})(?:\/(series|intake)(?:\/([a-f0-9-]{36})\/([a-f0-9]{64}))?)?$/i.exec(readerPath ?? '') ?? [];
-  const intake = readerView?.toLowerCase() === 'intake';
-  const scoped = !!(rootId && seriesKey);
-  if (contentId && (scoped || intake || !readerView)) {
-    const query = new URLSearchParams(readerQuery);
+  const reader = readerLocation(path);
+  if (reader) {
+    const { contentId, intake, rootId, seriesKey } = reader;
+    const scoped = !!(rootId && seriesKey);
+    const query = new URLSearchParams(queryStart < 0 ? '' : location.slice(queryStart));
     const file = query.get('file');
     const doNotTrack = intake || query.get('doNotTrack') === 'true';
-    const back = intake ? scoped ? `#intake/${rootId}/${seriesKey}` : '#intake'
-      : scoped ? seriesHref(rootId, seriesKey) : '#library';
-    return <Reader key={hash} contentId={contentId} onSignedOut={onSignedOut} rootId={rootId} seriesKey={seriesKey}
+    const back = intake ? scoped ? intakeSeriesHref(rootId, seriesKey) : '/intake'
+      : scoped ? seriesHref(rootId, seriesKey) : '/library';
+    return <Reader key={location} contentId={contentId} onSignedOut={onSignedOut} rootId={rootId} seriesKey={seriesKey}
       fileId={file && /^[a-f0-9]{32}$/i.test(file) ? file : undefined}
       intake={intake} doNotTrack={doNotTrack} resumeEnding={!doNotTrack && query.get('atEnding') === 'true'}
       releaseContext={{ chapter: query.get('chapter') ?? undefined, volume: query.get('volume') }}
@@ -208,11 +198,11 @@ export function Workspace({ serverId, signingOut, error, onSignOut, onSignedOut,
   return (
     <div className={`min-h-svh desktop:grid ${compact ? 'desktop:grid-cols-[4.5rem_minmax(0,1fr)]' : 'desktop:grid-cols-[14.5rem_minmax(0,1fr)]'}`}>
       <header className="border-b border-line bg-sidebar px-4 pt-[max(.75rem,env(safe-area-inset-top))] pb-3 desktop:hidden">
-        <a href="#overview" className="inline-flex rounded-xl no-underline"><Brand /></a>
+        <WebLink href="/" className="inline-flex rounded-xl no-underline"><Brand /></WebLink>
       </header>
       <aside aria-label="Manga Organizer" className="sticky top-0 hidden h-svh flex-col gap-5 overflow-y-auto border-e border-line bg-sidebar
         px-3.5 pt-5 pb-4 desktop:flex">
-        <a href="#overview" className="flex min-h-11 items-center rounded-xl no-underline"><Brand compact={compact} /></a>
+        <WebLink href="/" className="flex min-h-11 items-center rounded-xl no-underline"><Brand compact={compact} /></WebLink>
         <nav id="sidebar-navigation" className="grid gap-5" aria-label="Library views">
           {sidebarSections.map(section => (
             <div key={section} className="grid gap-1.5">
@@ -243,7 +233,7 @@ export function Workspace({ serverId, signingOut, error, onSignOut, onSignedOut,
           {view.id === 'settings' && <SettingsDetails appearance={appearance} onAppearanceChange={onAppearanceChange} serverId={serverId} onSignedOut={onSignedOut} />}
         </Catalog>
       </main>
-      <MobileNavigation view={view.id} tools={tools?.module} signingOut={signingOut} onSignOut={onSignOut} />
+      <MobileNavigation location={location} view={view.id} tools={tools?.module} signingOut={signingOut} onSignOut={onSignOut} />
     </div>
   );
 }

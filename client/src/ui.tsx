@@ -4,6 +4,7 @@ import type { LucideIcon } from 'lucide-react';
 import type { ComponentProps, CSSProperties, MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { ScanState } from './library';
+import { WebLink } from './navigation';
 import { ToastAnchor } from './Toast';
 
 const buttonVariants = {
@@ -36,10 +37,10 @@ export function Button({ type = 'button', variant = 'primary', size = 'regular',
 export function ActionLink({ variant = 'primary', size = 'regular', icon: Icon, className = '', children, ...props }:
   ComponentProps<'a'> & ActionStyle & { size?: keyof typeof buttonSizes }) {
   return (
-    <a {...props} className={`${actionClass} justify-center ${buttonSizes[size]} ${buttonVariants[variant]} ${className}`}>
+    <WebLink {...props} className={`${actionClass} justify-center ${buttonSizes[size]} ${buttonVariants[variant]} ${className}`}>
       {Icon && <Icon className="size-4 shrink-0" aria-hidden="true" />}
       {children}
-    </a>
+    </WebLink>
   );
 }
 

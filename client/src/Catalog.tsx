@@ -14,6 +14,7 @@ import { Select } from './Select';
 import { ToolsHub } from './ToolsHub';
 import { useToast } from './Toast';
 import { ActionLink, Button, PageHeader, SectionHeader } from './ui';
+import { navigate } from './navigation';
 
 export type CatalogView = FolderRole | 'settings' | 'overview' | 'collections' | 'tools';
 
@@ -128,7 +129,7 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
       {rootsError && <p role="alert" className="error">{rootsError}</p>}
       {!roots && !rootsError && <p role="status">Loading library folders…</p>}
       {roots && intakeSeries && !selected && <div className="action-row">
-        <p className="m-0">This Import folder is unavailable.</p><ActionLink variant="secondary" href="#intake">Back to Import</ActionLink>
+        <p className="m-0">This Import folder is unavailable.</p><ActionLink variant="secondary" href="/intake">Back to Import</ActionLink>
       </div>}
       {view === 'overview' && roots && <Overview roots={roots} onSignedOut={onSignedOut} />}
       {view === 'collections' && <Collections version={inventoryVersion ?? ''} onSignedOut={onSignedOut} />}
@@ -141,7 +142,7 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
       {visibleRoots?.length === 0 && catalogView && (
         <div className="surface catalog-surface">
           <p>{view === 'import' ? 'Add an intake folder to see files awaiting association.' : 'Add a folder on the server to start building your catalog.'}</p>
-          <ActionLink icon={FolderCog} href="#settings">Manage folders</ActionLink>
+          <ActionLink icon={FolderCog} href="/settings">Manage folders</ActionLink>
         </div>
       )}
       {selected && (
@@ -155,7 +156,7 @@ export function Catalog({ view, title, section, onSignedOut, series, intakeSerie
               <Select className="flex-[1_1_13rem]" label={folderTitle} hideLabel
                 value={selected.id} options={folderOptions} onChange={id => {
                   setSelectedId(id);
-                  if (intakeSeries) window.location.hash = '#intake';
+                  if (intakeSeries) navigate('/intake');
                 }} />
               <div className="action-row">
                 {paused || scanActive ? <>

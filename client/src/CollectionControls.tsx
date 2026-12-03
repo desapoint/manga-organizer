@@ -5,6 +5,7 @@ import { getCsrfToken } from './api';
 import { Select } from './Select';
 import { TagPicker } from './TagPicker';
 import { Button, Modal, ModalFooter, SearchField } from './ui';
+import { WebLink } from './navigation';
 
 export const COLLECTIONS_URL = '/api/library/collections';
 export type TagRules = { includeTags: string[]; excludeTags: string[] };
@@ -159,7 +160,7 @@ export function SeriesCollectionMembership({ rootId, seriesKey, onSignedOut }: {
     {open && <Modal title="Manage collections" onClose={() => { if (!busy) setOpen(false); }}>
     {error && <p role="alert" className="m-0 text-danger">{error}</p>}
     {!collections && !error && <p role="status">Loading collections…</p>}
-    {collections?.length === 0 && <p className="m-0 text-sm text-muted">Create a manual collection in <a href="#collections">Collections</a> to add this series.</p>}
+    {collections?.length === 0 && <p className="m-0 text-sm text-muted">Create a manual collection in <WebLink href="/collections">Collections</WebLink> to add this series.</p>}
     {collections?.map(collection => <label key={collection.id} className="flex min-h-11 items-center gap-2 wrap-anywhere">
       <input type="checkbox" disabled={busy} checked={collection.containsSeries}
         onChange={event => void change(collection, event.target.checked)} />{collection.name}

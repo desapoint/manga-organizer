@@ -20,6 +20,7 @@ import { useToast } from './Toast';
 import type { Metadata } from './SeriesInfo';
 import { ActionLink, Button, Modal } from './ui';
 import { useReaderGestures } from './useReaderGestures';
+import { navigate } from './navigation';
 
 type ReadingPosition = { pageIndex: number; scrollOffset?: number };
 type Progress = ReadingPosition & { revision: number; completed: boolean };
@@ -129,7 +130,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const skipTile = atEnding && readerSettings.hideFinishTile && autoContinue && nextHref && !ending?.gap && !failed && !conflict;
 
   useEffect(() => {
-    if (skipTile && nextHref && (progress.completed || doNotTrack) && !nextBlocked && !dialog) window.location.hash = nextHref;
+    if (skipTile && nextHref && (progress.completed || doNotTrack) && !nextBlocked && !dialog) navigate(nextHref);
   }, [dialog, doNotTrack, nextBlocked, nextHref, progress.completed, skipTile]);
 
   useLayoutEffect(() => setSettled(null), [view]);
@@ -302,7 +303,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   }
 
   function openNext() {
-    if (nextHref && !nextBlocked) window.location.hash = nextHref;
+    if (nextHref && !nextBlocked) navigate(nextHref);
   }
 
   function move(amount: number) {

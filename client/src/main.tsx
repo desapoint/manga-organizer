@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { useAppearance } from './appearance';
 import { getCsrfToken } from './api';
+import { migrateHashBookmark, navigate, useWebLocation, webPath } from './navigation';
 import { PageSizeProvider } from './PageSize';
 import { Workspace } from './Workspace';
 import { FirstRunSetup } from './FirstRunSetup';
@@ -18,11 +19,19 @@ async function loadServer(signal?: AbortSignal): Promise<Connection> {
   const response = await fetch('/api/server', { signal });
   if (response.status === 401) {
     const setup = await fetch('/api/setup', { signal });
-    if (setup.status === 404) return 'signed-out';
+    if (setup.status === 404) {
+      leaveSetup();
+      return 'signed-out';
+    }
     return setup.ok ? setup.json() as Promise<SetupStatus> : 'unavailable';
   }
   if (!response.ok) return 'unavailable';
+  leaveSetup();
   return response.json() as Promise<Server>;
+}
+
+function leaveSetup() {
+  if (webPath(window.location.pathname) === '/setup') navigate('/', { replace: true });
 }
 
 async function changeSession(method: 'POST' | 'DELETE', password?: string) {
@@ -37,6 +46,7 @@ async function changeSession(method: 'POST' | 'DELETE', password?: string) {
 }
 
 function App() {
+  const location = useWebLocation();
   const { appearance, setAppearance } = useAppearance();
   const [connection, setConnection] = useState<Connection>('checking');
   const [busy, setBusy] = useState(false);
@@ -103,7 +113,7 @@ function App() {
 
   if (typeof connection === 'object') {
     return <PageSizeProvider onSignedOut={returnToSignIn}>
-      <Workspace serverId={connection.id} signingOut={busy} error={error}
+      <Workspace location={location} serverId={connection.id} signingOut={busy} error={error}
         onSignOut={signOut} onSignedOut={returnToSignIn} appearance={appearance} onAppearanceChange={setAppearance} />
     </PageSizeProvider>;
   }
@@ -132,4 +142,5 @@ function App() {
   );
 }
 
+migrateHashBookmark();
 createRoot(document.getElementById('root')!).render(<ToastProvider><App /></ToastProvider>);

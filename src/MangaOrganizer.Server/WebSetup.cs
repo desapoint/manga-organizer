@@ -94,7 +94,7 @@ internal static class WebSetup
         }).WithMetadata(new RequestSizeLimitAttribute(32 * 1024));
 
         await app.StartAsync();
-        var setupUrl = $"{app.Urls.First().TrimEnd('/')}/#setup={token}";
+        var setupUrl = $"{app.Urls.First().TrimEnd('/')}/setup#setup={token}";
         Console.WriteLine($"Open this one-time link to set up Manga Organizer: {setupUrl}");
         OpenBrowserOnWindows(setupUrl);
         await app.WaitForShutdownAsync();

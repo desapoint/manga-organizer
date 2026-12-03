@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { FolderField } from './FolderField';
+import { navigate } from './navigation';
 import { Button, PageHeader } from './ui';
 
 export type SetupStatus = { libraryConfigured: boolean };
@@ -55,7 +56,7 @@ export function FirstRunSetup({ libraryConfigured }: SetupStatus) {
       });
       if (response.ok || response.status === 409 || response.status === 404) {
         form.reset();
-        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        navigate('/', { replace: true });
         await waitForServer();
         return;
       }

@@ -33,11 +33,11 @@ export function IntakeTransfer({ folders, ...context }: BatchContext & { folders
   if (context.source.intakeRuleCount) return <div className="action-row">
     <span className="text-sm text-muted">Routing rules choose the target library for each file.</span>
     {destinations.length ? <BatchOrganizer {...context} targets={destinations} intakeTransfer /> :
-      <ActionLink variant="ghost" href="#settings">Check transfer folder settings</ActionLink>}
+      <ActionLink variant="ghost" href="/settings">Check transfer folder settings</ActionLink>}
   </div>;
   if (!target) return <div className="action-row">
     <span className="text-sm text-muted">Choose a target library for reviewed transfers.</span>
-    <ActionLink variant="ghost" href="#settings">Folder settings</ActionLink>
+    <ActionLink variant="ghost" href="/settings">Folder settings</ActionLink>
   </div>;
   if (target.id === context.source.id)
     return <p className="m-0 text-sm text-muted">Target library · This folder. Confirmed files appear in Library in place.</p>;

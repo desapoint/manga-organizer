@@ -6,6 +6,7 @@ import { releaseTagLabels } from './ReleaseTagsEditor';
 import type { ReleaseTags } from './ReleaseTagsEditor';
 import { FileCover } from './SeriesCover';
 import { Button } from './ui';
+import { currentWebLocation, navigate } from './navigation';
 
 type Release = { contentId: string; fileId: string; relativePath: string; format: string; pageCount: number | null;
   hasCover: boolean; coverSeriesKey: string | null; tags: ReleaseTags };
@@ -73,7 +74,7 @@ export function ReaderReleaseMenu({ url, source, contentId, preview, doNotTrack,
     if (!list || openingFile || release.contentId === contentId) return;
     setOpeningFile(true);
     setError('');
-    const activeHash = window.location.hash;
+    const activeLocation = currentWebLocation();
     const target = new URLSearchParams({ file: release.fileId, root: list.rootId, series: list.seriesKey });
     try {
       const response = await fetch('/api/reader/' + release.contentId + '?' + target);
@@ -81,9 +82,9 @@ export function ReaderReleaseMenu({ url, source, contentId, preview, doNotTrack,
       if (!response.ok) throw new Error();
       const book = await response.json() as { file: { id: string } };
       if (book.file.id !== release.fileId) throw new Error();
-      if (window.location.hash !== activeHash) return;
-      window.location.hash = seriesReaderHref(release.contentId, list.rootId, list.seriesKey, preview,
-        { chapter: list.chapter ?? undefined, volume: list.volume, fileId: release.fileId, doNotTrack });
+      if (currentWebLocation() !== activeLocation) return;
+      navigate(seriesReaderHref(release.contentId, list.rootId, list.seriesKey, preview,
+        { chapter: list.chapter ?? undefined, volume: list.volume, fileId: release.fileId, doNotTrack }));
     } catch {
       setError('This release could not be opened. The current file is still available.');
     } finally {

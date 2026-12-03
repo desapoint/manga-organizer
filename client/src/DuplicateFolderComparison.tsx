@@ -118,7 +118,7 @@ export function DuplicateFolderComparison({ rootId, seriesKey, roots, version, o
         Keep <strong className="text-ink">{keep.label}</strong>. Reviewable exact copies in the other folder: {canReview ? pairs.length : 0}.
       </p>}
       {keep && !canReview && <p className="m-0 text-sm text-muted">Quarantine requires a completed scan of both locations and managed file operations for the folder you remove copies from.
-        {' '}<ActionLink variant="ghost" href="#settings">Library settings</ActionLink></p>}
+        {' '}<ActionLink variant="ghost" href="/settings">Library settings</ActionLink></p>}
     </div>
     {review && <DuplicateBatch scope={{ kind: 'copies', pairs: review }} files={[]} chapters={[]} colors={new Map()}
       version={version} rootId={sources.rootId} canReview={canReview} onSignedOut={onSignedOut}

@@ -12,6 +12,7 @@ import { SelectionCheckbox, useInventorySelection } from './InventorySelection';
 import type { ReleaseTags } from './ReleaseTagsEditor';
 import { Select } from './Select';
 import { ActionLink, Button, SearchField } from './ui';
+import { WebLink } from './navigation';
 
 type VersionSeries = SeriesLocation & { title: string; releaseCount: number };
 type VersionFile = { rootId: string; fileId: string; relativePath: string; reason: 'span' | 'volume'; tags: ReleaseTags };
@@ -82,7 +83,7 @@ function SeriesList({ params, version, roots, onSignedOut }: Omit<ToolProps, 'on
       {query.page.items.map(item => {
         const folder = roots?.find(value => value.id === item.rootId);
         return <li key={item.rootId + item.seriesKey} className="surface">
-          <a href={versionsToolsHref(item)} className="flex min-h-11 items-center gap-3 rounded-xl p-3 text-ink no-underline hover:bg-nav-hover">
+          <WebLink href={versionsToolsHref(item)} className="flex min-h-11 items-center gap-3 rounded-xl p-3 text-ink no-underline hover:bg-nav-hover">
             <Layers aria-hidden="true" className="size-5 shrink-0 text-nav-icon" />
             <span className="min-w-0 flex-1 wrap-anywhere">
               <strong className="block">{item.title}</strong>
@@ -90,7 +91,7 @@ function SeriesList({ params, version, roots, onSignedOut }: Omit<ToolProps, 'on
                 {folder && ` · ${folder.name || folder.path}`}</span>
             </span>
             <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
-          </a>
+          </WebLink>
         </li>;
       })}
     </ul>}

@@ -14,6 +14,7 @@ import { Select } from './Select';
 import { toolsNavigation } from './toolsNavigation';
 import { ActionLink, Button, PageHeader, SearchField, SectionHeader, SegmentedControl } from './ui';
 import { VersionsTool } from './VersionsTool';
+import { navigate, WebLink } from './navigation';
 
 const duplicateUrl = '/api/file-operations/duplicates';
 const kindOptions = [
@@ -51,7 +52,7 @@ export function ToolsHub({ route, roots, version, onSignedOut, onChanged }: Inve
   if (root) query.root = root;
   return <section className="workspace-page" aria-labelledby="tools-heading">
     {route.module !== 'home' && <ActionLink variant="ghost" icon={ArrowLeft}
-      href={series ? duplicateToolsHref() : versionSeries ? versionsToolsHref() : '#tools'} className="justify-self-start">
+      href={series ? duplicateToolsHref() : versionSeries ? versionsToolsHref() : '/tools'} className="justify-self-start">
       {series ? 'Back to duplicates' : versionSeries ? 'Back to versions' : 'Back to Tools'}</ActionLink>}
     <PageHeader id="tools-heading" section={route.module === 'home' ? 'Management' : 'Tools'}
       title={name} />
@@ -94,7 +95,7 @@ function DuplicateIndex({ roots, version, onSignedOut, query }: Inventory & { ro
         {page.items.map(item => {
           const folder = roots?.find(root => root.id === item.rootId);
           return <li key={item.rootId + item.seriesKey} className="surface">
-            <a href={duplicateToolsHref(item)} className="flex min-h-11 items-center gap-3 rounded-xl p-3 text-ink no-underline hover:bg-nav-hover">
+            <WebLink href={duplicateToolsHref(item)} className="flex min-h-11 items-center gap-3 rounded-xl p-3 text-ink no-underline hover:bg-nav-hover">
               <Files aria-hidden="true" className="size-5 shrink-0 text-nav-icon" />
               <span className="min-w-0 flex-1">
                 <strong className="block">{item.title}</strong>
@@ -102,7 +103,7 @@ function DuplicateIndex({ roots, version, onSignedOut, query }: Inventory & { ro
                   {folder && ` · ${folder.name || folder.path}`}</span>
               </span>
               <ChevronRight aria-hidden="true" className="size-4 shrink-0 text-muted" />
-            </a>
+            </WebLink>
           </li>;
         })}
       </ul>
@@ -127,7 +128,7 @@ function DuplicateWorkbench({ series, fileId, view, roots, kind, status, version
     <div className="action-row">
       <SegmentedControl label="Duplicate views" options={reviewViews} value={view} onChange={value => {
         if (value === view) return;
-        window.location.hash = value === 'folders' ? duplicateFoldersHref(series) : value === 'overlaps' ? duplicateCoverageHref(series) : duplicateToolsHref(series);
+        navigate(value === 'folders' ? duplicateFoldersHref(series) : value === 'overlaps' ? duplicateCoverageHref(series) : duplicateToolsHref(series));
       }} />
       <DuplicateDecisions {...series} version={version} onSignedOut={onSignedOut} onChanged={onChanged} />
       <ActionLink variant="ghost" href={seriesHref(rootId, seriesKey)}>Open series in Library</ActionLink>

@@ -10,6 +10,7 @@ import type { LibraryRoot } from './library';
 import { ManagedTrash } from './ManagedTrash';
 import { Select } from './Select';
 import { ActionLink, SearchField, SectionHeader } from './ui';
+import { navigate } from './navigation';
 
 export function OrganizeTools({ rootId, seriesKey, roots, version, onSignedOut, onChanged }: {
   rootId?: string; seriesKey?: string; roots: LibraryRoot[] | null; version: string; onSignedOut: () => void; onChanged: () => void;
@@ -19,14 +20,14 @@ export function OrganizeTools({ rootId, seriesKey, roots, version, onSignedOut, 
     {!roots && <p role="status">Loading folders…</p>}
     {roots && !source && <div className="action-row">
       <p className="m-0">{rootId ? 'This folder is no longer configured.' : 'Configure a folder to start organizing files.'}</p>
-      <ActionLink href={roots.length ? organizeToolsHref() : '#settings'} variant="secondary" icon={FolderCog}>
+      <ActionLink href={roots.length ? organizeToolsHref() : '/settings'} variant="secondary" icon={FolderCog}>
         {roots.length ? 'Choose another folder' : 'Folder settings'}
       </ActionLink>
     </div>}
     {source && roots && <>
       <div className="surface flex flex-wrap items-end gap-3 p-4">
         <Select label="Source folder" options={roots.map(root => ({ value: root.id, label: root.name || root.path }))}
-          value={source.id} onChange={id => { window.location.hash = organizeToolsHref(id); }} />
+          value={source.id} onChange={id => { navigate(organizeToolsHref(id)); }} />
         {!source.managed && <p className="m-0 text-sm text-muted">Move and rename are disabled for this folder.</p>}
       </div>
       <OrganizeInventory key={source.id + (seriesKey ?? '')} source={source} seriesKey={seriesKey} folders={roots} version={version}

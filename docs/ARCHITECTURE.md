@@ -33,6 +33,7 @@ Use stable work and chapter IDs with exact numbering, edition-specific mappings 
 - Reuse React components for repeated controls and layouts. Extend them with named style variants, optional icons, native element props and composable content as needed. Keep semantic elements, visible keyboard focus and responsive behavior across variants.
 - Use the shared accessible select for dropdowns. Keep action buttons at their intrinsic size and wrap action groups when horizontal space is limited.
 - Use one set of destinations for the desktop sidebar and the compact phone navigation. A future Android app shares the destinations, labels, matching review and reader interaction patterns. Both clients use the primary server's library identities and progress state. [Client responsibilities](REMOTE-READING.md#server-and-client-responsibilities)
+- Give each WebUI view a normal path and keep reader context in the query string. Browser history, refreshes and shared links open the same view. Migrate old hash bookmarks on the client. The server serves the application shell only for WebUI routes, and the one-time setup credential stays in the fragment of `/setup`.
 
 Use the INK//SHELF palette, shared shell, and screen patterns for the functional WebUI and upcoming reader. [UI design](UI-DESIGN.md)
 
