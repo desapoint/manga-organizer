@@ -233,7 +233,8 @@ internal sealed partial class LibraryStore
         }
         return new(metadata, chapters.Count, readChapters, listedVolumes,
             chapters.OrderBy(chapter => Numeric(chapter.Volume)).ThenBy(chapter => Numeric(chapter.Chapter)).Take(500).ToArray(),
-            ReadSeriesReading(command, visible), indexedVolumes, volumeReading.Select(volume => volume.Volume).ToArray(), volumeReading, ownedVolumes, catalogRead, volumeTitles, volumeCoverage, volumeStatus,
+            ReadSeriesReading(command, published, catalogRead > 0 || volumeStatus.Values.Any(completed => completed)),
+            indexedVolumes, volumeReading.Select(volume => volume.Volume).ToArray(), volumeReading, ownedVolumes, catalogRead, volumeTitles, volumeCoverage, volumeStatus,
             published ? ReadDefaultInventoryView(command, metadata?.TotalChapters ?? 0, metadata?.TotalVolumes ?? 0) : null);
     }
 
@@ -278,25 +279,32 @@ internal sealed partial class LibraryStore
         return volumeFiles > chapterFiles ? "volumes" : "chapters";
     }
 
-    private static SeriesReading? ReadSeriesReading(SqliteCommand command, string visible)
+    private static SeriesReading? ReadSeriesReading(SqliteCommand command, bool published, bool finishedFile)
     {
-        command.CommandText = $$"""
-            SELECT f.content_id, f.relative_path, f.series_title, p.page_index, p.page_count, COALESCE(p.completed, 0)
-            FROM library_file f JOIN library_root r ON r.id = f.root_id
+        command.CommandText = VolumeStatusCatalog(published, progressOnly: true) + $$"""
+            , file_chapters AS (
+                SELECT c.content_id, MIN(chapter.completed) AS completed,
+                    MIN(CASE WHEN NOT chapter.completed AND c.chapter GLOB '[0-9]*' AND c.chapter NOT GLOB '*[^0-9.]*'
+                        THEN CAST(c.chapter AS REAL) END) AS next_chapter
+                FROM coverage c JOIN catalog chapter ON chapter.volume = c.volume AND chapter.chapter = c.chapter
+                GROUP BY c.content_id
+            ), file_volumes AS (
+                SELECT a.content_id, MIN(v.completed) AS completed
+                FROM archives_by_volume a JOIN volume_status v USING(volume) GROUP BY a.content_id
+            )
+            SELECT f.content_id, f.relative_path, f.series_title, p.page_index, p.page_count,
+                COALESCE(p.completed, 0) OR COALESCE(c.completed, v.completed, 0), c.next_chapter, v.content_id IS NOT NULL
+            FROM library_file f JOIN readable_files r ON r.content_id = f.content_id AND r.relative_path = f.relative_path
+            LEFT JOIN file_chapters c ON c.content_id = f.content_id
+            LEFT JOIN file_volumes v ON v.content_id = f.content_id
             LEFT JOIN reading_progress p ON p.owner_id = $owner AND p.content_id = f.content_id
                 AND {{ReadingActivity("p")}}
-            WHERE f.root_id = $root AND
-            """ + " " + GroupSeriesKeys + """
-                 AND r.state <> 'unavailable'
-              AND f.content_id IS NOT NULL AND f.extension IN ('cbz', 'zip', 'cbr', 'rar')
-            """ + visible + """
-
+            WHERE f.root_id = $root
             ORDER BY p.updated_at DESC, f.relative_path;
             """;
         using var rows = command.ExecuteReader();
         SeriesReading? first = null;
         CoverOrder firstOrder = default;
-        var finishedFile = false;
         while (rows.Read())
         {
             if (rows.GetBoolean(5))
@@ -306,7 +314,8 @@ internal sealed partial class LibraryStore
             }
             var path = rows.GetString(1);
             if (!rows.IsDBNull(3)) return new(rows.GetString(0), path, rows.GetInt32(3), rows.GetInt32(4), finishedFile);
-            var order = CoverOrder.ForFile(path, ReadText(rows, 2));
+            var order = rows.IsDBNull(6) ? CoverOrder.ForFile(path, ReadText(rows, 2))
+                : new CoverOrder(Convert.ToDecimal(rows.GetDouble(6)), rows.GetBoolean(7) ? 0 : -1);
             if (first is not null && order.CompareTo(firstOrder) >= 0) continue;
             firstOrder = order;
             first = new(rows.GetString(0), path, null, null, false);

@@ -27,7 +27,9 @@ Files in the library and import intake are eligible for reading when their forma
 
 ## Progress validation
 
-The WebUI uses a right-to-left page layout for the supported formats. The series page can open the earliest indexed reading file or continue the most recent unfinished file in that series. The server verifies archive bytes and bounds archive entries and page sizes. Files can open from Library or Import intake while metadata is unresolved. Resume entries use the verified content ID, so a rescan after a rename or move can find the same position.
+The series page resumes the most recent unfinished file or opens the earliest unread release. Chapter and volume marks count toward this choice. The server verifies archive bytes and bounds archive entries and page sizes. Files can open from Library or Import intake while metadata is unresolved. Resume entries use the verified content ID, so a rescan after a rename or move can find the same position.
+
+On the last page or spread, the reader offers **Next chapter** or **Next volume** when a local release continues from there. It prefers continuing in chapters or volumes when both cover the next part. It can switch between them when the next archive starts with the next chapter. Consecutively numbered volumes can follow one another when chapter coverage is unknown. A known gap or overlap prevents that transition. Continuing opens the next file at its saved position, or at page one for an Import preview. Completion remains a separate action.
 
 Reader settings offer **Single page** and **Two pages**. Two-page mode shows page 1 by itself, then displays pages 2–3, 4–5 and so on in the selected reading direction. The archive cover appears by itself when one is identified. A final unpaired page is centered. Page-number entry opens the spread that contains that page. The vertical scrollbar stays on the right in both reading directions.
 

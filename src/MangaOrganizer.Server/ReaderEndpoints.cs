@@ -90,6 +90,21 @@ internal static class ReaderEndpoints
                 volume is null ? null : BookNumbers.Canonical(volume), chapter is null ? null : BookNumbers.ChapterLabel(chapter), preview != true));
         });
 
+        reader.MapGet("/{contentId}/next", (string contentId, string? file, Guid? root, string? series, bool? preview,
+            HttpContext context, LibraryStore store, BookReader books, CancellationToken cancellationToken) =>
+        {
+            if (!TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!TryContentId(contentId, out var content)) return Results.NotFound();
+            if (books.Open(content, cancellationToken, file, root, series) is not { } book) return Unavailable();
+
+            foreach (var candidate in store.ReadContinuations(book.Source, content, owner, published: preview != true))
+            {
+                var next = books.Open(candidate.ContentId, cancellationToken, candidate.FileId, candidate.RootId, candidate.SeriesKey);
+                if (next?.Source.FileId == candidate.FileId) return Results.Ok(candidate);
+            }
+            return Results.NoContent();
+        });
+
         reader.MapGet("/{contentId}/pages/{index:int}", (string contentId, int index, HttpContext context, BookReader books,
             CancellationToken cancellationToken) =>
         {
