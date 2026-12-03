@@ -1,5 +1,5 @@
 import { ArrowLeft, BookOpen, Eye, EyeOff, Info, Settings2 } from 'lucide-react';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { getCsrfToken } from './api';
 import { formatSize, pageCountLabel, ROOTS_URL, seriesReaderHref } from './library';
 import type { ReaderReleaseContext } from './library';
@@ -12,6 +12,8 @@ import type { ProfileConfiguration, ReaderPreferences, ReaderProfileChoice, Read
 import { ReaderReleaseMenu } from './ReaderReleaseMenu';
 import { EditReleaseTags } from './ReleaseTagsEditor';
 import { ReaderPagination } from './ReaderPagination';
+import { ReaderFinishTile } from './ReaderFinishTile';
+import type { ReaderEnding } from './ReaderFinishTile';
 import { SeriesMetadataDialog } from './SeriesInfo';
 import { Select } from './Select';
 import { useToast } from './Toast';
@@ -25,12 +27,10 @@ type Book = { title: string; pageCount: number; progress: Progress;
   pageSizes: ReaderPageSize[];
   canSaveProfile: boolean;
   preferences: ReaderPreferences;
-  series: { title: string | null; releaseTitle: string | null; volume: string | null; chapters: string[]; metadata: Metadata | null } | null;
+  series: { title: string | null; releaseTitle: string | null; volume: string | null; chapters: string[]; metadata: Metadata | null; volumeArchive: boolean } | null;
   file: { id: string; rootId: string; seriesKey: string; relativePath: string; rootPath: string; format: string; size: number; modifiedAt: string; sha256: string };
 };
-type Update = ReadingPosition & { updateId: string; baseRevision: number; completed?: boolean };
-type Continuation = { contentId: string; fileId: string; rootId: string; seriesKey: string;
-  volume: string | null; chapter: string | null; volumeArchive: boolean };
+type Update = ReadingPosition & { updateId: string; baseRevision: number; completed?: boolean; finishBoundary?: boolean };
 const headerButton = 'size-11 shrink-0 px-0 py-0';
 
 function chosenProfile(preferences: ReaderPreferences): ReaderProfileChoice {
@@ -60,9 +60,9 @@ function updateId() {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
 }
 
-export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId, seriesKey, intake, doNotTrack, releaseContext }: {
+export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId, seriesKey, intake, doNotTrack, resumeEnding, releaseContext }: {
   contentId: string; back: string; backLabel: string; onSignedOut: () => void; fileId?: string; rootId?: string; seriesKey?: string;
-  intake: boolean; doNotTrack: boolean; releaseContext: ReaderReleaseContext;
+  intake: boolean; doNotTrack: boolean; resumeEnding: boolean; releaseContext: ReaderReleaseContext;
 }) {
   const url = '/api/reader/' + contentId;
   const source = new URLSearchParams();
@@ -77,6 +77,13 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const [scrollTarget, setScrollTarget] = useState<ScrollTarget>({ page: 0, offset: 0 });
   const scrollPosition = useRef<ScrollPosition>({ page: 0, offset: 0 });
   const [settled, setSettled] = useState<{ view: string | null; readable: boolean } | null>(null);
+  const [atEnding, setAtEnding] = useState(false);
+  const enteredEnding = useRef(false);
+  const [autoContinue, setAutoContinue] = useState(false);
+  const [ending, setEnding] = useState<ReaderEnding | null>(null);
+  const [endingFailed, setEndingFailed] = useState(false);
+  const [finishing, setFinishing] = useState(false);
+  const finishWanted = useRef(false);
   const [showControls, setShowControls] = useState(true);
   const [dialog, setDialog] = useState<'settings' | 'series' | 'file' | null>(null);
   const [readerSettings, setReaderSettings] = useState(readBrowserReaderSettings);
@@ -87,7 +94,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const { fit, layout, direction, zoneWidth, mode } = readerSettings;
   const paged = mode === 'paged';
   const [first, last] = pageRange(page, book?.pageCount ?? 1, paged ? layout : 'single');
-  const view = book ? paged ? `${first}:${last}` : mode : null;
+  const view = book ? paged ? atEnding ? 'ending' : `${first}:${last}` : mode : null;
   const pageStatus = settled && settled.view === view ? settled.readable ? 'ready' : 'error' : 'loading';
   const { viewport, canvas, zoom, changeZoom, resetZoom, mouseDrag, suppressClick } = useReaderGestures(view, mode === 'horizontal', direction === 'rtl');
   const previousPage = useRef<{ page: number; view: string } | null>(null);
@@ -112,13 +119,23 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const controlDirection = mode === 'vertical' ? 'ltr' : direction;
   const forwardOnLeft = controlDirection === 'rtl';
   const atEnd = !!book && last + 1 === book.pageCount;
-  const [nextRelease, setNextRelease] = useState<Continuation | null>(null);
-  const continuation = atEnd && pageStatus === 'ready' ? nextRelease : null;
-  const nextLabel = continuation ? continuation.volumeArchive ? 'Next volume' : 'Next chapter' : 'Next page';
+  const continuation = ending?.next;
+  const nextLabel = atEnding && continuation
+    ? ending?.gap ? 'Skip gap' : continuation.volumeArchive ? 'Next volume' : 'Next chapter'
+    : atEnd ? 'Finish release' : 'Next page';
   const nextHref = continuation && seriesReaderHref(continuation.contentId, continuation.rootId, continuation.seriesKey, intake,
     { fileId: continuation.fileId, volume: continuation.volume, chapter: continuation.chapter ?? undefined, doNotTrack });
+  const nextBlocked = finishing || saving && atEnding || !!conflict || failed;
+  const skipTile = atEnding && readerSettings.hideFinishTile && autoContinue && nextHref && !ending?.gap && !failed && !conflict;
+
+  useEffect(() => {
+    if (skipTile && nextHref && (progress.completed || doNotTrack) && !nextBlocked && !dialog) window.location.hash = nextHref;
+  }, [dialog, doNotTrack, nextBlocked, nextHref, progress.completed, skipTile]);
 
   useLayoutEffect(() => setSettled(null), [view]);
+  useLayoutEffect(() => {
+    if (atEnding) viewport.current?.querySelector<HTMLElement>('[aria-label="End of release"]')?.focus({ preventScroll: true });
+  }, [atEnding, viewport]);
   useLayoutEffect(() => {
     const previous = previousPage.current;
     previousPage.current = view === null ? null : { page, view };
@@ -143,7 +160,8 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       const saved = qualifiedPosition.current ?? latest.current;
       const resume = saved.pageIndex === page && page > 0;
       const offset = saved.pageIndex === page ? saved.scrollOffset ?? 0 : 0;
-      setScrollTarget({ page, offset: paged ? offset : scrollPosition.current.offset, resume });
+      setScrollTarget(atEnding && book ? { page: book.pageCount, offset: 0, resume: true }
+        : { page, offset: paged ? offset : scrollPosition.current.offset, resume });
     }
     setReaderSettings(settings);
   }
@@ -167,9 +185,14 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       if (!doNotTrack) {
         latest.current = details.progress;
         setProgress(details.progress);
-        const page = Math.min(details.progress.pageIndex, details.pageCount - 1);
+        const showResumeTile = resumeEnding;
+        const page = showResumeTile ? details.pageCount - 1 : Math.min(details.progress.pageIndex, details.pageCount - 1);
         setNavigation({ page, forward: false });
-        setScrollTarget({ page, offset: details.progress.scrollOffset ?? 0, resume: true });
+        setScrollTarget({ page: showResumeTile ? details.pageCount : page, offset: showResumeTile ? 0 : details.progress.scrollOffset ?? 0, resume: true });
+        if (showResumeTile) {
+          enteredEnding.current = true;
+          setAtEnding(true);
+        }
       }
       setBook(details);
     }
@@ -181,22 +204,21 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       active.current = false;
       request.abort();
     };
-  }, [bookUrl, onSignedOut, doNotTrack]);
+  }, [bookUrl, onSignedOut, doNotTrack, resumeEnding]);
 
   useEffect(() => {
-    if (!atEnd) return;
+    if (!atEnd && !atEnding) return;
+    if (ending || endingFailed) return;
     const request = new AbortController();
     const query = new URLSearchParams(bookUrl.split('?', 2)[1]);
-    if (intake) query.set('preview', 'true');
-    setNextRelease(null);
-    fetch(`${url}/next?${query}`, { signal: request.signal }).then(async response => {
+    fetch(`${url}/ending?${query}`, { signal: request.signal }).then(async response => {
       if (response.status === 401) return onSignedOut();
-      if (response.status !== 200) return;
-      const release = await response.json() as Continuation;
-      if (!request.signal.aborted) setNextRelease(release);
-    }).catch(() => {});
+      if (!response.ok) throw new Error();
+      const details = await response.json() as ReaderEnding;
+      if (!request.signal.aborted) setEnding(details);
+    }).catch(() => { if (!request.signal.aborted) setEndingFailed(true); });
     return () => request.abort();
-  }, [atEnd, bookUrl, intake, onSignedOut, url]);
+  }, [atEnd, atEnding, bookUrl, ending, endingFailed, onSignedOut, url]);
 
   const seriesProfileUrl = book ? `${ROOTS_URL}/${book.file.rootId}/series/${book.file.seriesKey}/reader-profile` : '';
 
@@ -245,10 +267,57 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     }
   }
 
-  const move = useCallback((amount: number) => {
+  function leaveEnding() {
+    enteredEnding.current = false;
+    setAtEnding(false);
+    setAutoContinue(false);
+  }
+
+  function markFinished() {
+    if (!book || doNotTrack || finishWanted.current || latest.current.completed) return;
+    finishWanted.current = true;
+    setFinishing(true);
+    void savePosition(book.pageCount - 1, true, undefined, true).finally(() => {
+      if (active.current) setFinishing(false);
+    });
+  }
+
+  function enterEnding(readable: boolean) {
+    if (!book || !readable || enteredEnding.current) return;
+    enteredEnding.current = true;
+    setAtEnding(true);
+    const position = qualifiedPosition.current ?? latest.current;
+    const readThrough = book.pageCount > 1 && position.pageIndex >= book.pageCount - 1;
+    setAutoContinue(readThrough || doNotTrack || latest.current.completed);
+    if (readThrough) markFinished();
+  }
+
+  function recordRead(firstPage: number, position: ReadingPosition) {
+    const saved = qualifiedPosition.current ?? latest.current;
+    if (conflict || latest.current.completed || enteredEnding.current || firstPage > saved.pageIndex + 1) return;
+    if (position.pageIndex > saved.pageIndex || position.pageIndex === saved.pageIndex && position.scrollOffset !== undefined
+      && position.scrollOffset > (saved.scrollOffset ?? -1)) {
+      void savePosition(position.pageIndex, undefined, position.scrollOffset);
+    }
+  }
+
+  function openNext() {
+    if (nextHref && !nextBlocked) window.location.hash = nextHref;
+  }
+
+  function move(amount: number) {
     if (!book) return;
-    if (amount > 0 && atEnd && nextHref) {
-      window.location.hash = nextHref;
+    if (atEnding) {
+      if (amount > 0) openNext();
+      else {
+        leaveEnding();
+        if (!paged) setScrollTarget({ page: book.pageCount - 1, offset: 0 });
+      }
+      return;
+    }
+    if (amount > 0 && atEnd) {
+      enterEnding(pageStatus === 'ready');
+      if (!paged && pageStatus === 'ready') setScrollTarget({ page: book.pageCount, offset: 0 });
       return;
     }
     if (!paged) {
@@ -265,35 +334,39 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
         ? { page: end + 1, forward: pageStatus === 'ready' && current.page === page } : current;
       return start > 0 ? { page: pageRange(start - 1, book.pageCount, layout)[0], forward: false } : current;
     });
-  }, [atEnd, book, layout, nextHref, page, pageStatus, paged]);
+  }
 
-  useEffect(() => {
-    if (!book) return;
-    function key(event: KeyboardEvent) {
-      if (event.defaultPrevented || dialog || event.altKey || event.ctrlKey || event.metaKey ||
-        (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable], dialog, [popover]'))) return;
-      if (event.key === '+' || event.key === '=' || event.key === '-' || event.key === '0') {
-        event.preventDefault();
-        changeZoom(event.key === '0' ? 100 : zoom + (event.key === '-' ? -25 : 25));
-        return;
-      }
-      if (event.shiftKey) return;
-      if (event.key === 'Escape' && !showControls) {
-        restoreControlsFocus.current = true;
-        setShowControls(true);
-        return;
-      }
-      const forward = forwardOnLeft ? 'ArrowLeft' : 'ArrowRight';
-      const backward = forwardOnLeft ? 'ArrowRight' : 'ArrowLeft';
-      const step = event.key === forward ? 1 : event.key === backward ? -1 : 0;
-      if (step) {
-        event.preventDefault();
-        move(step);
-      }
+  const handleKey = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || dialog || event.altKey || event.ctrlKey || event.metaKey ||
+      (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable], dialog, [popover]'))) return;
+    if (event.key === '+' || event.key === '=' || event.key === '-' || event.key === '0') {
+      event.preventDefault();
+      changeZoom(event.key === '0' ? 100 : zoom + (event.key === '-' ? -25 : 25));
+      return;
     }
+    if (event.shiftKey) return;
+    if (event.key === 'Escape' && !showControls) {
+      restoreControlsFocus.current = true;
+      setShowControls(true);
+      return;
+    }
+    const forward = forwardOnLeft ? 'ArrowLeft' : 'ArrowRight';
+    const backward = forwardOnLeft ? 'ArrowRight' : 'ArrowLeft';
+    const step = event.key === forward || atEnding && mode === 'vertical' && event.key === 'ArrowDown' ? 1
+      : event.key === backward || atEnding && mode === 'vertical' && event.key === 'ArrowUp' ? -1 : 0;
+    if (step) {
+      event.preventDefault();
+      if (event.repeat && step > 0 && (atEnd || enteredEnding.current)) return;
+      move(step);
+    }
+  });
+  const loaded = book !== null;
+  useEffect(() => {
+    if (!loaded) return;
+    const key = (event: KeyboardEvent) => handleKey(event);
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [book, changeZoom, dialog, forwardOnLeft, move, showControls, zoom]);
+  }, [loaded]);
 
   async function write(update: Update) {
     if (active.current) setSaving(true);
@@ -316,6 +389,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       if (!response.ok) throw new Error();
       const saved = await response.json() as Progress;
       latest.current = saved;
+      if (saved.completed) finishWanted.current = false;
       retry.current = null;
       if (active.current) { setProgress(saved); setFailed(false); }
     } catch {
@@ -326,20 +400,23 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     }
   }
 
-  function savePosition(pageIndex: number, completed?: boolean, scrollOffset?: number) {
-    if (doNotTrack) return;
-    qualifiedPosition.current = completed === undefined ? { pageIndex, scrollOffset } : null;
+  function savePosition(pageIndex: number, completed?: boolean, scrollOffset?: number, finishBoundary?: boolean) {
+    if (doNotTrack) return Promise.resolve();
+    if (completed === undefined) qualifiedPosition.current = { pageIndex, scrollOffset };
     serial.current = serial.current.then(async () => {
       if (blocked.current || retry.current) return;
       const current = latest.current;
       if (completed === undefined && current.revision > 0 && current.pageIndex === pageIndex
         && (scrollOffset === undefined || scrollOffset <= (current.scrollOffset ?? -1))) return;
-      await write({ updateId: updateId(), baseRevision: current.revision, pageIndex, completed, scrollOffset });
+      await write({ updateId: updateId(), baseRevision: current.revision, pageIndex, completed, scrollOffset, finishBoundary });
     });
+    return serial.current;
   }
 
   function acceptSavedPosition() {
     if (!conflict) return;
+    leaveEnding();
+    finishWanted.current = false;
     latest.current = conflict;
     qualifiedPosition.current = null;
     setProgress(conflict);
@@ -355,12 +432,24 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       await write(retry.current);
       const position = qualifiedPosition.current;
       const current = latest.current;
+      if (!retry.current && !blocked.current && finishWanted.current && book && !current.completed) {
+        await write({ updateId: updateId(), baseRevision: current.revision, pageIndex: book.pageCount - 1,
+          completed: true, finishBoundary: true });
+        return;
+      }
       if (!retry.current && !blocked.current && position && (current.pageIndex !== position.pageIndex
         || position.scrollOffset !== undefined && position.scrollOffset > (current.scrollOffset ?? -1))) {
         await write({ updateId: updateId(), baseRevision: current.revision, ...position });
       }
     });
   }
+
+  const finishTile = skipTile
+    ? <p className="m-0 text-sm text-muted" role="status">{progress.completed || doNotTrack ? 'Opening next release…' : 'Saving completion…'}</p>
+    : <ReaderFinishTile ending={ending} failed={endingFailed} kind={series?.volumeArchive ? 'Volume' : series?.chapters.length ? 'Chapter' : 'File'}
+      tracked={!doNotTrack} completed={progress.completed} blocked={nextBlocked} rtl={forwardOnLeft}
+      onNext={openNext} onMark={markFinished} onRetry={() => setEndingFailed(false)} />;
+  const nextDisabled = atEnding ? !nextHref || nextBlocked || !!skipTile : atEnd && pageStatus !== 'ready';
 
   return (
     <main className="reader-shell flex h-dvh flex-col overflow-hidden bg-reader-canvas text-reader-ink
@@ -401,7 +490,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
                 mode === 'vertical' ? 'overflow-x-auto overflow-y-scroll' : 'overflow-x-scroll overflow-y-auto'}`}
           {...mouseDrag}
           onClick={event => {
-            if (suppressClick.current || event.detail === 0) return;
+            if (atEnding || suppressClick.current || event.detail === 0) return;
             const port = event.currentTarget;
             const bounds = port.getBoundingClientRect();
             const x = event.clientX - bounds.left;
@@ -413,12 +502,11 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
             else if (paged && zoneWidth > 0 && position >= 1 - zoneWidth / 100) move(forwardOnLeft ? -1 : 1);
             else if (!showControls && (!paged || zoom === 100 && fit === 'page') && pageStatus !== 'error') toggleControls();
           }}>
-          {paged ? <ReaderCanvas viewport={viewport} canvas={canvas} url={url} first={first} last={last} count={book.pageCount} direction={direction}
+          {paged ? atEnding ? <div className="grid min-h-full place-items-center p-4">{finishTile}</div> :
+            <ReaderCanvas viewport={viewport} canvas={canvas} url={url} first={first} last={last} count={book.pageCount} direction={direction}
             fit={fit} zoom={zoom} onSettled={readable => {
               setSettled({ view, readable });
-              if (readable && forward && !conflict && last > (qualifiedPosition.current ?? latest.current).pageIndex) {
-                savePosition(last);
-              }
+              if (readable && forward) recordRead(first, { pageIndex: last });
             }} /> : <ReaderScroll canvas={canvas} url={url} pages={book.pageSizes}
             settings={readerSettings} zoom={zoom} target={scrollTarget} onPosition={(position, status) => {
               scrollPosition.current = position;
@@ -426,22 +514,19 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
               if (status === 'loading') setSettled(null);
               else setSettled(current => current?.view === view && current.readable === (status === 'ready')
                 ? current : { view, readable: status === 'ready' });
-            }} onRead={position => {
-              const saved = qualifiedPosition.current ?? latest.current;
-              if (!conflict && (position.page > saved.pageIndex || position.page === saved.pageIndex && position.offset > (saved.scrollOffset ?? -1))) {
-                savePosition(position.page, undefined, position.offset);
-              }
-            }} />}
+            }} onRead={position => recordRead(position.page, { pageIndex: position.page, scrollOffset: position.offset })}
+            ending={atEnding ? finishTile : undefined}
+            onFinish={enterEnding} onLeaveEnding={() => { if (enteredEnding.current) leaveEnding(); }} />}
         </div>
         {paged && pageStatus === 'error' && <p role="alert" className="pointer-events-none absolute inset-x-0 bottom-0 m-0 bg-reader-panel p-3 text-center text-danger">
           A page changed or could not be read. Return to the folder and rescan.
         </p>}
         {/* The scrollport handles pointer clicks so touch panning stays native. */}
-        {paged && zoneWidth > 0 && (['left', 'right'] as const).map(side => {
+        {paged && !atEnding && zoneWidth > 0 && (['left', 'right'] as const).map(side => {
           const step = (side === 'left') === forwardOnLeft ? 1 : -1;
           const label = `${step === 1 ? nextLabel : 'Previous page'} (${side} edge)`;
           return <button key={side} type="button" aria-label={label}
-            disabled={step < 0 ? first === 0 : atEnd && !nextHref} onClick={() => move(step)}
+            disabled={step < 0 ? first === 0 : nextDisabled} onClick={() => move(step)}
             className={`reader-page-turn-zone pointer-events-none absolute inset-y-0 outline-offset-[-4px] ${side === 'left' ? 'left-0' : 'right-0'}
               ${dialog === 'settings' ? 'reader-page-turn-preview' : ''}`}
             style={{ width: `${zoneWidth}%` }} />;
@@ -449,8 +534,9 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       </div>}
       {book && showControls && <ReaderPagination first={first + 1} last={last + 1} count={book.pageCount} direction={controlDirection}
         spread={paged && layout === 'spread'}
-        continuation={nextHref ? { href: nextHref, label: nextLabel } : undefined}
+        nextLabel={nextLabel} nextDisabled={nextDisabled} atEnding={atEnding}
         onPage={number => {
+          leaveEnding();
           if (paged) {
             const [start] = pageRange(number - 1, book.pageCount, layout);
             setNavigation({ page: start, forward: false });
@@ -459,9 +545,8 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
           setScrollTarget({ page: number - 1, offset: 0 });
           return number;
         }} onMove={move}>
-        {!doNotTrack && (progress.completed ? <Button variant="ghost" disabled={saving || !!conflict || failed} onClick={() => savePosition(progress.pageIndex, false)}>Mark unread</Button> :
-          last + 1 === book.pageCount && <Button disabled={saving || !!conflict || failed || pageStatus !== 'ready'}
-            onClick={() => savePosition(last, true)}>Mark finished</Button>)}
+        {!doNotTrack && progress.completed && <Button variant="ghost" disabled={saving || !!conflict || failed}
+          onClick={() => { setAutoContinue(false); void savePosition(progress.pageIndex, false); }}>Mark unread</Button>}
       </ReaderPagination>}
       {book && !showControls && <Button ref={visibilityButton} icon={Eye} aria-label="Show controls" title="Show controls"
         className="fixed end-[max(.75rem,env(safe-area-inset-right))] bottom-[max(.75rem,env(safe-area-inset-bottom))] z-10"

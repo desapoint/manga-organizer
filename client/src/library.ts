@@ -114,12 +114,13 @@ export function linkedSeriesAction(rootId: string, seriesKey: string, label = 'O
 export type ReaderReleaseContext = { chapter?: string; volume?: string | null; fileId?: string };
 
 export function seriesReaderHref(contentId: string, rootId: string, seriesKey: string, preview = false,
-  context?: ReaderReleaseContext & { doNotTrack?: boolean }) {
+  context?: ReaderReleaseContext & { doNotTrack?: boolean; atEnding?: boolean }) {
   const query = new URLSearchParams();
   if (context?.chapter) query.set('chapter', context.chapter);
   if (context?.volume) query.set('volume', context.volume);
   if (context?.fileId) query.set('file', context.fileId);
   if (context?.doNotTrack) query.set('doNotTrack', 'true');
+  if (context?.atEnding) query.set('atEnding', 'true');
   const hash = `#read/${contentId}/${preview ? 'intake' : 'series'}/${rootId}/${seriesKey}`;
   return query.size ? hash + '?' + query : hash;
 }

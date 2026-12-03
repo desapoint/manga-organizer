@@ -1851,6 +1851,7 @@ def verify_reader_continuation(owner, root_id, path):
         "Reading Switch": ["Vol.01 Ch.1-3", "Ch.04", "Vol.02 Ch.5-7", "Ch.08"],
         "Reading Overlap": ["Ch.02", "Vol.01 Ch.2-4", "Ch.05"],
         "Reading Volumes": ["Vol.01", "Vol.02", "Vol.04"],
+        "Reading Gap": ["Ch.01", "Ch.03"],
         "Reading Marks": [f"Ch.{number:02}" for number in range(1, 8)],
     }
     for index, (title, entries) in enumerate(samples.items()):
@@ -1923,6 +1924,49 @@ def verify_reader_continuation(owner, root_id, path):
     reading = json.loads(owner.request(endpoints["Reading Switch"] + "/details?published=true", 200))["reading"]
     assert reading["hasFinishedFile"] and reading["contentId"] == files["Reading Switch"]["Ch.04"]["contentId"]
 
+    def ending(title, label):
+        file = files[title][label]
+        return json.loads(owner.request(f"/api/reader/{file['contentId']}/ending?file={file['id']}", 200))
+
+    def finish(title, label, *, expected_revision=0):
+        file = files[title][label]
+        url = f"/api/reader/{file['contentId']}/progress"
+        return json.loads(owner.request(url, 200, method="PUT", token=owner.csrf(), body={
+            "updateId": str(uuid4()), "baseRevision": expected_revision, "pageIndex": 1, "completed": True, "finishBoundary": True,
+        }))
+
+    owner.request(endpoints["Reading Gap"] + "/metadata", 200, method="PUT", token=owner.csrf(),
+                  body={"title": "Reading Gap", "kind": "manga", "totalChapters": 5})
+    owner.request(endpoints["Reading Volumes"] + "/metadata", 200, method="PUT", token=owner.csrf(),
+                  body={"title": "Reading Volumes", "kind": "manga", "totalVolumes": 6})
+    contiguous = ending("Reading Sequence", "Ch.01")
+    assert not contiguous["gap"] and contiguous["next"]["chapter"] == "2"
+    gap = ending("Reading Gap", "Ch.01")
+    assert gap["gap"] and gap["next"]["chapter"] == "3" and gap["missingChapters"] == [{"first": 2, "last": 2}]
+    volume_gap = ending("Reading Volumes", "Vol.02")
+    assert volume_gap["gap"] and volume_gap["next"]["volume"] == "4" and volume_gap["missingVolumes"] == [{"first": 3, "last": 3}]
+    terminal = ending("Reading Gap", "Ch.03")
+    assert terminal["next"] is None and not terminal["gap"] and terminal["missingChapters"] == [{"first": 4, "last": 5}]
+    terminal_volume = ending("Reading Volumes", "Vol.04")
+    assert terminal_volume["next"] is None and terminal_volume["missingVolumes"] == [{"first": 5, "last": 6}]
+    assert ending("Reading Switch", "Ch.08")["coverageUnknown"]
+
+    assert finish("Reading Sequence", "Ch.01")["completed"]
+    resume = json.loads(owner.request("/api/reader/resume", 200))
+    second = files["Reading Sequence"]["Ch.02"]["contentId"]
+    assert resume["contentId"] == second and resume["pageIndex"] == 0
+    assert json.loads(owner.request(f"/api/reader/{second}", 200))["progress"]["revision"] == 0
+    sequence_reading = json.loads(owner.request(endpoints["Reading Sequence"] + "/details?published=true", 200))["reading"]
+    assert sequence_reading["contentId"] == second and sequence_reading["pageIndex"] == 0
+    owner.request(endpoints["Reading Sequence"] + "/chapter-progress?published=true", 204, method="PUT", token=owner.csrf(),
+                  body={"chapter": "2", "completed": True})
+    resume = json.loads(owner.request("/api/reader/resume", 200))
+    assert resume["contentId"] == unconfirmed["contentId"] and resume["pageIndex"] == 1
+    assert finish("Reading Gap", "Ch.01")["completed"]
+    resume = json.loads(owner.request("/api/reader/resume", 200))
+    assert resume["contentId"] == files["Reading Gap"]["Ch.01"]["contentId"] and resume["atEnding"]
+    gap_reading = json.loads(owner.request(endpoints["Reading Gap"] + "/details?published=true", 200))["reading"]
+    assert gap_reading["contentId"] == resume["contentId"] and gap_reading["atEnding"]
 
 def supports_quick_scan(path):
     if os.name == "nt":

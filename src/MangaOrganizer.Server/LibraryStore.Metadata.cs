@@ -28,7 +28,8 @@ internal sealed record LibraryChapter(string? Volume, string Chapter, string? Co
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool FromVolumeArchive = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PagesRead = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool VolumeLinked = false);
-internal sealed record SeriesReading(string ContentId, string RelativePath, int? PageIndex, int? PageCount, bool HasFinishedFile);
+internal sealed record SeriesReading(string ContentId, string RelativePath, int? PageIndex, int? PageCount, bool HasFinishedFile,
+    string? FileId = null, string? SeriesKey = null, bool AtEnding = false);
 internal sealed record VolumeReading(string Volume, string ContentId, int ReleaseCount,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PageCount = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PagesRead = null,
@@ -233,7 +234,7 @@ internal sealed partial class LibraryStore
         }
         return new(metadata, chapters.Count, readChapters, listedVolumes,
             chapters.OrderBy(chapter => Numeric(chapter.Volume)).ThenBy(chapter => Numeric(chapter.Chapter)).Take(500).ToArray(),
-            ReadSeriesReading(command, published, catalogRead > 0 || volumeStatus.Values.Any(completed => completed)),
+            ReadSeriesReading(command, root, owner, published, catalogRead > 0 || volumeStatus.Values.Any(completed => completed)),
             indexedVolumes, volumeReading.Select(volume => volume.Volume).ToArray(), volumeReading, ownedVolumes, catalogRead, volumeTitles, volumeCoverage, volumeStatus,
             published ? ReadDefaultInventoryView(command, metadata?.TotalChapters ?? 0, metadata?.TotalVolumes ?? 0) : null);
     }
@@ -279,9 +280,7 @@ internal sealed partial class LibraryStore
         return volumeFiles > chapterFiles ? "volumes" : "chapters";
     }
 
-    private static SeriesReading? ReadSeriesReading(SqliteCommand command, bool published, bool finishedFile)
-    {
-        command.CommandText = VolumeStatusCatalog(published, progressOnly: true) + $$"""
+    private const string FileCompletionStatus = """
             , file_chapters AS (
                 SELECT c.content_id, MIN(chapter.completed) AS completed,
                     MIN(CASE WHEN NOT chapter.completed AND c.chapter GLOB '[0-9]*' AND c.chapter NOT GLOB '*[^0-9.]*'
@@ -292,8 +291,14 @@ internal sealed partial class LibraryStore
                 SELECT a.content_id, MIN(v.completed) AS completed
                 FROM archives_by_volume a JOIN volume_status v USING(volume) GROUP BY a.content_id
             )
+            """;
+
+    private SeriesReading? ReadSeriesReading(SqliteCommand command, Guid root, Guid owner, bool published, bool finishedFile)
+    {
+        command.CommandText = VolumeStatusCatalog(published, progressOnly: true) + FileCompletionStatus + $$"""
             SELECT f.content_id, f.relative_path, f.series_title, p.page_index, p.page_count,
-                COALESCE(p.completed, 0) OR COALESCE(c.completed, v.completed, 0), c.next_chapter, v.content_id IS NOT NULL
+                COALESCE(p.completed, 0) OR COALESCE(c.completed, v.completed, 0), c.next_chapter, v.content_id IS NOT NULL,
+                COALESCE(p.resume_at_ending AND p.completed, 0), f.id, f.series_key
             FROM library_file f JOIN readable_files r ON r.content_id = f.content_id AND r.relative_path = f.relative_path
             LEFT JOIN file_chapters c ON c.content_id = f.content_id
             LEFT JOIN file_volumes v ON v.content_id = f.content_id
@@ -305,8 +310,14 @@ internal sealed partial class LibraryStore
         using var rows = command.ExecuteReader();
         SeriesReading? first = null;
         CoverOrder firstOrder = default;
+        var latest = true;
         while (rows.Read())
         {
+            var checkHandoff = latest && published && rows.GetBoolean(8);
+            latest = false;
+            if (checkHandoff && ReadResumeHandoff(root, rows.GetString(10), rows.GetString(9), rows.GetString(0), owner) is { } handoff)
+                return new(handoff.ContentId, handoff.RelativePath, handoff.PageIndex, handoff.PageCount, true,
+                    handoff.FileId, handoff.SeriesKey, handoff.AtEnding);
             if (rows.GetBoolean(5))
             {
                 finishedFile = true;

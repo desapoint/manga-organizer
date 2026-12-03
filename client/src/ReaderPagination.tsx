@@ -1,14 +1,14 @@
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { ActionLink, Button, RangeSlider } from './ui';
+import { Button, RangeSlider } from './ui';
 
 export type ReadingDirection = 'rtl' | 'ltr';
 
-export function ReaderPagination({ first, last, count, direction, spread, onPage, onMove, children, continuation }: {
+export function ReaderPagination({ first, last, count, direction, spread, onPage, onMove, children, nextLabel, nextDisabled, atEnding }: {
   first: number; last: number; count: number; direction: ReadingDirection; spread: boolean;
   onPage: (page: number) => number; onMove: (step: number) => void; children: ReactNode;
-  continuation?: { href: string; label: string };
+  nextLabel: string; nextDisabled: boolean; atEnding: boolean;
 }) {
   const dragging = useRef(false);
   const [preview, setPreview] = useState<number>();
@@ -17,15 +17,12 @@ export function ReaderPagination({ first, last, count, direction, spread, onPage
   useEffect(() => setTarget(String(first)), [first]);
 
   const previous = <Button icon={rtl ? ChevronRight : ChevronLeft} variant="secondary" aria-label="Previous page"
-    title="Previous page" disabled={first <= 1} onClick={() => onMove(-1)}>
+    title="Previous page" disabled={first <= 1 && !atEnding} onClick={() => onMove(-1)}>
     <span className="sr-only sm:not-sr-only">Previous page</span>
   </Button>;
-  const next = continuation ? <ActionLink icon={rtl ? ChevronLeft : ChevronRight} href={continuation.href}
-    aria-label={continuation.label} title={continuation.label}>
-    <span className="sr-only sm:not-sr-only">{continuation.label}</span>
-  </ActionLink> : <Button icon={rtl ? ChevronLeft : ChevronRight} variant="secondary" aria-label="Next page"
-    title="Next page" disabled={last >= count} onClick={() => onMove(1)}>
-    <span className="sr-only sm:not-sr-only">Next page</span>
+  const next = <Button icon={rtl ? ChevronLeft : ChevronRight} variant="secondary" aria-label={nextLabel}
+    title={nextLabel} disabled={nextDisabled} onClick={() => onMove(1)}>
+    <span className="sr-only sm:not-sr-only">{nextLabel}</span>
   </Button>;
 
   return <nav aria-label={rtl ? 'Right-to-left reading controls' : 'Left-to-right reading controls'}
