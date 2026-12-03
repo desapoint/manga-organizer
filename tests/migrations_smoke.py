@@ -44,6 +44,7 @@ def verified_snapshot(data, source_schema, target_schema):
 
 def drop_admission_and_chapter_schema(database):
     database.executescript("""
+        DROP TABLE intake_review_queue;
         ALTER TABLE library_folder DROP COLUMN allow_deletion;
         ALTER TABLE file_operation DROP COLUMN deletion_kind;
         ALTER TABLE library_settings DROP COLUMN cover_columns;

@@ -1,9 +1,11 @@
-import { Download, ExternalLink, RefreshCw } from 'lucide-react';
+import { Download, ExternalLink, FileText, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
+import Markdown from 'markdown-to-jsx';
 import { getCsrfToken } from './api';
 import { Select } from './Select';
 import { usePersistentToast, useToast } from './Toast';
-import { ActionLink, Button, SectionHeader } from './ui';
+import { ActionLink, Button, Modal, ModalFooter, SectionHeader } from './ui';
 
 const url = '/api/updates';
 const installedUpdate = 'manga-organizer:installed-update';
@@ -13,10 +15,59 @@ const channels = [
 ] as const;
 type Channel = typeof channels[number]['value'];
 type Configuration = { channel: Channel; version: string; method: 'installer' | 'portable' | 'container'; canInstall: boolean; lastFailedTag?: string };
-type Result = {
-  configuration: Configuration; channelHasReleases: boolean;
-  available: { tag: string; title: string; url: string; prerelease: boolean; image: string | null } | null;
-};
+type AvailableUpdate = { tag: string; title: string; url: string; prerelease: boolean; image: string | null;
+  changelog?: string; hasChangelogAsset?: boolean };
+type Result = { configuration: Configuration; channelHasReleases: boolean; available: AvailableUpdate | null };
+
+function releaseNoteHref(href: string | undefined, base: string) {
+  if (!href) return undefined;
+  try {
+    const link = new URL(href, base);
+    return link.protocol === 'https:' || link.protocol === 'http:' ? link.href : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function UpdateReview({ update, installed, onClose, onInstall, onSignedOut }: {
+  update: AvailableUpdate; installed: string; onClose: () => void; onInstall?: () => void; onSignedOut: () => void;
+}) {
+  const [changelog, setChangelog] = useState(update.changelog);
+  const [loading, setLoading] = useState(Boolean(update.hasChangelogAsset));
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (!update.hasChangelogAsset) return;
+    const request = new AbortController();
+    async function load() {
+      const response = await fetch(`${url}/changelog?tag=${encodeURIComponent(update.tag)}`, { signal: request.signal });
+      if (response.status === 401) return onSignedOut();
+      if (!response.ok) throw new Error();
+      const text = await response.text();
+      if (!request.signal.aborted) setChangelog(text);
+    }
+    void load().catch(() => { if (!request.signal.aborted) setFailed(true); })
+      .finally(() => { if (!request.signal.aborted) setLoading(false); });
+    return () => request.abort();
+  }, [update.tag, update.hasChangelogAsset, onSignedOut]);
+
+  return <Modal title={`Changelog · ${update.tag}`} wide onClose={onClose}>
+    <p className="m-0 text-sm text-muted">Installed version {installed}</p>
+    {loading && <p role="status" className="text-sm text-muted">Loading the full changelog…</p>}
+    {failed && <p role="alert" className="text-sm text-danger">Could not load the full changelog. Open the release on GitHub for the complete notes.</p>}
+    {changelog?.trim() ? <article aria-label="Release notes"
+      className="min-w-0 wrap-anywhere [&_a]:text-accent-readable [&_a]:underline [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:bg-inset [&_pre]:p-3 [&_table]:block [&_table]:overflow-auto">
+      <Markdown options={{ disableParsingRawHTML: true, overrides: {
+        img: ({ alt }: { alt?: string }) => alt ? <span>{alt}</span> : null,
+        a: ({ href, children }: { href?: string; children?: ReactNode }) =>
+          <a href={releaseNoteHref(href, update.url)} target="_blank" rel="noreferrer">{children}</a>,
+      } }}>{changelog}</Markdown>
+    </article> : !loading && <p className="text-sm text-muted">This release has no written notes.</p>}
+    <ModalFooter>
+      <ActionLink variant="secondary" icon={ExternalLink} href={update.url} target="_blank" rel="noreferrer">Open on GitHub</ActionLink>
+      {onInstall && <Button icon={Download} disabled={loading} onClick={onInstall}>Install and restart</Button>}
+    </ModalFooter>
+  </Modal>;
+}
 
 export function ContainerUpdateNotice() {
   const notify = useToast();
@@ -52,6 +103,7 @@ export function ContainerUpdateNotice() {
 export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
   const [configuration, setConfiguration] = useState<Configuration>();
   const [result, setResult] = useState<Result>();
+  const [review, setReview] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [activity, setActivity] = useState<'saving' | 'checking' | 'installing' | 'restarting'>();
@@ -130,6 +182,7 @@ export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
   async function install() {
     const tag = result?.available?.tag;
     if (!tag) return;
+    setReview(false);
     const request = new AbortController();
     updateRequest.current = request;
     setActivity('installing');
@@ -206,11 +259,13 @@ export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
       {configuration?.method === 'installer' && !configuration.canInstall &&
         <p className="m-0 text-sm text-muted">Run the Windows installer on the server to update this installation.</p>}
       <div className="action-row">
-        {configuration?.canInstall && <Button icon={Download} disabled={!!activity} onClick={() => void install()}>
-          {activity === 'installing' ? 'Downloading and verifying…' : 'Install and restart'}
-        </Button>}
-        <ActionLink variant="secondary" icon={ExternalLink} href={available.url} target="_blank" rel="noreferrer">Release notes</ActionLink>
+        <Button variant={configuration?.canInstall ? 'primary' : 'secondary'} icon={FileText}
+          disabled={!!activity} onClick={() => setReview(true)}>
+          {activity === 'installing' ? 'Downloading and verifying…' : configuration?.canInstall ? 'Review update' : 'View changelog'}
+        </Button>
       </div>
     </div>}
+    {review && available && configuration && <UpdateReview key={available.tag} update={available} installed={configuration.version}
+      onClose={() => setReview(false)} onInstall={configuration.canInstall ? () => void install() : undefined} onSignedOut={onSignedOut} />}
   </section>;
 }

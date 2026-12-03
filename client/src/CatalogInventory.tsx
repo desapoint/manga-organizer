@@ -17,7 +17,7 @@ import { CollectionForm, SeriesCollectionMembership, useTagNames } from './Colle
 import { DeleteSelectionAction, DeleteSelectionDialog } from './DeleteSelection';
 import { FileAssociationEditor } from './FileAssociationEditor';
 import { FileMove } from './FileOperations';
-import { IntakeGroupingDialog } from './IntakeGrouping';
+import { IntakeChanges, IntakeGroupingDialog } from './IntakeGrouping';
 import { hasIntakeSuggestion, IntakeCoverActions, IntakeSeriesMatch, LinkIntakeMatches } from './IntakeSeriesMatch';
 import { useToast } from './Toast';
 import { usePageOffset, usePageSize } from './PageSize';
@@ -281,7 +281,8 @@ function SplitIntakeFile({ rootId, file, onSignedOut, onChange }: {
         throw new Error(problem?.message ?? 'Could not split this file.');
       }
       setOpen(false);
-      notify('success', 'File split into a separate group.');
+      if (response.status === 202) notify('info', 'Split queued · 1 file.');
+      else notify('success', 'File split into a separate group.');
       onChange();
     } catch (reason) {
       notify('error', reason instanceof Error ? reason.message : 'Could not split this file.');
@@ -1146,6 +1147,7 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
         <SectionHeader id="inventory-heading" title="Import series" />
         <ActionLink variant="secondary" icon={ArrowLeft} href="/intake">All Import series</ActionLink>
       </div>
+      <IntakeChanges key={inventory.rootId} {...catalog} />
       <GroupedInventory key={inventory.rootId} {...catalog} scanComplete={scanComplete} onInspect={onInspect} catalogView="all" focusSeriesKey={focusSeriesKey}
         coverVersion={coverVersion} coverGrid={false} search="" sort="title" filters={defaultCatalogFilters} />
       {intakeDetails}
@@ -1190,6 +1192,7 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
         <CollectionForm preset={{ search: query, coverOnly: filters.coverOnly, includeTags: filters.includeTags, excludeTags: filters.excludeTags }} tags={tags} onSignedOut={inventory.onSignedOut}
           onCancel={() => setSaveFilters(false)} onSaved={collection => { setSaveFilters(false); notify('success', `Created collection “${collection.name}”.`); }} />
       </Modal>}
+      {intake && <IntakeChanges key={inventory.rootId} {...catalog} />}
       {view === 'files' ? <FileInventory key={JSON.stringify([catalogView, query, fileOrder, reading, intake ? null : filters])} {...catalog} onInspect={onInspect}
         management={intake ? catalog : undefined} search={query} catalogView={catalogView} sort={fileOrder} filters={intake ? undefined : filters}
         reading={reading} onCoverageChanged={intake ? undefined : catalog.onDataChanged} /> :

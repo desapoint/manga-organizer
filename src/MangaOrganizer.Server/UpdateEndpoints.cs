@@ -8,7 +8,8 @@ namespace MangaOrganizer.Server;
 internal sealed record UpdateChannelChange(string? Channel);
 internal sealed record InstallRelease(string? Tag);
 internal sealed record UpdateConfiguration(string Channel, string Version, string Method, bool CanInstall, string? LastFailedTag);
-internal sealed record UpdateAvailable(string Tag, string Title, string Url, DateTimeOffset? PublishedAt, bool Prerelease, string? Image);
+internal sealed record UpdateAvailable(string Tag, string Title, string Url, DateTimeOffset? PublishedAt, bool Prerelease,
+    string? Image, string? Changelog, bool HasChangelogAsset);
 internal sealed record UpdateCheck(UpdateConfiguration Configuration, bool ChannelHasReleases, UpdateAvailable? Available);
 
 internal sealed class ServerUpdater(GitHubReleaseFeed feed, WindowsInstallation? installation, string dataDirectory, string[] startupArguments) : IDisposable
@@ -41,7 +42,14 @@ internal sealed class ServerUpdater(GitHubReleaseFeed feed, WindowsInstallation?
         if (release?.Tag is not { } tag || !IsNewer(tag)) return new(configuration, release is not null, null);
         var image = Container ? await feed.ReadImageAsync(release, cancellationToken) : null;
         return new(configuration, true, new(tag, release.Name ?? tag,
-            $"{GitHubReleaseFeed.Repository}/releases/tag/{Uri.EscapeDataString(tag)}", release.PublishedAt, release.Prerelease, image));
+            $"{GitHubReleaseFeed.Repository}/releases/tag/{Uri.EscapeDataString(tag)}", release.PublishedAt, release.Prerelease,
+            image, release.Body, release.Asset(GitHubReleaseFeed.Changelog) is not null));
+    }
+
+    internal async Task<string?> ChangelogAsync(string channel, string tag, CancellationToken cancellationToken)
+    {
+        var release = await feed.FindAsync(channel, Asset, cancellationToken);
+        return release?.Tag == tag && IsNewer(tag) ? await feed.ReadChangelogAsync(release, cancellationToken) : null;
     }
 
     internal async Task<string> InstallAsync(string channel, string tag, CancellationToken cancellationToken)
@@ -124,6 +132,21 @@ internal static class UpdateEndpoints
                 error is HttpRequestException or IOException or JsonException or InvalidOperationException or OperationCanceledException)
             {
                 return Results.Json(new { message = "Could not check GitHub Releases. Try again later." }, statusCode: 502);
+            }
+        });
+
+        routes.MapGet("/changelog", async (string tag, LibraryStore store, ServerUpdater updater, CancellationToken cancellationToken) =>
+        {
+            if (ReleaseVersion.Parse(tag) is null) return Results.BadRequest();
+            try
+            {
+                return await updater.ChangelogAsync(store.ReadUpdateChannel(), tag, cancellationToken) is { } notes
+                    ? Results.Text(notes, "text/plain") : Results.NotFound();
+            }
+            catch (Exception error) when (!cancellationToken.IsCancellationRequested &&
+                error is HttpRequestException or IOException or JsonException or InvalidOperationException or OperationCanceledException)
+            {
+                return Results.StatusCode(StatusCodes.Status502BadGateway);
             }
         });
 

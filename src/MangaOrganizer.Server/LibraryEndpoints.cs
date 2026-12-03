@@ -6,7 +6,7 @@ namespace MangaOrganizer.Server;
 internal sealed record IntakeTargetChange(Guid? TargetRoot);
 internal sealed record PendingMetadataMatch(string Revision, int ProviderId);
 internal sealed record IntakeGroupChange(string[]? SeriesKeys, string? Title, string? TargetSeriesKey, bool Confirm, string? Kind,
-    SeriesTag?[]? Tags = null, PendingMetadataMatch? PendingMatch = null);
+    SeriesTag?[]? Tags = null, PendingMetadataMatch? PendingMatch = null, IntakeFileReview[]? ReviewFiles = null);
 
 internal static class LibraryEndpoints
 {
@@ -147,9 +147,31 @@ internal static class LibraryEndpoints
                 return Results.BadRequest(new { message = SeriesTag.InvalidMessage });
             if (tags is not null && (!change.Confirm || target is not null)) return Results.BadRequest();
 
-            var error = store.GroupIntakeSeries(id, selected, title ?? "", target, change.Confirm, change.Kind ?? "manga", tags, change.PendingMatch);
-            return error is null ? Results.NoContent() : Results.Conflict(new { message = error });
-        }).WithMetadata(new RequestSizeLimitAttribute(128 * 1024));
+            var reviewed = change.ReviewFiles;
+            if (reviewed is { } files)
+            {
+                if (files.Length == 0 || files.Any(file => file is null || file.SeriesKey is null || !IsSeriesKey(file.SeriesKey)
+                    || file.FileId is null || !IsFileId(file.FileId) || file.ContentId is null || !IsFileId(file.ContentId)))
+                    return Results.BadRequest();
+                reviewed = files.Select(file => new IntakeFileReview(file.SeriesKey.ToLowerInvariant(),
+                    file.FileId.ToLowerInvariant(), file.ContentId.ToLowerInvariant())).ToArray();
+                if (reviewed.Select(file => file.FileId).Distinct(StringComparer.Ordinal).Count() != reviewed.Length ||
+                    !reviewed.Select(file => file.SeriesKey).ToHashSet(StringComparer.Ordinal).SetEquals(selected))
+                    return Results.BadRequest();
+            }
+            var result = store.GroupIntakeSeries(id, selected, reviewed,
+                new(title ?? "", target, change.Confirm, change.Kind ?? "manga", tags, change.PendingMatch));
+            return IntakeReviewResponse(result);
+        }).WithMetadata(new RequestSizeLimitAttribute(4 * 1024 * 1024));
+
+        library.MapGet("/{id:guid}/intake-changes", (Guid id, LibraryStore store) => Results.Ok(store.ReadIntakeReviews(id)));
+        library.MapDelete("/{id:guid}/intake-changes/{action:long}", async (Guid id, long action, string state,
+            LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context) || state is not ("queued" or "complete" or "review"))
+                return Results.BadRequest();
+            return store.DismissIntakeReview(id, action, state) ? Results.NoContent() : Results.Conflict();
+        });
 
         library.MapGet("/{id:guid}/tags", (Guid id, LibraryStore store) =>
             store.TryGetRoot(id, out _) ? Results.Ok(store.ReadSeriesTags(id)) : Results.NotFound());
@@ -211,6 +233,13 @@ internal static class LibraryEndpoints
         context.Response.Headers.CacheControl = "private, max-age=120";
         context.Response.Headers["Referrer-Policy"] = "no-referrer";
         return Results.Redirect(url);
+    }
+
+    internal static IResult IntakeReviewResponse(IntakeReviewResult result)
+    {
+        if (result.Error is { } problem) return Results.Conflict(new { message = problem });
+        if (result.QueuedId is { } action) return Results.Accepted(value: new { id = action });
+        return Results.NoContent();
     }
 
     internal static IResult CoverResult(HttpContext context, byte[]? cover)

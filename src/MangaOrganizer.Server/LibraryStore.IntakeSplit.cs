@@ -4,10 +4,10 @@ namespace MangaOrganizer.Server;
 
 internal sealed partial class LibraryStore
 {
-    public string? SplitIntakeFile(Guid root, string seriesKey, string fileId, string contentId)
+    private static string? ApplyIntakeSplit(SqliteConnection database, SqliteTransaction transaction, Guid root,
+        IntakeFileSnapshot file, bool apply)
     {
-        using var database = OpenCoverDatabase();
-        using var transaction = database.BeginTransaction(deferred: false);
+        var (fileId, contentId, seriesKey, _, _, _, _) = file;
         using var command = GroupCommand(database, transaction, root, seriesKey);
         command.Parameters.AddWithValue("$file", fileId);
         command.Parameters.AddWithValue("$content", contentId);
@@ -16,10 +16,9 @@ internal sealed partial class LibraryStore
                 EXISTS(SELECT 1 FROM library_file alias WHERE alias.content_id = f.content_id AND alias.id <> f.id),
                 EXISTS(SELECT 1 FROM library_file peer WHERE peer.root_id = f.root_id AND peer.series_key = f.series_key AND peer.id <> f.id)
             FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
-            JOIN library_root state ON state.id = f.root_id
             LEFT JOIN content_metadata cm ON cm.content_id = f.content_id
             WHERE f.root_id = $root AND f.id = $file AND f.series_key = $series AND f.content_id = $content
-                AND folder.kind IN ('import', 'both') AND state.state NOT IN ('queued', 'scanning', 'unavailable')
+                AND folder.kind IN ('import', 'both')
                 AND NOT EXISTS(SELECT 1 FROM file_operation op WHERE op.content_id = $content AND op.state IN ('applying', 'restoring'));
             """;
         string path;
@@ -37,6 +36,7 @@ internal sealed partial class LibraryStore
         var title = SeriesSuggestions.CandidateTitle(path, rootPath) ?? Path.GetFileNameWithoutExtension(path);
         var target = SeriesSuggestions.Key("split/" + fileId, null);
         if (target == seriesKey) return "This file already has its own group.";
+        if (!apply) return null;
         command.Parameters.AddWithValue("$target", target);
         command.Parameters.AddWithValue("$title", title);
         command.CommandText = """
@@ -54,7 +54,6 @@ internal sealed partial class LibraryStore
         command.ExecuteNonQuery();
         RefreshManagedArchiveCover(database, transaction, root, seriesKey);
         RefreshManagedArchiveCover(database, transaction, root, target);
-        transaction.Commit();
         return null;
     }
 

@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
@@ -46,7 +47,7 @@ internal sealed partial record ReleaseVersion(Version Number, string[] Prereleas
 internal sealed record GitHubRelease(
     [property: JsonPropertyName("tag_name")] string? Tag,
     [property: JsonPropertyName("published_at")] DateTimeOffset? PublishedAt,
-    string? Name, bool Prerelease, bool Draft, GitHubAsset[]? Assets)
+    string? Name, bool Prerelease, bool Draft, GitHubAsset[]? Assets, string? Body = null)
 {
     internal GitHubAsset? Asset(string name) => Assets?.SingleOrDefault(asset => asset.Name == name && asset.State == "uploaded");
 }
@@ -59,6 +60,7 @@ internal sealed class GitHubReleaseFeed : IDisposable
     internal const string Repository = "https://github.com/desapoint/manga-organizer";
     internal const string WindowsInstaller = "MangaOrganizer-Setup-win-x64.exe";
     internal const string ContainerManifest = "MangaOrganizer-release.json";
+    internal const string Changelog = "CHANGELOG.md";
     private const string ChecksumFile = "SHA256SUMS.txt";
     private const string ReleaseApi = "https://api.github.com/repos/desapoint/manga-organizer/releases";
     private const long MaxAssetBytes = 512 * 1024 * 1024;
@@ -111,6 +113,14 @@ internal sealed class GitHubReleaseFeed : IDisposable
             image.Length != prefix.Length + 64 || !image[prefix.Length..].All(char.IsAsciiHexDigit))
             throw new IOException("The release image reference was invalid.");
         return image;
+    }
+
+    internal async Task<string?> ReadChangelogAsync(GitHubRelease release, CancellationToken cancellationToken)
+    {
+        if (release.Asset(Changelog) is not { } asset) return release.Body;
+        using var buffer = new MemoryStream();
+        await CopyVerifiedAsync(release, asset, buffer, 2 * 1024 * 1024, cancellationToken);
+        return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
     internal Task SaveVerifiedAsync(GitHubRelease release, GitHubAsset asset, Stream output, CancellationToken cancellationToken) =>

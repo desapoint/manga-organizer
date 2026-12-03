@@ -88,6 +88,7 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$id", id);
         command.CommandText = """
             DELETE FROM library_scan_checkpoint WHERE root_id = $id;
+            DELETE FROM intake_review_queue WHERE root_id = $id;
             UPDATE library_root SET state = 'interrupted' WHERE id = $id AND state IN ('paused', 'stopped');
             """;
         command.ExecuteNonQuery();

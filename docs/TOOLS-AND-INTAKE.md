@@ -68,6 +68,8 @@ Use the pencil action on a Library chapter or volume to save its title and summa
 
 Under **Edit metadata → Series cover**, choose a scanned archive or folder cover, use the linked AniList artwork, or upload a JPEG, PNG or WebP image up to 64 MiB. A chosen local image is saved in the catalog as a WebP cover. The preference survives scans, file moves and artwork-cache clears. **Use automatic cover** ranks the current indexed artwork again. With an AniList link, the preference applies to that AniList entry across the catalog.
 
+When a quick or full scan is active, Import saves grouping and splitting requests for the exact file locations and content shown in the last published inventory. **Queued Import changes** shows their status and lets you cancel a waiting request. At the next successful publication the server checks each reviewed file and applies the whole request when the identities and associations still agree. New discoveries remain available for review. A replaced, missing, ambiguously moved or differently associated file sends the request back for review with the reason.
+
 Expanded Import file lists put per-file controls in the **Actions** column. Hover over an icon to see its label.
 
 **Settings → Lists → Items per page** saves a shared page size of 50, 100, 200, or 500 for inventory lists and other paginated views. Paging through the files in an expanded Import series scrolls to the first file in the new page.

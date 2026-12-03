@@ -22,6 +22,10 @@ Copyright (c) 2017 Ilya Kantor
 Feather-derived icons distributed by Lucide React 1.80.0
 Copyright (c) 2013-present Cole Bemis
 
+markdown-to-jsx 9.11.0
+Copyright (c) 2015-present Evan Jacobs
+MIT License (full terms below).
+
 Microsoft.Data.Sqlite and Microsoft.Data.Sqlite.Core 10.0.15
 Copyright (c) .NET Foundation and Contributors
 All rights reserved.

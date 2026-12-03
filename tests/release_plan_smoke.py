@@ -3,10 +3,12 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
 PLAN = Path(__file__).resolve().parents[1] / "packaging" / "release-plan.sh"
+NOTES = PLAN.with_name("release-notes.py")
 
 
 def git(repo, *args):
@@ -53,6 +55,29 @@ def verify(repo):
     assert stable["tag"] == "v0.1.0" and stable["publish"] == "true" and stable["prerelease"] == "false"
     snapshot = plan(repo, env, "push", "refs/heads/main", [merged(95, "2026-12-04T01:02:03Z")])
     assert snapshot["tag"] == "v0.1.1-snapshot.20261204010203.95"
+
+    for subject, body in (
+        ("Add scan queue (#95)", "Keep the reviewed files in the queued request."),
+        ("Add update review (#96)", "Display the changelog before installing."),
+        ("Handle stale selections", "Leave an item pending when its content ID has changed."),
+    ):
+        git(repo, "-c", "user.name=Release Test", "-c", "user.email=test@example.invalid",
+            "commit", "--allow-empty", "-qm", subject, "-m", body)
+    gh.write_text(r"""#!/bin/sh
+case "$2" in
+  */95) printf '%s\n' '{"title":"Queue scan actions","body":"## Grouping\n\nApply the reviewed files after scanning."}' ;;
+  */96) printf '%s\n' '{"title":"Review releases","body":"Show release details."}' ;;
+esac
+""")
+    changelog = subprocess.check_output([
+        sys.executable, NOTES, "--commit", "HEAD", "--previous", "v0.1.0",
+        "--repo", "desapoint/manga-organizer", "--url", "https://github.com/desapoint/manga-organizer",
+    ], cwd=repo, env=env, text=True)
+    assert "Apply the reviewed files after scanning." in changelog
+    assert "Display the changelog before installing." in changelog
+    assert "Leave an item pending when its content ID has changed." in changelog
+    assert changelog.index("PR #95") < changelog.index("PR #96")
+    assert "Release fixture" not in changelog
 
 
 if __name__ == "__main__":
