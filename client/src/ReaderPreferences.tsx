@@ -125,11 +125,8 @@ export function ReaderPreferenceFields({ settings, onChange, disabled = false }:
     <div className="grid min-w-0 content-start gap-4">
       <Select label="Viewer mode" options={modes} value={mode} disabled={disabled} className="max-w-64"
         onChange={mode => onChange({ ...settings, mode })} />
-      <label className="flex max-w-max items-start gap-2 text-sm">
-        <input type="checkbox" checked={settings.hideFinishTile ?? false}
-          onChange={event => onChange({ ...settings, hideFinishTile: event.currentTarget.checked })} />
-        <span>Hide finish tile between consecutive files</span>
-      </label>
+      <SelectionCheckbox label="Hide finish tile between consecutive files" showLabel checked={settings.hideFinishTile ?? false}
+        disabled={disabled} onChange={() => onChange({ ...settings, hideFinishTile: !settings.hideFinishTile })} />
       {mode !== 'vertical' && <div className="grid justify-items-start gap-1.5">
         <span className={labelClass} aria-hidden="true">Reading direction</span>
         <SegmentedControl label="Reading direction" options={directions} value={direction} onChange={direction => onChange({ ...settings, direction })} />
@@ -186,7 +183,7 @@ export function ReaderProfilesSetting({ onSignedOut }: { onSignedOut: () => void
   const profile = active === 'default' ? undefined : configuration?.profiles[active];
   const draft = drafts[active] ?? (configuration && {
     settings: profile?.custom ?? profile?.inherited ?? configuration.defaults ?? readBrowserReaderSettings(),
-    inherit: !!profile && !profile.custom,
+    inherit: active === 'manga' && !profile?.custom,
   });
 
   function updateDraft(next: ProfileDraft) {
@@ -244,7 +241,7 @@ export function ReaderProfilesSetting({ onSignedOut }: { onSignedOut: () => void
       <div className="grid items-end gap-4 @3xl:grid-cols-2 @3xl:gap-8">
         <Select label="Reader profile" value={active} options={readerProfiles} className="max-w-64"
           onChange={value => { setError(''); setActive(value); }} />
-        {profile && <div className="grid gap-1">
+        {active === 'manga' && <div className="grid gap-1">
           <SelectionCheckbox label="Use defaults" showLabel checked={draft.inherit}
             onChange={() => updateDraft({ ...draft, inherit: !draft.inherit })} />
           <span className="text-sm text-muted">Follow the global reader settings.</span>

@@ -12,12 +12,14 @@ internal static class WindowsAppLauncher
     private const int OpenWebUi = 101;
     private const int Stop = 102;
     private const int Start = 103;
+    private const int OpenServerLog = 104;
 
     internal static bool IsLauncher => string.Equals(Path.GetFileName(Environment.ProcessPath), Executable, StringComparison.OrdinalIgnoreCase);
     internal static bool IsBackground => OperatingSystem.IsWindows() && Environment.GetEnvironmentVariable(BackgroundSetting) == "1";
 
-    internal static TextWriter? RedirectBackgroundLog(string dataDirectory)
+    internal static TextWriter? RedirectBackgroundLog(string dataDirectory, out string? logPath)
     {
+        logPath = null;
         if (!IsBackground) return null;
         try
         {
@@ -27,6 +29,7 @@ internal static class WindowsAppLauncher
             var writer = TextWriter.Synchronized(new StreamWriter(stream) { AutoFlush = true });
             Console.SetOut(writer);
             Console.SetError(writer);
+            logPath = path;
             return writer;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { return null; }
@@ -52,9 +55,12 @@ internal static class WindowsAppLauncher
                 if (args is ["--stop"]) return state is null || StopAsync(name, state).GetAwaiter().GetResult() ? 0 : 1;
                 if (state is not null)
                 {
-                    var choice = WindowsLauncherDialog.Show("Server running", "Manga Organizer is running in the background.",
-                        (OpenWebUi, "Open WebUI"), (Stop, "Stop server"));
+                    var actions = new List<(int Id, string Text)> { (OpenWebUi, "Open WebUI") };
+                    if (File.Exists(state.LogPath)) actions.Add((OpenServerLog, "Open server log"));
+                    actions.Add((Stop, "Stop server"));
+                    var choice = WindowsLauncherDialog.Show("Server running", "Manga Organizer is running.", actions.ToArray());
                     if (choice == OpenWebUi) return OpenBrowser(state);
+                    if (choice == OpenServerLog) return OpenLog(state.LogPath);
                     if (choice != Stop) return 0;
                     if (!StopAsync(name, state).GetAwaiter().GetResult())
                         return Report(interactive, "The server is still running", "Try opening Manga Organizer again after it finishes stopping.");
@@ -125,8 +131,18 @@ internal static class WindowsAppLauncher
     private static int OpenBrowser(WindowsServerState state)
     {
         if (!Uri.TryCreate(state.Url, UriKind.Absolute, out var url) || url.Scheme is not ("http" or "https"))
-            return Report(true, "The WebUI address is unavailable", $"Check the server log for the listening address.\n\n{LogPath()}");
+            return Report(true, "The WebUI address is unavailable", $"Check the server log for the listening address.\n\n{state.LogPath ?? LogPath()}");
         using var browser = Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true });
+        return 0;
+    }
+
+    [SupportedOSPlatform("windows")]
+    private static int OpenLog(string? path)
+    {
+        if (!File.Exists(path)) return Report(true, "The server log is unavailable", "The server could not find its log file.");
+        var start = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "notepad.exe")) { UseShellExecute = false };
+        start.ArgumentList.Add(path);
+        using var viewer = Process.Start(start);
         return 0;
     }
 

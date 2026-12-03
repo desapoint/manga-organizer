@@ -11,6 +11,9 @@ internal sealed record ReaderProfiles(ReaderSettings? Defaults, IReadOnlyDiction
 
 internal sealed partial class LibraryStore
 {
+    private static readonly ReaderSettings WebtoonPreset = new("rtl", "single", "page", 25, Mode: "vertical", ReadingWidthPercent: 60);
+    private static readonly ReaderSettings WesternComicsPreset = new("ltr", "single", "page", 25, ReadingWidthPercent: 60);
+
     private static string ProfilePreferenceKey(string profile) => "reader-profile/" + profile;
 
     public ReaderProfiles ReadReaderProfiles(Guid owner)
@@ -48,7 +51,13 @@ internal sealed partial class LibraryStore
         if (!command.Parameters.Contains("$profileKey")) command.Parameters.Add("$profileKey", SqliteType.Text);
         command.Parameters["$profileKey"].Value = ProfilePreferenceKey(profile);
         command.CommandText = $"SELECT {ReaderSettingsColumns} FROM reader_preference WHERE owner_id = $owner AND work_key = $profileKey;";
-        return new(defaults, ReadReaderSettings(command));
+        var settings = ReadReaderSettings(command) ?? (profile switch
+        {
+            "webtoon" => WebtoonPreset,
+            "western" => WesternComicsPreset,
+            _ => null,
+        });
+        return new(defaults, settings);
     }
 
     public SeriesReaderProfileChoice? ReadSeriesReaderProfile(Guid root, string series, Guid owner)

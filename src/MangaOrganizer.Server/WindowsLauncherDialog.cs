@@ -39,15 +39,26 @@ internal static class WindowsLauncherDialog
             Marshal.FreeHGlobal(buttons);
         }
 
-        var text = heading + "\n\n" + message;
+        return ShowFallback(heading + "\n\n" + message, choices);
+    }
+
+    private static int ShowFallback(string message, ReadOnlySpan<(int Id, string Text)> choices)
+    {
         if (choices.Length == 0)
         {
-            MessageBoxW(IntPtr.Zero, text, "Manga Organizer", 0);
+            MessageBoxW(IntPtr.Zero, message, "Manga Organizer", 0);
             return Close;
         }
-        text += "\n\n" + (choices.Length == 1 ? $"OK: {choices[0].Text}" : $"Yes: {choices[0].Text}\nNo: {choices[1].Text}");
-        var fallback = MessageBoxW(IntPtr.Zero, text, "Manga Organizer", choices.Length == 1 ? 1u : 3u);
-        return fallback switch { 1 or 6 => choices[0].Id, 7 => choices[1].Id, _ => Close };
+        var next = choices.Length > 2 ? "More actions" : choices.Length == 2 ? choices[1].Text : null;
+        var details = next is null ? $"OK: {choices[0].Text}" : $"Yes: {choices[0].Text}\nNo: {next}";
+        var fallback = MessageBoxW(IntPtr.Zero, message + "\n\n" + details, "Manga Organizer", next is null ? 1u : 3u);
+        return fallback switch
+        {
+            1 or 6 => choices[0].Id,
+            7 when choices.Length > 2 => ShowFallback(message, choices[1..]),
+            7 when choices.Length == 2 => choices[1].Id,
+            _ => Close,
+        };
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode, Pack = 1)]
