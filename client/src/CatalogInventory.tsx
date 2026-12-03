@@ -1,6 +1,6 @@
 import {
   ArrowDown, ArrowDownAZ, ArrowDownWideNarrow, ArrowDownZA, ArrowLeft, ArrowUp, ArrowUpNarrowWide, BookOpen, ChevronLeft,
-  ChevronRight, ChevronsLeft, ChevronsRight, Copy, Folders, Group, ImagePlus, Info, Library, ListMinus,
+  ChevronRight, ChevronsLeft, ChevronsRight, Copy, FileCheck, FilePenLine, FolderInput, Folders, Group, ImagePlus, Info, Library, Link2, ListMinus,
   ListOrdered, ListPlus, ListTree, Pencil, RefreshCw, Search, Settings2, Split, Trash2, X,
 } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
@@ -248,12 +248,14 @@ function FileAssociationAction({ file, rootId, onSignedOut, onChange, intake }: 
   }
 
   return file.hasSeriesMetadata
-    ? <Button variant="secondary" title={`Confirm association with ${title}`} disabled={busy} onClick={confirm}>Confirm association</Button>
+    ? <Button variant={intake ? 'ghost' : 'secondary'} icon={intake ? Link2 : undefined} size={intake ? 'icon' : 'regular'}
+      title={`Confirm association with ${title}`} aria-label={intake ? 'Confirm association' : undefined}
+      disabled={busy} onClick={confirm}>{!intake && 'Confirm association'}</Button>
     : <>
     <AniListSearchAction rootId={rootId} seriesKey={file.seriesKey} title={title} lookupTitle={lookupTitle} localFile={file} intake={intake}
-      reviewFiles={reviewFiles} onSignedOut={onSignedOut} onChange={onChange} />
+      iconOnly={intake} compact={intake} reviewFiles={reviewFiles} onSignedOut={onSignedOut} onChange={onChange} />
     <MetadataDialogAction rootId={rootId} seriesKey={file.seriesKey} title={title} lookupTitle={lookupTitle} localFile={file}
-    metadata={null} reviewFiles={reviewFiles} intake={intake}
+    metadata={null} reviewFiles={reviewFiles} intake={intake} iconOnly={intake}
     onChange={onChange} onSignedOut={onSignedOut} actionLabel="Assign series metadata" />
   </>;
 }
@@ -289,7 +291,8 @@ function SplitIntakeFile({ rootId, file, onSignedOut, onChange }: {
   }
 
   return <>
-    <Button variant="ghost" icon={Split} onClick={() => setOpen(true)}>Split from this series</Button>
+    <Button variant="ghost" icon={Split} size="icon" title="Split from this series" aria-label="Split from this series"
+      onClick={() => setOpen(true)} />
     {open && <Modal title="Split file from series" onClose={() => { if (!busy) setOpen(false); }}>
       <div className="grid gap-3">
         <p className="m-0 text-sm wrap-anywhere"><code>{file.relativePath}</code></p>
@@ -348,6 +351,39 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
     selection.remove(file.id);
     change?.();
   }
+  const destinationLabel = file.intakeDestinationId ? 'Check transfer folder settings' : 'Choose a target library';
+  const actions = file.contentId && <>
+    {readerHref && <ActionLink variant="ghost" icon={BookOpen} size={intake ? 'icon' : 'regular'} href={readerHref}
+      aria-label={intake ? 'Read file' : undefined} title={intake ? 'Read file' : undefined}>{!intake && 'Read file'}</ActionLink>}
+    {intake && coverageUrl && <Button variant="ghost" size="icon" icon={ListOrdered} aria-label={coverageLabel}
+      title={coverageLabel} onClick={() => setShowCoverage(true)} />}
+    {intake && management && <EditReleaseTags rootId={rootId} fileId={file.id} iconOnly
+      onSignedOut={onSignedOut} onSaved={() => finish(management.onDataChanged)} />}
+    {!onAssociationChanged && !intake && <ActionLink variant="ghost"
+      href={duplicateToolsHref({ rootId, seriesKey: file.seriesKey }, file.id)}>Compare in Tools</ActionLink>}
+    {updateAssociation && !file.associationConfirmed && (importGroupSize === undefined || intake && file.hasSeriesMetadata) &&
+      <FileAssociationAction file={file} rootId={rootId}
+        intake={intake} onChange={() => finish(updateAssociation)} onSignedOut={onSignedOut} />}
+    {updateAssociation && importGroupSize === undefined && <FileAssociationEditor key={file.contentId + file.seriesKey} rootId={rootId} fileId={file.id}
+      contentId={file.contentId} seriesKey={file.seriesKey} relativePath={file.relativePath} confirmed={file.associationConfirmed}
+      intake={intake} iconOnly={intake} onSignedOut={onSignedOut} onSaved={() => finish(updateAssociation)} />}
+    {updateAssociation && (importGroupSize ?? 0) > 1 &&
+      <SplitIntakeFile rootId={rootId} file={file} onSignedOut={onSignedOut} onChange={() => finish(updateAssociation)} />}
+    {onReleaseTagsChanged && !intake && <EditReleaseTags rootId={rootId} fileId={file.id} onSignedOut={onSignedOut}
+      onSaved={() => finish(onReleaseTagsChanged)} />}
+    {!intake && coverageUrl && <Button variant="ghost" onClick={() => setShowCoverage(true)}>{coverageLabel}</Button>}
+    {intake && file.associationConfirmed && !staysInPlace && !destination &&
+      <ActionLink variant="ghost" size="icon" icon={Settings2} href="/settings" aria-label={destinationLabel} title={destinationLabel} />}
+    {transferTarget && <Button variant={intake ? 'ghost' : 'secondary'} size={intake ? 'icon' : 'regular'}
+      icon={intake ? FolderInput : undefined} title={intake ? 'Transfer to library' : undefined} aria-label={intake ? 'Transfer to library' : undefined}
+      onClick={() => setMove('transfer')}>{!intake && 'Transfer to library'}</Button>}
+    {!!management?.managedFolders.length && <Button variant="ghost" size={intake ? 'icon' : 'regular'} icon={intake ? FilePenLine : undefined}
+      title={intake ? 'Move or rename' : undefined} aria-label={intake ? 'Move or rename' : undefined}
+      onClick={() => setMove('organize')}>{!intake && 'Move or rename'}</Button>}
+    {intake && management?.allowDeletion && <DeleteSelectionAction rootId={rootId} iconOnly
+      title="Delete file" selection={{ scope: 'import-files', ids: [file.id] }} onSignedOut={onSignedOut}
+      onChanged={() => finish(management.onDataChanged)} />}
+  </>;
   return (
     <li>
       <span className="file-name flex min-w-0 items-center gap-3 max-[36rem]:col-span-full">
@@ -381,43 +417,13 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
       <span className="file-format">{file.extension.toUpperCase()}</span>
       <span className="file-size">{formatSize(file.size)}</span>
       <time dateTime={file.modifiedAt}>{new Date(file.modifiedAt).toLocaleDateString()}</time>
-      {intake && <div className="file-icon-actions grid grid-cols-3 justify-items-center">
-        <div>{readerHref && <ActionLink variant="ghost" icon={BookOpen} href={readerHref} aria-label="Read file" title="Read file" />}</div>
-        <div>{file.contentId && coverageUrl && <Button variant="ghost" icon={ListOrdered} aria-label={coverageLabel}
-          title={coverageLabel} onClick={() => setShowCoverage(true)} />}</div>
-        <div>{management && file.contentId && <EditReleaseTags rootId={rootId} fileId={file.id} iconOnly
-          onSignedOut={onSignedOut} onSaved={() => finish(management.onDataChanged)} />}</div>
-      </div>}
-      {intake && !file.contentId && management?.onQuickScan && <div className="action-row col-span-full">
-        <Button variant="secondary" onClick={management.onQuickScan}>Verify file in a scan</Button>
-      </div>}
+      {intake ? <div className="file-icon-actions flex min-w-0 flex-wrap items-center justify-end gap-0.5"
+        role="group" aria-label="File actions">
+        {actions}
+        {!file.contentId && management?.onQuickScan && <Button variant="ghost" size="icon" icon={FileCheck}
+          aria-label="Verify file in a scan" title="Verify file in a scan" onClick={management.onQuickScan} />}
+      </div> : file.contentId && <div className={`action-row col-span-full empty:hidden${onAssociationChanged ? ' justify-end' : ''}`}>{actions}</div>}
       {file.contentId && <>
-        <div className={`action-row col-span-full empty:hidden${onAssociationChanged ? ' justify-end' : ''}`}>
-          {!intake && readerHref && <ActionLink variant="ghost" icon={BookOpen} href={readerHref}>Read file</ActionLink>}
-          {!onAssociationChanged && !intake && <ActionLink variant="ghost"
-            href={duplicateToolsHref({ rootId, seriesKey: file.seriesKey }, file.id)}>Compare in Tools</ActionLink>}
-          {updateAssociation && !file.associationConfirmed && (importGroupSize === undefined || intake && file.hasSeriesMetadata) &&
-            <FileAssociationAction file={file} rootId={rootId}
-              intake={intake} onChange={() => finish(updateAssociation)} onSignedOut={onSignedOut} />}
-          {updateAssociation && importGroupSize === undefined && <FileAssociationEditor key={file.contentId + file.seriesKey} rootId={rootId} fileId={file.id}
-            contentId={file.contentId} seriesKey={file.seriesKey} relativePath={file.relativePath} confirmed={file.associationConfirmed}
-            intake={intake} onSignedOut={onSignedOut} onSaved={() => finish(updateAssociation)} />}
-          {updateAssociation && (importGroupSize ?? 0) > 1 &&
-            <SplitIntakeFile rootId={rootId} file={file} onSignedOut={onSignedOut} onChange={() => finish(updateAssociation)} />}
-          {onReleaseTagsChanged && !intake && <EditReleaseTags rootId={rootId} fileId={file.id} onSignedOut={onSignedOut}
-            onSaved={() => finish(onReleaseTagsChanged)} />}
-          {!intake && coverageUrl && <Button variant="ghost" onClick={() => setShowCoverage(true)}>{coverageLabel}</Button>}
-          {intake && file.associationConfirmed && !staysInPlace && <>
-            {!file.intakePath && coverageUrl && <Button variant="secondary" onClick={() => setShowCoverage(true)}>Set chapter or volume</Button>}
-            {!destination && <ActionLink variant="secondary" href="/settings">
-              {!file.intakeDestinationId ? 'Choose a target library' : 'Check transfer folder settings'}</ActionLink>}
-          </>}
-          {transferTarget && <Button variant="secondary" onClick={() => setMove('transfer')}>Transfer to library</Button>}
-          {!!management?.managedFolders.length && <Button variant="ghost" onClick={() => setMove('organize')}>Move or rename</Button>}
-          {intake && management?.allowDeletion && <DeleteSelectionAction rootId={rootId}
-            title="Delete file" selection={{ scope: 'import-files', ids: [file.id] }} onSignedOut={onSignedOut}
-            onChanged={() => finish(management.onDataChanged)} />}
-        </div>
         {showCoverage && coverageUrl && saveCoverage && <Modal title={coverageLabel} onClose={() => setShowCoverage(false)}>
           <p className="m-0 mb-3 text-sm"><code>{file.relativePath}</code></p>
           <ChapterCoverage url={coverageUrl} contentId={file.contentId} volumeHint={file.volume}
@@ -582,7 +588,7 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
             </span> : <span aria-hidden="true">File</span>}
             {showNumbering && <><span aria-hidden="true">Pages</span><span aria-hidden="true">Vol. / Ch.</span></>}
             <span aria-hidden="true">Type</span><span aria-hidden="true">Size</span><span aria-hidden="true">Modified</span>
-            {onInspect && <span aria-hidden="true" className="text-center">Actions</span>}
+            {onInspect && <span aria-hidden="true" className="text-end">Actions</span>}
           </div>
           <ul ref={fileList} className={`catalog-files ${rowLayout} [&>li:focus]:outline-2 [&>li:focus]:-outline-offset-2 [&>li:focus]:outline-accent`}
             role="list" aria-label={label}>

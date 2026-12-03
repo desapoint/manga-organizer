@@ -18,11 +18,13 @@ type Props = {
   confirmed: boolean; intake?: boolean; onSignedOut: () => void; onSaved: () => void;
 };
 
-export function FileAssociationEditor(props: Props) {
+export function FileAssociationEditor({ iconOnly, ...props }: Props & { iconOnly?: boolean }) {
   const [open, setOpen] = useState(false);
+  const label = props.confirmed ? 'Change series' : 'Choose existing series';
   return <>
-    <Button variant="ghost" icon={Link2} onClick={() => setOpen(true)}>
-      {props.confirmed ? 'Change series' : 'Choose existing series'}
+    <Button variant="ghost" icon={Link2} size={iconOnly ? 'icon' : 'regular'}
+      title={iconOnly ? label : undefined} aria-label={iconOnly ? label : undefined} onClick={() => setOpen(true)}>
+      {!iconOnly && label}
     </Button>
     {open && <AssociationDialog {...props} onClose={() => setOpen(false)}
       onSaved={() => { setOpen(false); props.onSaved(); }} />}

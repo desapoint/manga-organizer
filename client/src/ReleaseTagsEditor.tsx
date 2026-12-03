@@ -332,7 +332,8 @@ function BulkReleaseTagsDialog({ rootId, fileIds, onSignedOut, onClose, onSaved 
 export function EditReleaseTags({ iconOnly, className, ...props }: EditorProps & { iconOnly?: boolean; className?: string }) {
   const [open, setOpen] = useState(false);
   return <>
-    <Button variant="ghost" icon={Tags} className={className} aria-label="Edit release tags" title="Edit release tags" onClick={() => setOpen(true)}>
+    <Button variant="ghost" icon={Tags} size={iconOnly ? 'icon' : 'regular'} className={className}
+      aria-label="Edit release tags" title="Edit release tags" onClick={() => setOpen(true)}>
       {!iconOnly && 'Edit release tags'}
     </Button>
     {open && <ReleaseTagsDialog {...props} onClose={() => setOpen(false)} />}

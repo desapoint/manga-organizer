@@ -19,6 +19,7 @@ const actionClass = 'inline-flex items-center gap-2 rounded-lg border text-sm le
 const buttonSizes = {
   regular: 'min-h-11 px-3.5 py-2.5',
   compact: 'min-h-9 px-1.5 py-1',
+  icon: 'size-9 shrink-0 p-0',
 };
 
 export function Button({ type = 'button', variant = 'primary', size = 'regular', align = 'center', icon: Icon,

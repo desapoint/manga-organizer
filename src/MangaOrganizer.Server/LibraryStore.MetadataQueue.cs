@@ -202,7 +202,7 @@ internal sealed partial class LibraryStore
     public SeriesMetadata? ConfirmMetadataSuggestion(Guid root, string series, string revision, int providerId,
         SeriesFileReview[]? reviewFiles, PreparedSeriesCover? cover)
     {
-        using var database = cover?.CandidateId is null ? OpenDatabase() : OpenCoverDatabase();
+        using var database = cover is null ? OpenDatabase() : OpenCoverDatabase();
         database.DefaultTimeout = 2;
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, series);
