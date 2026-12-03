@@ -129,34 +129,40 @@ function SettingsDetails({ appearance, onAppearanceChange, serverId, onSignedOut
 }) {
   return (
     <>
-      <section className="surface grid gap-4 p-4 sm:p-5" aria-labelledby="appearance-heading">
-        <SectionHeader id="appearance-heading" title="Appearance" />
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span>Theme</span>
-          <SegmentedControl label="Theme" value={appearance.theme}
-            options={[{ value: 'ink', label: 'Ink' }, { value: 'paper', label: 'Paper' }]}
-            onChange={theme => onAppearanceChange({ ...appearance, theme })} />
+      <div className="@container">
+        <div className="grid gap-4 @min-[42rem]:grid-cols-2 @min-[66rem]:grid-cols-3 @min-[66rem]:items-start">
+          <section className="surface grid content-start gap-4 p-4 sm:p-5" aria-labelledby="appearance-heading">
+            <SectionHeader id="appearance-heading" title="Appearance" />
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>Theme</span>
+              <SegmentedControl label="Theme" value={appearance.theme}
+                options={[{ value: 'ink', label: 'Ink' }, { value: 'paper', label: 'Paper' }]}
+                onChange={theme => onAppearanceChange({ ...appearance, theme })} />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span>Accent</span>
+              <SegmentedControl label="Accent" value={appearance.accent}
+                options={[{ value: 'violet', label: 'Violet' }, { value: 'mint', label: 'Mint' }, { value: 'coral', label: 'Coral' }]}
+                onChange={accent => onAppearanceChange({ ...appearance, accent })} />
+            </div>
+          </section>
+          <div className="contents @min-[66rem]:grid @min-[66rem]:gap-4">
+            <section className="surface grid content-start gap-3 p-4 sm:p-5" aria-labelledby="pagination-heading">
+              <SectionHeader id="pagination-heading" title="Lists" />
+              <div className="max-w-56"><PageSizeSetting /></div>
+            </section>
+            <section className="surface grid content-start gap-3 p-4 sm:p-5" aria-labelledby="server-details">
+              <SectionHeader id="server-details" title="Primary server" />
+              <dl className="m-0">
+                <dt className="text-sm">Server ID</dt>
+                <dd><code>{serverId}</code></dd>
+              </dl>
+            </section>
+          </div>
+          <SoftwareUpdates onSignedOut={onSignedOut} />
         </div>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span>Accent</span>
-          <SegmentedControl label="Accent" value={appearance.accent}
-            options={[{ value: 'violet', label: 'Violet' }, { value: 'mint', label: 'Mint' }, { value: 'coral', label: 'Coral' }]}
-            onChange={accent => onAppearanceChange({ ...appearance, accent })} />
-        </div>
-      </section>
-      <section className="surface grid gap-3 p-4 sm:p-5" aria-labelledby="pagination-heading">
-        <SectionHeader id="pagination-heading" title="Lists" />
-        <div className="max-w-56"><PageSizeSetting /></div>
-      </section>
+      </div>
       <ReaderProfilesSetting onSignedOut={onSignedOut} />
-      <SoftwareUpdates onSignedOut={onSignedOut} />
-      <section className="surface grid gap-3 p-4 sm:p-5" aria-labelledby="server-details">
-        <SectionHeader id="server-details" title="Primary server" />
-        <dl className="m-0">
-          <dt className="text-sm">Server ID</dt>
-          <dd><code>{serverId}</code></dd>
-        </dl>
-      </section>
     </>
   );
 }

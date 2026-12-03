@@ -135,11 +135,11 @@ export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
   }
 
   const available = result?.available;
-  return <section className="surface grid gap-4 p-4 sm:p-5" aria-labelledby="software-updates">
+  return <section className="surface grid content-start gap-4 p-4 sm:p-5" aria-labelledby="software-updates">
     <SectionHeader id="software-updates" title="Software updates" />
     {configuration && <p className="m-0 text-sm text-muted">Installed version {configuration.version}</p>}
     <div className="flex flex-wrap items-end gap-2">
-      <Select label="Update channel" className="w-56" options={channels} value={configuration?.channel ?? 'stable'}
+      <Select label="Update channel" className="w-56 max-w-full" options={channels} value={configuration?.channel ?? 'stable'}
         disabled={!configuration || !!activity} onChange={channel => void saveChannel(channel)} />
       <Button variant="secondary" icon={RefreshCw} disabled={!configuration || !!activity} onClick={() => void check()}>
         {activity === 'checking' ? 'Checking…' : 'Check for updates'}
