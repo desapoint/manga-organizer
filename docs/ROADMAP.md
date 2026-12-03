@@ -58,6 +58,10 @@ The backlog defines dependencies, PR boundaries, tests and existing implementati
 
 The Tools follow-up starts with playable volume actions and filtered file navigation, followed by the Duplicates and Versions modules, intake eligibility and per-folder target routing, and guarded maintenance actions. The confirmed Library admission and reset rules are documented separately. [Tools and intake](TOOLS-AND-INTAKE.md)
 
+## Planned server operations
+
+- [ ] Add opt-in scheduled updates for native servers using the selected stable or prerelease channel and an owner-defined maintenance window. Reuse the verified installer, graceful restart, and migration backup flow. Include a visible update history and defer installation during active file operations. Docker and Unraid updates are applied by their container manager.
+
 ## Decisions
 
 The remaining candidates, including scheduled acquisition, torrent and Usenet integrations, automated media cleanup outside managed trash, household accounts, offline reading and external reader or tracker integrations, are deferred. [Approved scope](IMPLEMENTATION-DECISIONS.md#owner-feature-selection) · [Feature selection](FEATURE-SELECTION.csv)
