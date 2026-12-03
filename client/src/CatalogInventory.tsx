@@ -37,10 +37,11 @@ import { SeriesReaderProfile } from './SeriesReaderProfile';
 import { ChooseSeriesCover, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
 import { duplicateCoverageHref, duplicateFoldersHref, duplicateToolsHref, formatSize, linkedSeriesAction, isReadableArchive, organizeToolsHref, pageCountLabel, ROOTS_URL,
-  seriesHref, seriesReaderHref } from './library';
+  intakeSeriesHref, seriesHref, seriesReaderHref } from './library';
 import { Select } from './Select';
 import { MoreOptions } from './MoreOptions';
 import { ActionLink, Button, Modal, ModalFooter, PageHeader, ProgressBar, SearchField, SectionHeader, SegmentedControl, StickyActionBar } from './ui';
+import { navigate, WebLink } from './navigation';
 
 type CatalogEntry = {
   id: string;
@@ -333,8 +334,8 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
   const coverage = fileCoverageLabel(file, false);
   const compactCoverage = fileCoverageLabel(file, true);
   const readerHref = file.contentId && isReadableArchive(file.extension) ?
-    (intake ? `#read/${file.contentId}/intake` :
-      seriesKey ? seriesReaderHref(file.contentId, rootId, seriesKey, previewReading) : `#read/${file.contentId}`) + `?file=${file.id}` : null;
+    (intake ? `/read/${file.contentId}/intake` :
+      seriesKey ? seriesReaderHref(file.contentId, rootId, seriesKey, previewReading) : `/read/${file.contentId}`) + `?file=${file.id}` : null;
   const saveCoverage = onCoverageChanged ?? management?.onDataChanged;
   const coverageUrl = saveCoverage && ROOTS_URL + '/' + rootId + '/series/' + (seriesKey ?? file.seriesKey) + '/coverage';
   const coverageLabel = onCoverageChanged ? 'Assign volume or chapters' : 'Set chapter coverage';
@@ -408,7 +409,7 @@ function FileRow({ file, rootId, seriesKey, version, onInspect, management, onSi
           {!intake && coverageUrl && <Button variant="ghost" onClick={() => setShowCoverage(true)}>{coverageLabel}</Button>}
           {intake && file.associationConfirmed && !staysInPlace && <>
             {!file.intakePath && coverageUrl && <Button variant="secondary" onClick={() => setShowCoverage(true)}>Set chapter or volume</Button>}
-            {!destination && <ActionLink variant="secondary" href="#settings">
+            {!destination && <ActionLink variant="secondary" href="/settings">
               {!file.intakeDestinationId ? 'Choose a target library' : 'Check transfer folder settings'}</ActionLink>}
           </>}
           {transferTarget && <Button variant="secondary" onClick={() => setMove('transfer')}>Transfer to library</Button>}
@@ -685,7 +686,7 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
       </div> : <span className="grid size-8 place-items-center rounded-lg bg-nav-active text-nav-icon">
         <Library className="size-4" aria-hidden="true" />
       </span>}
-      <a className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-xl text-ink no-underline
+      <WebLink className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-xl text-ink no-underline
         after:absolute after:inset-0 after:rounded-xl sm:gap-3"
         href={seriesHref(inventory.rootId, series.key)}>
         <span className="min-w-0 wrap-anywhere">
@@ -693,7 +694,7 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
           <span className="block text-sm text-muted">{series.fileCount.toLocaleString()} {series.fileCount === 1 ? 'file' : 'files'}</span>
         </span>
         <ChevronRight className="size-4 shrink-0 text-muted" aria-hidden="true" />
-      </a>
+      </WebLink>
     </li>
   );
 }
@@ -708,7 +709,7 @@ export function CoverGrid({ series, coverVersion, coverColumns = defaultCoverCol
       [--cover-gap:1rem] sm:[--cover-gap:1.25rem]" role="list" aria-label="Series covers" style={{ gridTemplateColumns }}>
       {series.map(item => (
         <li key={item.rootId + item.key} className="min-w-0">
-          <a href={seriesHref(item.rootId, item.key)} className="grid h-full content-start gap-1 rounded-xl border border-transparent
+          <WebLink href={seriesHref(item.rootId, item.key)} className="grid h-full content-start gap-1 rounded-xl border border-transparent
             p-1 text-ink no-underline hover:border-line hover:bg-panel">
             <LibraryCoverFrame reading={item.readingProgress}>
               <SeriesCover rootId={item.rootId} seriesKey={item.coverSeriesKey ?? item.key} available={item.hasCover}
@@ -716,7 +717,7 @@ export function CoverGrid({ series, coverVersion, coverColumns = defaultCoverCol
             </LibraryCoverFrame>
             <span className="line-clamp-2 min-h-10 px-1 pt-1 text-sm font-semibold wrap-anywhere" title={item.title}>{item.title}</span>
             <span className="px-1 pb-1 text-xs text-muted">{item.fileCount.toLocaleString()} {item.fileCount === 1 ? 'file' : 'files'}</span>
-          </a>
+          </WebLink>
         </li>
       ))}
     </ul>
@@ -787,9 +788,9 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
 
   return (
     <section className="workspace-page" aria-labelledby="series-heading">
-      <ActionLink href="#library" variant="ghost" icon={ArrowLeft} className="justify-self-start">Back to library</ActionLink>
+      <ActionLink href="/library" variant="ghost" icon={ArrowLeft} className="justify-self-start">Back to library</ActionLink>
       {intakePreview && <div className="action-row surface p-3"><p className="m-0 text-sm">These files are still in Import.</p>
-        <ActionLink href={`#intake/${rootId}/${seriesKey}`} variant="secondary">Review in Import</ActionLink></div>}
+        <ActionLink href={intakeSeriesHref(rootId, seriesKey)} variant="secondary">Review in Import</ActionLink></div>}
       <div className="surface grid min-w-0 gap-4 bg-linear-to-br from-nav-active/45 to-panel p-4 sm:grid-cols-[auto_minmax(0,1fr)] sm:items-center sm:gap-6 sm:p-6">
         {series?.hasCover && <Button variant="ghost" className="w-24 justify-self-start p-0 sm:w-37" aria-label="Enlarge cover"
           aria-description={coverDescription} onClick={() => setDialog('cover')}>
@@ -886,7 +887,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
         selection={{ scope: published ? 'library-series' : 'import-series', ids: [seriesKey] }}
         onClose={() => setDialog(null)} onChanged={allRemoved => {
           onDataChanged();
-          if (allRemoved) window.location.hash = published ? '#library' : '#intake';
+          if (allRemoved) navigate(published ? '/library' : '/intake');
         }} />}
     </section>
   );
@@ -1001,7 +1002,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
         search || reading !== 'all' || filterCounts(filters).total ?
         <p>No series match these filters.</p> : scanComplete && (catalogView === 'library' ?
           <div className="action-row"><p className="m-0">No confirmed series are published in this folder.</p>
-            <ActionLink variant="secondary" href="#tools/metadata">Review associations and metadata</ActionLink></div> :
+            <ActionLink variant="secondary" href="/tools/metadata">Review associations and metadata</ActionLink></div> :
           <p>{queued ? 'Waiting for queued AniList suggestions…' : catalogView === 'all' ? 'No supported files found.' :
             catalogView === 'pending' ? 'No files awaiting import.' : 'No series match this view.'}</p>))}
       {page && page.total > 0 && (
@@ -1137,7 +1138,7 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
     <section className="grid min-w-0 gap-3" aria-labelledby="inventory-heading">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SectionHeader id="inventory-heading" title="Import series" />
-        <ActionLink variant="secondary" icon={ArrowLeft} href="#intake">All Import series</ActionLink>
+        <ActionLink variant="secondary" icon={ArrowLeft} href="/intake">All Import series</ActionLink>
       </div>
       <GroupedInventory key={inventory.rootId} {...catalog} scanComplete={scanComplete} onInspect={onInspect} catalogView="all" focusSeriesKey={focusSeriesKey}
         coverVersion={coverVersion} coverGrid={false} search="" sort="title" filters={defaultCatalogFilters} />

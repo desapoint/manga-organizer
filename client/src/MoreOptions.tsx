@@ -3,6 +3,7 @@ import type { LucideIcon } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import { Button } from './ui';
+import { WebLink } from './navigation';
 
 export type MoreOption = { label: string; icon?: LucideIcon } &
   ({ href: string; onSelect?: never } | { href?: never; onSelect: () => void });
@@ -83,7 +84,7 @@ export function MoreOptions({ label = 'More options', variant = 'ghost', options
           <span className="min-w-0 flex-1 wrap-anywhere">{name}</span>
           {Icon && <Icon aria-hidden="true" className="size-4 shrink-0 text-muted" />}
         </>;
-        return href ? <a key={name} role="menuitem" tabIndex={-1} href={href} className={style} onClick={close}>{content}</a> :
+        return href ? <WebLink key={name} role="menuitem" tabIndex={-1} href={href} className={style} onClick={close}>{content}</WebLink> :
           <button key={name} type="button" role="menuitem" tabIndex={-1} className={style}
             onClick={() => { close(); onSelect?.(); }}>{content}</button>;
       })}

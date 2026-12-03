@@ -104,7 +104,11 @@ export function formatSize(bytes: number) {
 export type SeriesLocation = { rootId: string; seriesKey: string };
 
 export function seriesHref(rootId: string, seriesKey: string) {
-  return `#series/${rootId}/${seriesKey}`;
+  return `/series/${rootId}/${seriesKey}`;
+}
+
+export function intakeSeriesHref(rootId: string, seriesKey: string) {
+  return `/intake/${rootId}/${seriesKey}`;
 }
 
 export function linkedSeriesAction(rootId: string, seriesKey: string, label = 'Open series') {
@@ -121,18 +125,26 @@ export function seriesReaderHref(contentId: string, rootId: string, seriesKey: s
   if (context?.fileId) query.set('file', context.fileId);
   if (context?.doNotTrack) query.set('doNotTrack', 'true');
   if (context?.atEnding) query.set('atEnding', 'true');
-  const hash = `#read/${contentId}/${preview ? 'intake' : 'series'}/${rootId}/${seriesKey}`;
-  return query.size ? hash + '?' + query : hash;
+  const path = `/read/${contentId}/${preview ? 'intake' : 'series'}/${rootId}/${seriesKey}`;
+  return query.size ? path + '?' + query : path;
 }
 
-export function seriesLocation(hash: string, view: 'series' | 'intake' = 'series'): (SeriesLocation & { linked?: boolean }) | null {
-  const [, location, rootId, seriesKey, linked] = /^#(series|intake)\/([a-f0-9-]{36})\/([a-f0-9]{64})(\/linked)?$/i.exec(hash) ?? [];
+export function readerLocation(path: string) {
+  const [, contentId, view, rootId, seriesKey] =
+    /^\/read\/([a-f0-9]{32})(?:\/(series|intake)(?:\/([a-f0-9-]{36})\/([a-f0-9]{64}))?)?$/i.exec(path) ?? [];
+  const intake = view?.toLowerCase() === 'intake';
+  if (!contentId || view && !intake && !rootId) return null;
+  return { contentId: contentId.toLowerCase(), intake, rootId: rootId?.toLowerCase(), seriesKey: seriesKey?.toLowerCase() };
+}
+
+export function seriesLocation(path: string, view: 'series' | 'intake' = 'series'): (SeriesLocation & { linked?: boolean }) | null {
+  const [, location, rootId, seriesKey, linked] = /^\/(series|intake)\/([a-f0-9-]{36})\/([a-f0-9]{64})(\/linked)?$/i.exec(path) ?? [];
   return location?.toLowerCase() === view && rootId && seriesKey && (!linked || view === 'series')
     ? { rootId: rootId.toLowerCase(), seriesKey: seriesKey.toLowerCase(), linked: Boolean(linked) } : null;
 }
 
 export function duplicateToolsHref(location?: SeriesLocation, fileId?: string) {
-  return '#tools/duplicates' + (location ? `/${location.rootId}/${location.seriesKey}` : '') + (fileId ? `/${fileId}` : '');
+  return '/tools/duplicates' + (location ? `/${location.rootId}/${location.seriesKey}` : '') + (fileId ? `/${fileId}` : '');
 }
 
 export function duplicateFoldersHref(location: SeriesLocation) {
@@ -144,22 +156,22 @@ export function duplicateCoverageHref(location: SeriesLocation) {
 }
 
 export function organizeToolsHref(rootId?: string, seriesKey?: string) {
-  return '#tools/organize' + (rootId ? `/${rootId}` : '') + (seriesKey ? `/${seriesKey}` : '');
+  return '/tools/organize' + (rootId ? `/${rootId}` : '') + (seriesKey ? `/${seriesKey}` : '');
 }
 
 export function versionsToolsHref(series?: SeriesLocation) {
-  return '#tools/versions' + (series ? `/${series.rootId}/${series.seriesKey}` : '');
+  return '/tools/versions' + (series ? `/${series.rootId}/${series.seriesKey}` : '');
 }
 
-export function toolsLocation(hash: string) {
-  if (hash === '#tools') return { module: 'home' as const };
-  if (hash === '#tools/metadata') return { module: 'metadata' as const };
-  if (hash === '#tools/maintenance') return { module: 'maintenance' as const };
-  const versions = /^#tools\/versions(?:\/([a-f0-9-]{36})\/([a-f0-9]{64}))?$/i.exec(hash);
+export function toolsLocation(path: string) {
+  if (path === '/tools') return { module: 'home' as const };
+  if (path === '/tools/metadata') return { module: 'metadata' as const };
+  if (path === '/tools/maintenance') return { module: 'maintenance' as const };
+  const versions = /^\/tools\/versions(?:\/([a-f0-9-]{36})\/([a-f0-9]{64}))?$/i.exec(path);
   if (versions) return { module: 'versions' as const, series: versions[1] && versions[2] ? { rootId: versions[1], seriesKey: versions[2] } : null };
-  const organize = /^#tools\/organize(?:\/([a-f0-9-]{36})(?:\/([a-f0-9]{64}))?)?$/i.exec(hash);
+  const organize = /^\/tools\/organize(?:\/([a-f0-9-]{36})(?:\/([a-f0-9]{64}))?)?$/i.exec(path);
   if (organize) return { module: 'organize' as const, rootId: organize[1], seriesKey: organize[2] };
-  const match = /^#tools\/duplicates(?:\/([a-f0-9-]{36})\/([a-f0-9]{64})(?:\/([a-f0-9]{32}|folders|overlaps))?)?$/i.exec(hash);
+  const match = /^\/tools\/duplicates(?:\/([a-f0-9-]{36})\/([a-f0-9]{64})(?:\/([a-f0-9]{32}|folders|overlaps))?)?$/i.exec(path);
   if (!match) return null;
   const [, rootId, seriesKey, detail] = match;
   const tab = detail?.toLowerCase();

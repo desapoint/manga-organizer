@@ -108,7 +108,7 @@ def start_app(executable, data_dir, media, password, *, expect_setup=False, meta
     with log_path.open("wb") as log, subprocess.Popen([executable], env=env, stdout=log, stderr=log) as process:
         try:
             if expect_setup:
-                pattern = re.compile(rf"{re.escape(url)}/#setup=([A-F0-9]{{64}})")
+                pattern = re.compile(rf"{re.escape(url)}/setup#setup=([A-F0-9]{{64}})")
                 for _ in range(60):
                     if match := pattern.search(log_path.read_text(errors="replace")):
                         break
@@ -181,6 +181,7 @@ def verify_web_setup(executable, fixture, media):
     setup = {"password": password, "confirmPassword": password, "libraryPath": str(media / "primary")}
     with start_app(executable, appdata, None, None, expect_setup=True) as (url, old_token):
         browser = Browser(url)
+        assert browser.request("/setup", 200) == browser.request("/", 200)
         assert json.loads(browser.request("/api/setup", 200)) == {"libraryConfigured": False}
         browser.request("/api/server", 401)
         browser.request(LIBRARY_ROOTS, 404)
@@ -3192,6 +3193,32 @@ def verify_maintenance(owner):
     assert reset["level"] == "progress" and reset["backupDirectory"]
 
 
+def verify_web_paths(browser, html):
+    root, series, content = str(uuid4()), uuid4().hex + uuid4().hex, uuid4().hex
+    series_key = f"{root}/{series}"
+    file_path = f"/read/{content}"
+    duplicate_path = f"/tools/duplicates/{series_key}"
+    for path in (
+        "/settings", "/settings/", "/library", "/intake", "/collections",
+        f"/series/{series_key}", f"/series/{series_key}/linked", f"/intake/{series_key}",
+        file_path, f"{file_path}/intake?file={uuid4().hex}",
+        f"{file_path}/series/{series_key}?chapter=2&atEnding=true",
+        f"{file_path}/intake/{series_key}?volume=1&doNotTrack=true",
+        "/tools", "/tools/maintenance", "/tools/metadata", "/tools/organize",
+        f"/tools/organize/{root}", f"/tools/organize/{series_key}", "/tools/versions",
+        f"/tools/versions/{series_key}", "/tools/duplicates", duplicate_path,
+        f"{duplicate_path}/{uuid4().hex}", f"{duplicate_path}/folders", f"{duplicate_path}/overlaps",
+    ):
+        assert browser.request(path, 200).decode() == html, path
+        assert browser.headers.get_content_type() == "text/html", path
+    browser.request("/settings", 200, method="HEAD")
+    for path in (
+        "/api/unknown", "/assets/missing.js", "/assets/missing", "/unrecognized",
+        f"/read/{'x' * 32}", f"/intake/{series_key}/linked", f"{duplicate_path}/missing",
+    ):
+        browser.request(path, 404)
+
+
 def smoke(start, media, *, readonly=False):
     password = uuid4().hex
     with start(password) as url:
@@ -3199,6 +3226,7 @@ def smoke(start, media, *, readonly=False):
         first, second = Browser(url), Browser(url)
         html = first.request("/", 200).decode()
         assert "<title>Manga Organizer</title>" in html
+        verify_web_paths(first, html)
         (script,) = re.findall(r'<script[^>]+src="([^"]+)"', html)
         assert first.request(script, 200)
         (stylesheet,) = re.findall(r'<link[^>]+rel="stylesheet"[^>]+href="([^"]+)"', html)

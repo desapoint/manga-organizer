@@ -36,5 +36,24 @@ internal static class WebUi
         });
         app.UseDefaultFiles();
         app.UseStaticFiles();
+
+        // Missing API routes and assets must keep their normal HTTP status.
+        const string root = "{rootId:guid:length(36)}";
+        const string series = "{seriesKey:length(64):regex(^[0-9a-f]+$)}";
+        const string content = "{contentId:length(32):regex(^[0-9a-f]+$)}";
+        const string file = "{fileId:length(32):regex(^[0-9a-f]+$)}";
+        foreach (var path in new[]
+        {
+            "/library", "/intake", "/collections", "/settings", "/setup",
+            $"/series/{root}/{series}", $"/series/{root}/{series}/linked", $"/intake/{root}/{series}",
+            $"/read/{content}", $"/read/{content}/intake", $"/read/{content}/intake/{root}/{series}", $"/read/{content}/series/{root}/{series}",
+            "/tools", "/tools/metadata", "/tools/maintenance", "/tools/duplicates", "/tools/versions", "/tools/organize",
+            $"/tools/organize/{root}", $"/tools/organize/{root}/{series}", $"/tools/versions/{root}/{series}",
+            $"/tools/duplicates/{root}/{series}", $"/tools/duplicates/{root}/{series}/{file}",
+            $"/tools/duplicates/{root}/{series}/folders", $"/tools/duplicates/{root}/{series}/overlaps",
+        })
+        {
+            app.MapFallbackToFile(path, "index.html");
+        }
     }
 }

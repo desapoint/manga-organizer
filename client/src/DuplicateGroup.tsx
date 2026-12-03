@@ -10,6 +10,7 @@ import { duplicateCoverageHref, duplicateToolsHref } from './library';
 import type { SeriesLocation } from './library';
 import { usePageOffset } from './PageSize';
 import { ActionLink, Button, SectionHeader } from './ui';
+import { navigate } from './navigation';
 
 export const duplicatesUrl = '/api/file-operations/duplicates';
 type GroupFile = CoverageFile;
@@ -93,7 +94,7 @@ export function DuplicateGroup({ rootId, seriesKey, fileId, kind, status, versio
   const labels = useMemo(() => relationships(files ?? []), [files]);
 
   function refresh() {
-    if (fileId) window.location.hash = duplicateToolsHref({ rootId, seriesKey });
+    if (fileId) navigate(duplicateToolsHref({ rootId, seriesKey }));
     setSelected([]);
     setComparison(null);
     setFiles(null);
@@ -112,7 +113,7 @@ export function DuplicateGroup({ rootId, seriesKey, fileId, kind, status, versio
     return <DuplicateGroupComparison rootId={rootId} seriesKey={seriesKey} version={version} onSignedOut={onSignedOut}
       files={snapshot ? files.filter(file => snapshot.has(file.fileId)) : files} onChanged={refresh}
       onBack={() => {
-        if (fileId) window.location.hash = duplicateToolsHref({ rootId, seriesKey });
+        if (fileId) navigate(duplicateToolsHref({ rootId, seriesKey }));
         else setComparison(null);
       }} />;
   }

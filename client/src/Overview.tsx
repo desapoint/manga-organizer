@@ -5,6 +5,7 @@ import { seriesHref, seriesReaderHref } from './library';
 import type { LibraryRoot } from './library';
 import { SeriesCoverPreview } from './SeriesCover';
 import { ActionLink, Button, ProgressBar, ScanBadge, SectionHeader } from './ui';
+import { WebLink } from './navigation';
 
 type SeriesCard = { title: string; rootId: string; seriesKey: string; hasCover: boolean };
 type Resume = SeriesCard & { contentId: string; lastScannedAt: string | null; pageIndex: number; pageCount: number; fileId?: string; atEnding?: boolean };
@@ -108,8 +109,8 @@ export function Overview({ roots, onSignedOut }: { roots: LibraryRoot[]; onSigne
           ))}
         </dl>
         <div className="action-row">
-          {hasLibrary && <ActionLink icon={Library} href="#library">Open library</ActionLink>}
-          <ActionLink variant={roots.length ? 'secondary' : 'primary'} icon={FolderCog} href="#settings">
+          {hasLibrary && <ActionLink icon={Library} href="/library">Open library</ActionLink>}
+          <ActionLink variant={roots.length ? 'secondary' : 'primary'} icon={FolderCog} href="/settings">
             {roots.length ? 'Manage folders' : 'Add a library folder'}
           </ActionLink>
         </div>
@@ -129,9 +130,9 @@ export function Overview({ roots, onSignedOut }: { roots: LibraryRoot[]; onSigne
             ))}
           </ul>
         )}
-        {scanned.length === 0 && roots.length > 0 && <a href={hasLibrary ? '#library' : '#intake'} className="inline-flex w-fit items-center gap-1 text-sm text-accent-readable">
+        {scanned.length === 0 && roots.length > 0 && <WebLink href={hasLibrary ? '/library' : '/intake'} className="inline-flex w-fit items-center gap-1 text-sm text-accent-readable">
           Start an inventory scan <ArrowUpRight className="size-4" aria-hidden="true" />
-        </a>}
+        </WebLink>}
       </section>
     </>
   );

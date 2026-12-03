@@ -2,6 +2,7 @@ import { Check, CircleAlert, Info, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { WebLink } from './navigation';
 
 type Kind = 'success' | 'info' | 'error';
 type ToastAction = { href: string; label: string };
@@ -46,8 +47,6 @@ function ToastItem({ notice, dismiss }: { notice: Notice; dismiss: (id: number) 
 
   function follow(event: MouseEvent<HTMLAnchorElement>) {
     if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    event.preventDefault();
-    window.location.assign(event.currentTarget.href);
     if (single) dismiss(id);
   }
 
@@ -55,21 +54,21 @@ function ToastItem({ notice, dismiss }: { notice: Notice; dismiss: (id: number) 
     onFocus={() => setFocused(true)}
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
     className="pointer-events-auto flex items-center rounded-xl border border-control bg-elevated text-ink shadow-lg">
-    {single ? <a href={single.href} onClick={follow} aria-label={`${message} ${single.label}`}
+    {single ? <WebLink href={single.href} onClick={follow} aria-label={`${message} ${single.label}`}
       className="flex min-w-0 flex-1 items-center gap-3 rounded-lg p-3 text-ink no-underline hover:bg-nav-hover">
       {icon}
       <span className="min-w-0 text-sm wrap-anywhere">
         <span role={status} className="block">{message}</span>
         <span className="font-semibold text-accent-readable underline underline-offset-3">{single.label}</span>
       </span>
-    </a> : <div className="flex min-w-0 flex-1 items-start gap-3 p-3">
+    </WebLink> : <div className="flex min-w-0 flex-1 items-start gap-3 p-3">
       {icon}
       <div className="min-w-0 flex-1 text-sm wrap-anywhere">
         <p role={status} className="m-0">{message}</p>
         {Array.isArray(action) && <ul aria-label="Open linked series" role="list"
           className="m-0 mt-2 grid max-h-[min(40dvh,12rem)] list-none gap-1 overflow-auto p-0">
           {action.map(({ href, label }) => <li key={href}>
-            <a href={href} onClick={follow} className="block rounded px-1 py-1.5 text-accent-readable underline underline-offset-3 hover:bg-nav-hover">{label}</a>
+            <WebLink href={href} className="block rounded px-1 py-1.5 text-accent-readable underline underline-offset-3 hover:bg-nav-hover">{label}</WebLink>
           </li>)}
         </ul>}
       </div>
