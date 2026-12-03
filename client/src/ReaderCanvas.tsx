@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
-import type { Ref } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { Ref, RefObject } from 'react';
 import type { ReadingDirection } from './ReaderPagination';
 
 export type ReaderFit = 'page' | 'width' | 'height' | 'original';
 type PageSize = { width: number; height: number };
 
-export function ReaderCanvas({ canvas, url, first, last, count, direction, fit, zoom, onSettled }: {
-  canvas: Ref<HTMLDivElement>; url: string; first: number; last: number; count: number; direction: ReadingDirection;
+export function ReaderCanvas({ viewport, canvas, url, first, last, count, direction, fit, zoom, onSettled }: {
+  viewport: RefObject<HTMLDivElement | null>; canvas: Ref<HTMLDivElement>;
+  url: string; first: number; last: number; count: number; direction: ReadingDirection;
   fit: ReaderFit; zoom: number; onSettled: (readable: boolean) => void;
 }) {
   const [sizes, setSizes] = useState<Partial<Record<number, PageSize | null>>>({});
@@ -14,6 +15,13 @@ export function ReaderCanvas({ canvas, url, first, last, count, direction, fit, 
   const pages = first === last ? [first] : [first, last];
   const settled = pages.every(page => sizes[page] !== undefined);
   const readable = settled && pages.every(page => sizes[page] !== null);
+
+  useLayoutEffect(() => {
+    const port = viewport.current;
+    if (!settled || !port) return;
+    // The scrollport stays LTR to keep its native vertical scrollbar on the right.
+    port.scrollLeft = direction === 'rtl' ? port.scrollWidth - port.clientWidth : 0;
+  }, [settled, direction, viewport]);
 
   useEffect(() => {
     if (!settled || notified.current) return;
@@ -33,7 +41,7 @@ export function ReaderCanvas({ canvas, url, first, last, count, direction, fit, 
     : fit === 'height' ? { height: canvasSize, aspectRatio: `${width} / ${height}` }
     : { width: `calc(${widthBase} * ${zoom / 100})` };
 
-  return <div dir="ltr" className="flex min-h-full min-w-full w-max items-center justify-center" style={frameStyle}>
+  return <div className="flex min-h-full min-w-full w-max items-center justify-center" style={frameStyle}>
     <div ref={canvas} className={`flex shrink-0 items-center ${direction === 'rtl' ? 'flex-row-reverse' : ''}`} style={canvasStyle}>
       {pages.map(page => {
         const size = sizes[page];

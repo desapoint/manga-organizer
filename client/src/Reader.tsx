@@ -312,7 +312,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
         <Button onClick={retryPosition} disabled={saving}>Retry save</Button>
       </div>}
       {book && <div className="relative isolate min-h-0 min-w-0 flex-1">
-        <div key={view} ref={viewport} dir={direction} aria-label="Reading page"
+        <div key={view} ref={viewport} dir="ltr" aria-label="Reading page"
           className="absolute inset-0 overflow-auto overscroll-contain [container-type:size] [overflow-anchor:none]
             [touch-action:pan-x_pan-y] data-[dragging=true]:cursor-grabbing"
           {...mouseDrag}
@@ -329,7 +329,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
             else if (zoneWidth > 0 && position >= 1 - zoneWidth / 100) move(forwardOnLeft ? -1 : 1);
             else if (!showControls && zoom === 100 && fit === 'page' && pageStatus !== 'error') toggleControls();
           }}>
-          <ReaderCanvas canvas={canvas} url={url} first={first} last={last} count={book.pageCount} direction={direction}
+          <ReaderCanvas viewport={viewport} canvas={canvas} url={url} first={first} last={last} count={book.pageCount} direction={direction}
             fit={fit} zoom={zoom} onSettled={readable => {
               setSettled({ view, readable });
               if (readable && forward && !conflict && last > (qualifiedPosition.current ?? latest.current.pageIndex)) {
