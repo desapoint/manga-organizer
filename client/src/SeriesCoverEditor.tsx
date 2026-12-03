@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useToast } from './Toast';
 import { FileUpload } from './FileUpload';
 import { getCsrfToken } from './api';
 import { SeriesCoverPicker } from './SeriesCoverPicker';
@@ -15,14 +16,11 @@ export function SeriesCoverEditor({ allowUpload = true, pinActions = false, ...p
   const file = files[0];
   const oversized = !!file && file.size > maxImageBytes;
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
-  const [error, setError] = useState('');
+  const notify = useToast();
   const scope = '?published=' + String(!!published);
 
   async function uploadCover(image: File) {
     setBusy(true);
-    setError('');
-    setNotice('');
     try {
       const headers = { 'X-CSRF-Token': await getCsrfToken() };
       const response = await fetch(url + '/cover-upload' + scope, { method: 'PUT', headers, body: image });
@@ -33,10 +31,10 @@ export function SeriesCoverEditor({ allowUpload = true, pinActions = false, ...p
       }
       setFiles([]);
       setRevision(value => value + 1);
-      setNotice('Series cover saved.');
+      notify('success', 'Series cover saved.');
       onSaved();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not save the series cover.');
+      notify('error', reason instanceof Error ? reason.message : 'Could not save the series cover.');
     } finally {
       setBusy(false);
     }
@@ -49,15 +47,9 @@ export function SeriesCoverEditor({ allowUpload = true, pinActions = false, ...p
     <SeriesCoverPicker key={revision} {...props} pinActions={pinActions} />
     {allowUpload && <div className="grid gap-2 border-t border-line pt-3">
       <FileUpload key={revision} label="Upload a cover" accept="image/jpeg,image/png,image/webp" hint={`JPEG, PNG or WebP up to ${maxImageMiB} MiB`}
-        disabled={busy} files={files} aria-invalid={oversized || undefined} onFilesChange={selected => {
-          setFiles(selected);
-          setNotice('');
-          setError('');
-        }} />
+        disabled={busy} files={files} aria-invalid={oversized || undefined} onFilesChange={setFiles} />
       {pinActions ? <ModalFooter>{uploadAction}</ModalFooter> : <div className="action-row">{uploadAction}</div>}
       {oversized && <p role="alert" className="m-0 text-sm text-danger">Choose an image up to {maxImageMiB} MiB.</p>}
-      {notice && <p role="status" className="m-0 text-sm text-muted">{notice}</p>}
-      {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}
     </div>}
   </div>;
 }

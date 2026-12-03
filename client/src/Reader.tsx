@@ -1,25 +1,29 @@
 import { ArrowLeft, BookOpen, Eye, EyeOff, Info, Settings2 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { getCsrfToken } from './api';
-import { formatSize, pageCountLabel, seriesReaderHref } from './library';
+import { formatSize, pageCountLabel, ROOTS_URL, seriesReaderHref } from './library';
 import type { ReaderReleaseContext } from './library';
 import { ReaderCanvas } from './ReaderCanvas';
 import { ReaderScroll } from './ReaderScroll';
 import type { ReaderPageSize, ScrollPosition, ScrollTarget } from './ReaderScroll';
-import { putReaderPreferences, readBrowserReaderSettings, readerDefaultsUrl, ReaderPreferenceFields } from './ReaderPreferences';
-import type { ReaderPreferences, ReaderSettings } from './ReaderPreferences';
+import { putReaderPreferences, readBrowserReaderSettings, ReaderPreferenceFields, readerProfileChoices, readerProfileUrl,
+  resolveReaderPreferences, useReaderSettingsWrites } from './ReaderPreferences';
+import type { ProfileConfiguration, ReaderPreferences, ReaderProfileChoice, ReaderSettings } from './ReaderPreferences';
 import { ReaderReleaseMenu } from './ReaderReleaseMenu';
 import { EditReleaseTags } from './ReleaseTagsEditor';
 import { ReaderPagination } from './ReaderPagination';
 import { MetadataDescription, MetadataStatus } from './SeriesInfo';
+import { Select } from './Select';
+import { useToast } from './Toast';
 import type { Metadata } from './SeriesInfo';
-import { ActionLink, Button, Modal, ModalFooter } from './ui';
+import { ActionLink, Button, Modal } from './ui';
 import { useReaderGestures } from './useReaderGestures';
 
 type ReadingPosition = { pageIndex: number; scrollOffset?: number };
 type Progress = ReadingPosition & { revision: number; completed: boolean };
 type Book = { title: string; pageCount: number; progress: Progress;
   pageSizes: ReaderPageSize[];
+  canSaveProfile: boolean;
   preferences: ReaderPreferences;
   series: { title: string | null; releaseTitle: string | null; volume: string | null; chapters: string[]; metadata: Metadata | null } | null;
   file: { id: string; rootId: string; seriesKey: string; relativePath: string; rootPath: string; format: string; size: number; modifiedAt: string; sha256: string };
@@ -28,6 +32,10 @@ type Update = ReadingPosition & { updateId: string; baseRevision: number; comple
 type Continuation = { contentId: string; fileId: string; rootId: string; seriesKey: string;
   volume: string | null; chapter: string | null; volumeArchive: boolean };
 const headerButton = 'size-11 shrink-0 px-0 py-0';
+
+function chosenProfile(preferences: ReaderPreferences): ReaderProfileChoice {
+  return preferences.series ? 'custom' : preferences.profile ?? 'automatic';
+}
 
 function pageRange(page: number, count: number, layout: ReaderSettings['layout']) {
   if (layout === 'single' || page === 0) return [page, page] as const;
@@ -61,6 +69,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   if (fileId) source.set('file', fileId);
   if (rootId) source.set('root', rootId);
   if (seriesKey) source.set('series', seriesKey);
+  if (intake) source.set('preview', 'true');
   const bookUrl = source.size ? url + '?' + source.toString() : url;
   const [releaseRevision, setReleaseRevision] = useState(0);
   const [book, setBook] = useState<Book | null>(null);
@@ -71,10 +80,10 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const [showControls, setShowControls] = useState(true);
   const [dialog, setDialog] = useState<'settings' | 'series' | 'file' | null>(null);
   const [readerSettings, setReaderSettings] = useState(readBrowserReaderSettings);
-  const [preferences, setPreferences] = useState<ReaderPreferences>({ defaults: null, series: null });
-  const [savingPreferences, setSavingPreferences] = useState(false);
-  const [preferencesStatus, setPreferencesStatus] = useState('');
-  const [preferencesError, setPreferencesError] = useState('');
+  const [profileChoice, setProfileChoice] = useState<ReaderProfileChoice>('automatic');
+  const [selectingProfile, setSelectingProfile] = useState(false);
+  const { writing: writingSettings, enqueue } = useReaderSettingsWrites();
+  const notify = useToast();
   const { fit, layout, direction, zoneWidth, mode } = readerSettings;
   const paged = mode === 'paged';
   const [first, last] = pageRange(page, book?.pageCount ?? 1, paged ? layout : 'single');
@@ -136,8 +145,6 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       setScrollTarget({ page, offset: paged ? offset : scrollPosition.current.offset, resume });
     }
     setReaderSettings(settings);
-    setPreferencesStatus('');
-    setPreferencesError('');
   }
 
   useEffect(() => {
@@ -153,8 +160,8 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       }
       const details = await response.json() as Book;
       if (request.signal.aborted) return;
-      const settings = details.preferences.series ?? details.preferences.defaults ?? readBrowserReaderSettings();
-      setPreferences(details.preferences);
+      const settings = resolveReaderPreferences(details.preferences);
+      setProfileChoice(chosenProfile(details.preferences));
       setReaderSettings(settings);
       if (!doNotTrack) {
         latest.current = details.progress;
@@ -190,33 +197,50 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     return () => request.abort();
   }, [atEnd, bookUrl, intake, onSignedOut, url]);
 
-  async function saveReaderPreferences(scope: 'default' | 'series' | 'inherit') {
-    if (!book || savingPreferences) return;
-    setSavingPreferences(true);
-    setPreferencesStatus('');
-    setPreferencesError('');
-    const settings = readerSettings;
-    try {
-      if (scope === 'default') {
-        const response = await putReaderPreferences(readerDefaultsUrl, settings);
+  const seriesProfileUrl = book ? `${ROOTS_URL}/${book.file.rootId}/series/${book.file.seriesKey}/reader-profile` : '';
+
+  function updateSeriesSettings(settings: ReaderSettings) {
+    setProfileChoice('custom');
+    applyReaderSettings(settings);
+    if (!book?.canSaveProfile) return;
+    enqueue(seriesProfileUrl, async () => {
+      try {
+        const response = await putReaderPreferences(seriesProfileUrl, { profile: 'custom', settings });
         if (response.status === 401) return onSignedOut();
         if (!response.ok) throw new Error();
-        setPreferences(current => ({ ...current, defaults: settings }));
-        setPreferencesStatus('Reader defaults saved.');
-      } else {
-        const location = new URLSearchParams({ file: book.file.id, root: book.file.rootId, series: book.file.seriesKey });
-        const response = await putReaderPreferences(`${url}/preferences?${location}`, { settings: scope === 'series' ? settings : null });
+        notify('success', 'Custom reader settings saved.');
+      } catch {
+        notify('error', 'Could not save custom reader settings.');
+      }
+    });
+  }
+
+  async function selectProfile(profile: ReaderProfileChoice) {
+    if (!book || profile === 'custom' || selectingProfile || writingSettings) return;
+    setSelectingProfile(true);
+    try {
+      if (book.canSaveProfile) {
+        const response = await putReaderPreferences(seriesProfileUrl, { profile, settings: null });
         if (response.status === 401) return onSignedOut();
         if (!response.ok) throw new Error();
         const saved = await response.json() as ReaderPreferences;
-        setPreferences(saved);
-        if (scope === 'inherit') applyReaderSettings(saved.defaults ?? readBrowserReaderSettings());
-        setPreferencesStatus(scope === 'series' ? 'Reader settings saved for this series.' : 'This series now uses the reader defaults.');
+        setProfileChoice(chosenProfile(saved));
+        applyReaderSettings(resolveReaderPreferences(saved));
+        notify('success', 'Series reader profile saved.');
+      } else {
+        const response = await fetch(readerProfileUrl);
+        if (response.status === 401) return onSignedOut();
+        if (!response.ok) throw new Error();
+        const configuration = await response.json() as ProfileConfiguration;
+        const named = profile === 'default' || profile === 'automatic' ? undefined : configuration.profiles[profile];
+        const settings = named?.custom ?? named?.inherited ?? configuration.defaults ?? readBrowserReaderSettings();
+        setProfileChoice(profile);
+        applyReaderSettings(settings);
       }
     } catch {
-      setPreferencesError('Could not save reader settings.');
+      notify('error', book.canSaveProfile ? 'Could not save the series reader profile.' : 'Could not load the reader profile.');
     } finally {
-      setSavingPreferences(false);
+      setSelectingProfile(false);
     }
   }
 
@@ -245,8 +269,14 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   useEffect(() => {
     if (!book) return;
     function key(event: KeyboardEvent) {
-      if (event.defaultPrevented || dialog || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+      if (event.defaultPrevented || dialog || event.altKey || event.ctrlKey || event.metaKey ||
         (event.target instanceof HTMLElement && event.target.closest('input, textarea, select, [contenteditable], dialog, [popover]'))) return;
+      if (event.key === '+' || event.key === '=' || event.key === '-' || event.key === '0') {
+        event.preventDefault();
+        changeZoom(event.key === '0' ? 100 : zoom + (event.key === '-' ? -25 : 25));
+        return;
+      }
+      if (event.shiftKey) return;
       if (event.key === 'Escape' && !showControls) {
         restoreControlsFocus.current = true;
         setShowControls(true);
@@ -262,7 +292,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     }
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [book, dialog, forwardOnLeft, move, showControls]);
+  }, [book, changeZoom, dialog, forwardOnLeft, move, showControls, zoom]);
 
   async function write(update: Update) {
     if (active.current) setSaving(true);
@@ -416,11 +446,17 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
             style={{ width: `${zoneWidth}%` }} />;
         })}
       </div>}
-      {book && showControls && <ReaderPagination page={page + 1} first={first + 1} last={last + 1} count={book.pageCount} direction={controlDirection}
+      {book && showControls && <ReaderPagination first={first + 1} last={last + 1} count={book.pageCount} direction={controlDirection}
+        spread={paged && layout === 'spread'}
         continuation={nextHref ? { href: nextHref, label: nextLabel } : undefined}
         onPage={number => {
-          if (paged) setNavigation({ page: number - 1, forward: false });
-          else setScrollTarget({ page: number - 1, offset: 0 });
+          if (paged) {
+            const [start] = pageRange(number - 1, book.pageCount, layout);
+            setNavigation({ page: start, forward: false });
+            return start + 1;
+          }
+          setScrollTarget({ page: number - 1, offset: 0 });
+          return number;
         }} onMove={move}>
         {!doNotTrack && (progress.completed ? <Button variant="ghost" disabled={saving || !!conflict || failed} onClick={() => savePosition(progress.pageIndex, false)}>Mark unread</Button> :
           last + 1 === book.pageCount && <Button disabled={saving || !!conflict || failed || pageStatus !== 'ready'}
@@ -429,24 +465,15 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       {book && !showControls && <Button ref={visibilityButton} icon={Eye} aria-label="Show controls" title="Show controls"
         className="fixed end-[max(.75rem,env(safe-area-inset-right))] bottom-[max(.75rem,env(safe-area-inset-bottom))] z-10"
         onClick={toggleControls} />}
-      {dialog === 'settings' && <Modal title="Reader settings" wide onClose={() => { if (!savingPreferences) setDialog(null); }}
+      {dialog === 'settings' && <Modal title="Reader settings" wide onClose={() => setDialog(null)}
         className="bg-reader-panel backdrop:bg-black/15!">
-        <div className="grid gap-4">
-          <p className="m-0 text-sm text-muted">
-            {preferences.series ? 'This series has its own saved settings. ' : 'This series follows the reader defaults. '}
-            Changes apply to this session until you save them.
-          </p>
-          <ReaderPreferenceFields settings={readerSettings} onChange={applyReaderSettings} disabled={savingPreferences}
-            zoomControls={{ value: zoom, onChange: changeZoom }} />
-          {preferencesStatus && <p role="status" className="m-0 text-sm text-muted">{preferencesStatus}</p>}
-          {preferencesError && <p role="alert" className="m-0 text-sm text-danger">{preferencesError}</p>}
+        <div className="@container grid gap-5" aria-busy={selectingProfile || writingSettings}>
+          <Select label="Reader profile" value={profileChoice} className="max-w-64"
+            options={readerProfileChoices.filter(option => option.value !== 'custom' || profileChoice === 'custom')}
+            disabled={!book || selectingProfile || writingSettings} onChange={value => void selectProfile(value)} />
+          {!book?.canSaveProfile && <p className="m-0 text-sm text-muted">Changes apply to this session.</p>}
+          <ReaderPreferenceFields settings={readerSettings} onChange={updateSeriesSettings} disabled={!book || selectingProfile} />
         </div>
-        <ModalFooter>
-          {preferences.series && <Button variant="ghost" disabled={savingPreferences}
-            onClick={() => void saveReaderPreferences('inherit')}>Use defaults for this series</Button>}
-          <Button variant="secondary" disabled={savingPreferences} onClick={() => void saveReaderPreferences('default')}>Save as default</Button>
-          <Button disabled={savingPreferences} onClick={() => void saveReaderPreferences('series')}>Save for this series</Button>
-        </ModalFooter>
       </Modal>}
       {dialog === 'series' && <Modal title="Series metadata" onClose={() => setDialog(null)}>
         <div className="grid gap-4">

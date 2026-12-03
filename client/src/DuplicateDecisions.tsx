@@ -1,4 +1,5 @@
 import { ClipboardCheck } from 'lucide-react';
+import { useToast } from './Toast';
 import { useEffect, useState } from 'react';
 import { getCsrfToken } from './api';
 import type { SeriesLocation } from './library';
@@ -38,7 +39,7 @@ function DecisionDialog({ rootId, seriesKey, version, onSignedOut, onChanged, on
   const [busy, setBusy] = useState(false);
   const [retry, setRetry] = useState(0);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
+  const notify = useToast();
 
   useEffect(() => {
     const request = new AbortController();
@@ -62,7 +63,6 @@ function DecisionDialog({ rootId, seriesKey, version, onSignedOut, onChanged, on
   async function decide(finding: Finding, decision: Decision, note: string) {
     setBusy(true);
     setError('');
-    setNotice('');
     try {
       const response = await fetch(`${url}/${finding.kind}`, { method: 'PUT',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
@@ -75,10 +75,10 @@ function DecisionDialog({ rootId, seriesKey, version, onSignedOut, onChanged, on
         throw new Error(details?.message ?? 'Could not save the review decision.');
       }
       setLoading(true);
-      setNotice(`${decisionNames[decision]} for ${findingNames[finding.kind].toLowerCase()}.`);
+      notify('success', `${decisionNames[decision]} for ${findingNames[finding.kind].toLowerCase()}.`);
       onChanged();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not save the review decision.');
+      notify('error', reason instanceof Error ? reason.message : 'Could not save the review decision.');
     } finally {
       setBusy(false);
     }
@@ -86,7 +86,6 @@ function DecisionDialog({ rootId, seriesKey, version, onSignedOut, onChanged, on
 
   return <Modal wide title="Series review decisions" onClose={() => { if (!busy) onClose(); }}>
     <p className="m-0 text-sm text-muted">Keep files marks a finding as reviewed. Defer review saves it for later. Both apply to all current candidates of that type in the series and leave their files in place. Use the file comparison to choose retained copies and preview quarantine.</p>
-    {notice && <p role="status" className="m-0 text-sm text-positive">{notice}</p>}
     {error && <div className="action-row"><span role="alert" className="text-danger">{error}</span>
       {!summary && <Button variant="secondary" onClick={() => { setError(''); setRetry(value => value + 1); }}>Retry</Button>}
     </div>}

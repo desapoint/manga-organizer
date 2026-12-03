@@ -13,10 +13,14 @@ internal sealed record ReaderSettings(string Direction, string Layout, string Fi
         && ReadingWidthPercent is null or (>= 25 and <= 100);
 }
 
-internal sealed record ReaderPreferences(ReaderSettings? Defaults, ReaderSettings? Series);
+internal sealed record ReaderPreferences(ReaderSettings? Defaults, ReaderSettings? Series,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Profile = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ReaderSettings? ProfileSettings = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProfileOrigin = null);
 
 internal sealed partial class LibraryStore
 {
+    private const string ReaderSettingsColumns = "direction, layout, fit, zoom, zone_width, viewer_mode, reading_width, reading_width_percent";
     public ReaderSettings? ReadReaderDefaults(Guid owner)
     {
         using var database = OpenDatabase();
@@ -41,13 +45,25 @@ internal sealed partial class LibraryStore
         using var command = GroupCommand(database, transaction, source.RootId, source.SeriesKey, published: true);
         command.Parameters.AddWithValue("$owner", owner);
         AddWorkKey(command, source.RootId);
+        return ReadReaderPreferences(command);
+    }
+
+    private static ReaderPreferences ReadReaderPreferences(SqliteCommand command)
+    {
         var defaults = ReadReaderDefaults(command);
-        command.CommandText = """
-            SELECT direction, layout, fit, zoom, zone_width, viewer_mode, reading_width, reading_width_percent FROM reader_preference
+        command.CommandText = $$"""
+            SELECT {{ReaderSettingsColumns}} FROM reader_preference
             WHERE owner_id = $owner AND work_key IN (SELECT value FROM json_each($workKeys))
             ORDER BY work_key = $work DESC, work_key = $localWork DESC, updated_at DESC, work_key LIMIT 1;
             """;
-        return new(defaults, ReadReaderSettings(command));
+        var series = ReadReaderSettings(command);
+        var manual = ReadSeriesReaderProfile(command);
+        var profile = manual ?? ReadDetectedProfile(command);
+        if (profile is null) return new(defaults, series);
+        var origin = manual is null ? "detected" : "manual";
+        if (profile == "default") return new(defaults, series, profile, ProfileOrigin: origin);
+        var named = ReadNamedReaderProfile(command, profile, defaults);
+        return new(defaults, series, profile, named.Custom ?? named.Inherited, origin);
     }
 
     public ReaderPreferences SaveSeriesReaderPreferences(Guid owner, ReaderSource source, ReaderSettings? settings)
@@ -57,26 +73,23 @@ internal sealed partial class LibraryStore
         using var command = GroupCommand(database, transaction, source.RootId, source.SeriesKey, published: true);
         command.Parameters.AddWithValue("$owner", owner);
         AddWorkKey(command, source.RootId);
-        if (settings is null)
-        {
-            command.CommandText = """
-                DELETE FROM reader_preference WHERE owner_id = $owner AND work_key IN (SELECT value FROM json_each($workKeys));
-                """;
-            command.ExecuteNonQuery();
-        }
+        if (settings is null) ClearSeriesReaderSettings(command);
         else SaveReaderSettings(command, settings);
 
-        var defaults = ReadReaderDefaults(command);
+        var preferences = ReadReaderPreferences(command);
         transaction.Commit();
-        return new(defaults, settings);
+        return preferences;
+    }
+
+    private static void ClearSeriesReaderSettings(SqliteCommand command)
+    {
+        command.CommandText = "DELETE FROM reader_preference WHERE owner_id = $owner AND work_key IN (SELECT value FROM json_each($workKeys));";
+        command.ExecuteNonQuery();
     }
 
     private static ReaderSettings? ReadReaderDefaults(SqliteCommand command)
     {
-        command.CommandText = """
-            SELECT direction, layout, fit, zoom, zone_width, viewer_mode, reading_width, reading_width_percent
-            FROM reader_preference WHERE owner_id = $owner AND work_key = '';
-            """;
+        command.CommandText = $"SELECT {ReaderSettingsColumns} FROM reader_preference WHERE owner_id = $owner AND work_key = '';";
         return ReadReaderSettings(command);
     }
 

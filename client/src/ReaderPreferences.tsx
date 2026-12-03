@@ -1,8 +1,9 @@
-import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { getCsrfToken } from './api';
 import { Select } from './Select';
 import { Button, RangeSlider, SectionHeader, SegmentedControl } from './ui';
+import { useToast } from './Toast';
 
 const fitOptions = [{ value: 'page', label: 'Fit page' }, { value: 'width', label: 'Fit width' },
   { value: 'height', label: 'Fit height' }, { value: 'original', label: 'Original size' }] as const;
@@ -10,6 +11,16 @@ const directions = [{ value: 'rtl', label: 'Right to left' }, { value: 'ltr', la
 const layouts = [{ value: 'single', label: 'Single page' }, { value: 'spread', label: 'Two pages' }] as const;
 const modes = [{ value: 'paged', label: 'Paged' }, { value: 'vertical', label: 'Vertical scroll' },
   { value: 'horizontal', label: 'Horizontal scroll' }] as const;
+export const readerProfiles = [
+  { value: 'default', label: 'Default' }, { value: 'manga', label: 'Manga' },
+  { value: 'webtoon', label: 'Webtoon' }, { value: 'western', label: 'Western comics' },
+] as const;
+export type ReaderProfile = typeof readerProfiles[number]['value'];
+export type ReaderProfileChoice = ReaderProfile | 'automatic' | 'custom';
+const automaticProfile = { value: 'automatic', label: 'Automatic' } as const;
+const customProfile = { value: 'custom', label: 'Custom' } as const;
+export const readerProfileChoices = [automaticProfile, ...readerProfiles, customProfile];
+export const readerProfileLabel = (profile: ReaderProfile) => readerProfiles.find(option => option.value === profile)!.label;
 
 export type ReaderSettings = {
   direction: typeof directions[number]['value'];
@@ -21,9 +32,14 @@ export type ReaderSettings = {
   readingWidthPercent?: number;
 };
 
-export type ReaderPreferences = { defaults: ReaderSettings | null; series: ReaderSettings | null };
+export type ReaderPreferences = { defaults: ReaderSettings | null; series: ReaderSettings | null;
+  profile?: ReaderProfile; profileSettings?: ReaderSettings; profileOrigin?: 'manual' | 'detected' };
+type NamedProfile = Exclude<ReaderProfile, 'default'>;
+export type ProfileConfiguration = { defaults: ReaderSettings | null;
+  profiles: Record<NamedProfile, { inherited: ReaderSettings; custom: ReaderSettings | null }> };
 
 export const readerDefaultsUrl = '/api/reader/preferences';
+export const readerProfileUrl = '/api/reader/profiles';
 const initialWidth = 60;
 
 export function initialReadingWidth(settings: ReaderSettings) {
@@ -54,46 +70,71 @@ export function readBrowserReaderSettings(): ReaderSettings {
   }
 }
 
+export function resolveReaderPreferences(preferences: ReaderPreferences): ReaderSettings {
+  return preferences.series ?? preferences.profileSettings ?? preferences.defaults ?? readBrowserReaderSettings();
+}
+
+export function useReaderSettingsWrites() {
+  const pending = useRef(new Map<string, () => Promise<void>>());
+  const running = useRef(false);
+  const [writing, setWriting] = useState(false);
+  function enqueue(key: string, write: () => Promise<void>) {
+    pending.current.set(key, write);
+    if (running.current) return;
+    running.current = true;
+    setWriting(true);
+    void (async () => {
+      try {
+        for (const [next, save] of pending.current) {
+          pending.current.delete(next);
+          await save();
+        }
+      } finally {
+        running.current = false;
+        setWriting(false);
+      }
+    })();
+  }
+  return { writing, enqueue };
+}
+
 function withoutZoom({ zoom: _legacyZoom, ...settings }: ReaderSettings & { zoom?: number }) {
   return settings;
 }
 
-export function putReaderPreferences(url: string, body: ReaderSettings | { settings: ReaderSettings | null }) {
-  const preferences = 'settings' in body ? { settings: body.settings && withoutZoom(body.settings) } : withoutZoom(body);
+export function putReaderPreferences(url: string, body: ReaderSettings | { settings: ReaderSettings | null; profile?: ReaderProfileChoice }) {
+  const preferences = 'settings' in body ? { ...body, settings: body.settings && withoutZoom(body.settings) } : withoutZoom(body);
   return getCsrfToken().then(token => fetch(url, {
     method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token }, body: JSON.stringify(preferences),
   }));
 }
 
-export function ReaderPreferenceFields({ settings, onChange, disabled, zoomControls }: {
+export function ReaderPreferenceFields({ settings, onChange, disabled }: {
   settings: ReaderSettings; onChange: (settings: ReaderSettings) => void; disabled: boolean;
-  zoomControls?: { value: number; onChange: (value: number) => void };
 }) {
   const { direction, layout, fit, zoneWidth, mode } = settings;
-  const inReader = zoomControls !== undefined;
-  const zoom = zoomControls?.value ?? 100;
   const width = initialReadingWidth(settings);
   const widthId = useId();
   const zoneId = useId();
   const labelClass = 'text-sm font-medium';
-  return <fieldset disabled={disabled} className={`m-0 grid min-w-0 border-0 p-0 ${inReader ? 'gap-4' :
+  return <fieldset disabled={disabled} className={`m-0 grid min-w-0 border-0 p-0 ${
     mode === 'horizontal' ? '' : 'gap-6 @3xl:grid-cols-2 @3xl:gap-8'}`}>
     <legend className="sr-only">Reader behavior</legend>
     <div className="grid min-w-0 content-start gap-4">
       <Select label="Viewer mode" options={modes} value={mode} disabled={disabled} className="max-w-64"
         onChange={mode => onChange({ ...settings, mode })} />
       {mode !== 'vertical' && <div className="grid justify-items-start gap-1.5">
-        {!inReader && <span className={labelClass} aria-hidden="true">Reading direction</span>}
+        <span className={labelClass} aria-hidden="true">Reading direction</span>
         <SegmentedControl label="Reading direction" options={directions} value={direction} onChange={direction => onChange({ ...settings, direction })} />
       </div>}
       {mode === 'paged' && <div className="grid justify-items-start gap-1.5">
-        {!inReader && <span className={labelClass} aria-hidden="true">Page layout</span>}
+        <span className={labelClass} aria-hidden="true">Page layout</span>
         <SegmentedControl label="Page layout" options={layouts} value={layout} onChange={layout => onChange({ ...settings, layout })} />
       </div>}
     </div>
-    {(mode !== 'horizontal' || inReader) && <div className={`grid min-w-0 content-start gap-4 ${inReader ? '' : '@3xl:border-s @3xl:border-line @3xl:ps-8'}`}>
+    {mode !== 'horizontal' && <div className="grid min-w-0 content-start gap-4 @3xl:border-s @3xl:border-line @3xl:ps-8">
       {mode === 'paged' && <div className="grid justify-items-start gap-1.5">
-        {!inReader && <span className={labelClass} aria-hidden="true">Image fitting</span>}
+        <span className={labelClass} aria-hidden="true">Image fitting</span>
         <SegmentedControl label="Image fitting" options={fitOptions} value={fit} onChange={fit => onChange({ ...settings, fit })} compactOnNarrowScreens />
       </div>}
       {mode === 'vertical' && <div className="grid gap-1">
@@ -102,32 +143,21 @@ export function ReaderPreferenceFields({ settings, onChange, disabled, zoomContr
           onChange={event => onChange({ ...settings, readingWidthPercent: event.currentTarget.valueAsNumber })} />
         <span id={`${widthId}-hint`} className="text-sm text-muted">Share of the available reader width at 100% zoom.</span>
       </div>}
-      {zoomControls && <div className="grid gap-1.5" role="group" aria-label="Current zoom">
-        <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <span className={labelClass} aria-hidden="true">Current zoom</span>
-          <output className="text-sm font-semibold tabular-nums" aria-live="polite">{Math.round(zoom)}%</output>
-        </div>
-        <div className="action-row">
-          <Button variant="secondary" icon={ZoomOut} aria-label="Zoom out" disabled={zoom <= 50} onClick={() => zoomControls.onChange(zoom - 25)} />
-          <Button variant="secondary" icon={ZoomIn} aria-label="Zoom in" disabled={zoom >= 300} onClick={() => zoomControls.onChange(zoom + 25)} />
-          <Button variant="ghost" onClick={() => zoomControls.onChange(100)} disabled={zoom === 100}>Reset zoom</Button>
-        </div>
-      </div>}
       {mode === 'paged' && <div className="grid gap-1">
         <label htmlFor={zoneId} className="flex justify-between gap-2 font-medium">Page turn zone width <span aria-hidden="true" className="tabular-nums">{zoneWidth}%</span></label>
         <RangeSlider id={zoneId} min={0} max={50} value={zoneWidth} aria-valuetext={`${zoneWidth}% on each side`} aria-describedby={`${zoneId}-hint`}
           onChange={event => onChange({ ...settings, zoneWidth: event.currentTarget.valueAsNumber })} />
-        <span aria-hidden="true" className={inReader ? 'sm:hidden' : ''}>
-          <span className={`relative block overflow-hidden rounded-lg border border-control bg-inset ${inReader ? 'h-4' : 'h-12'}`}>
+        <span aria-hidden="true">
+          <span className="relative block h-12 overflow-hidden rounded-lg border border-control bg-inset">
             {zoneWidth > 0 && <>
               <span className="reader-page-turn-preview absolute inset-y-0 left-0" style={{ width: `${zoneWidth}%` }} />
               <span className="reader-page-turn-preview absolute inset-y-0 right-0" style={{ width: `${zoneWidth}%` }} />
             </>}
           </span>
-          {!inReader && <span className="mt-1.5 flex justify-between gap-2 text-xs text-muted">
+          <span className="mt-1.5 flex justify-between gap-2 text-xs text-muted">
             <span className="flex items-center gap-1"><ChevronLeft className="size-4" />{direction === 'rtl' ? 'Next page' : 'Previous page'}</span>
             <span className="flex items-center gap-1">{direction === 'rtl' ? 'Previous page' : 'Next page'}<ChevronRight className="size-4" /></span>
-          </span>}
+          </span>
         </span>
         <span id={`${zoneId}-hint`} className="text-sm text-muted">Each edge uses this width. Set to 0% to turn off.</span>
       </div>}
@@ -135,61 +165,91 @@ export function ReaderPreferenceFields({ settings, onChange, disabled, zoomContr
   </fieldset>;
 }
 
-export function ReaderDefaultsSetting({ onSignedOut }: { onSignedOut: () => void }) {
+type ProfileDraft = { settings: ReaderSettings; inherit: boolean };
+
+export function ReaderProfilesSetting({ onSignedOut }: { onSignedOut: () => void }) {
   const heading = useId();
-  const [settings, setSettings] = useState<ReaderSettings>();
-  const [saving, setSaving] = useState(false);
-  const [status, setStatus] = useState('');
+  const notify = useToast();
+  const [configuration, setConfiguration] = useState<ProfileConfiguration>();
+  const [drafts, setDrafts] = useState<Partial<Record<ReaderProfile, ProfileDraft>>>({});
+  const [active, setActive] = useState<ReaderProfile>('default');
+  const { writing, enqueue } = useReaderSettingsWrites();
   const [error, setError] = useState('');
   const [attempt, setAttempt] = useState(0);
+  const profile = active === 'default' ? undefined : configuration?.profiles[active];
+  const draft = drafts[active] ?? (configuration && {
+    settings: profile?.custom ?? profile?.inherited ?? configuration.defaults ?? readBrowserReaderSettings(),
+    inherit: !!profile && !profile.custom,
+  });
+
+  function updateDraft(next: ProfileDraft) {
+    setError('');
+    setDrafts(current => ({ ...current, [active]: next }));
+    enqueue(active, () => save(active, next));
+  }
 
   useEffect(() => {
     const request = new AbortController();
     async function load() {
       try {
-        const response = await fetch(readerDefaultsUrl, { signal: request.signal });
+        const response = await fetch(readerProfileUrl, { signal: request.signal });
         if (response.status === 401) return onSignedOut();
         if (!response.ok) throw new Error();
-        const { defaults } = await response.json() as Pick<ReaderPreferences, 'defaults'>;
-        if (!request.signal.aborted) setSettings(defaults ?? readBrowserReaderSettings());
+        const loaded = await response.json() as ProfileConfiguration;
+        if (!request.signal.aborted) setConfiguration(loaded);
       } catch {
-        if (!request.signal.aborted) setError('Could not load reader defaults.');
+        if (!request.signal.aborted) setError('Could not load reader profiles.');
       }
     }
     void load();
     return () => request.abort();
   }, [attempt, onSignedOut]);
 
-  async function save() {
-    if (!settings || saving) return;
-    setSaving(true);
-    setStatus('');
-    setError('');
+  async function save(profile: ReaderProfile, edited: ProfileDraft) {
     try {
-      const response = await putReaderPreferences(readerDefaultsUrl, settings);
+      const response = profile === 'default' ? await putReaderPreferences(readerDefaultsUrl, edited.settings)
+        : await putReaderPreferences(`${readerProfileUrl}/${profile}`, { settings: edited.inherit ? null : edited.settings });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error();
-      setStatus('Reader defaults saved.');
+      setConfiguration(current => {
+        if (!current) return current;
+        const profiles = { ...current.profiles };
+        if (profile === 'default') {
+          for (const name of Object.keys(profiles) as NamedProfile[]) {
+            const { mode, direction } = profiles[name].inherited;
+            profiles[name] = { ...profiles[name], inherited: { ...edited.settings, mode, direction } };
+          }
+          return { defaults: edited.settings, profiles };
+        }
+        profiles[profile] = { ...profiles[profile], custom: edited.inherit ? null : edited.settings };
+        return { ...current, profiles };
+      });
+      notify('success', profile === 'default' ? 'Reader defaults saved.' : `${readerProfileLabel(profile)} reader profile saved.`);
     } catch {
-      setError('Could not save reader defaults.');
-    } finally {
-      setSaving(false);
+      notify('error', `Could not save the ${readerProfileLabel(profile)} reader profile.`);
     }
   }
 
   return <section className="surface @container grid gap-5 p-4 sm:p-5" aria-labelledby={heading}>
     <div className="grid gap-1">
-      <SectionHeader id={heading} title="Reader defaults" />
-      <p className="m-0 text-sm text-muted">Used for series that follow your reader defaults.</p>
+      <SectionHeader id={heading} title="Reader profiles" />
     </div>
-    {settings ? <form className="grid gap-5" onSubmit={event => { event.preventDefault(); void save(); }}>
-      <ReaderPreferenceFields settings={settings} disabled={saving} onChange={next => { setStatus(''); setSettings(next); }} />
-      <div className="action-row border-t border-line pt-4 @3xl:justify-end">
-        <Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save reader defaults'}</Button>
-        {status && <span role="status" className="text-sm text-muted">{status}</span>}
+    {draft ? <div className="grid gap-5" aria-busy={writing}>
+      <div className="grid items-end gap-4 @3xl:grid-cols-2 @3xl:gap-8">
+        <Select label="Reader profile" value={active} options={readerProfiles} className="max-w-64"
+          onChange={value => { setError(''); setActive(value); }} />
+        {profile && <div className="grid gap-1">
+          <label className="flex w-fit cursor-pointer items-center gap-2 font-medium">
+            <input type="checkbox" checked={draft.inherit}
+              onChange={event => updateDraft({ ...draft, inherit: event.currentTarget.checked })} /> Use defaults
+          </label>
+          <span className="text-sm text-muted">Uses this profile’s built-in viewer mode and direction. Other settings follow Default.</span>
+        </div>}
       </div>
-    </form> : error ? <Button variant="secondary" className="justify-self-start" onClick={() => { setError(''); setAttempt(value => value + 1); }}>Retry</Button>
-      : <p role="status" className="m-0">Loading reader defaults…</p>}
+      <ReaderPreferenceFields settings={draft.inherit && profile ? profile.inherited : draft.settings} disabled={draft.inherit}
+        onChange={settings => updateDraft({ ...draft, settings })} />
+    </div> : error ? <Button variant="secondary" className="justify-self-start" onClick={() => { setError(''); setAttempt(value => value + 1); }}>Retry</Button>
+      : <p role="status" className="m-0">Loading reader profiles…</p>}
     {error && <p role="alert" className="m-0 text-danger">{error}</p>}
   </section>;
 }

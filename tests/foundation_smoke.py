@@ -240,6 +240,8 @@ def verify_web_setup(executable, fixture, media):
             DROP TABLE series_release_metadata;
             DROP TABLE series_identity_alias;
             DROP TABLE reader_preference;
+            DROP TABLE reader_series_profile;
+            DROP TABLE reader_profile_detection;
             DROP VIEW library_file_numbered;
             DROP VIEW active_inferred_volume_chapters;
             DROP TABLE import_file_split;
@@ -1696,6 +1698,7 @@ def verify_reader(owner, peer, root_id, path):
         "defaults": changed_defaults, "series": None,
     }
     assert json.loads(owner.request(sibling_url, 200))["preferences"] == {"defaults": changed_defaults, "series": None}
+    verify_reader_profiles(owner, peer, changed_defaults, details, book_url, sibling_url, preferences_url, override)
     owner.request(f"{details}/coverage", 204, method="PUT", token=owner.csrf(),
                   body={"contentId": identity, "volume": "1", "chapters": ["1", "2"]})
     owner.request(f"{details}/release-metadata?volume=1", 204, method="PUT", token=owner.csrf(),
@@ -1753,6 +1756,95 @@ def verify_reader(owner, peer, root_id, path):
     assert new_book["progress"]["revision"] == 0 and new_file["contentId"] != identity
 
 
+def verify_reader_profiles(owner, peer, defaults, details, book_url, sibling_url, preferences_url, override):
+    profiles_url = "/api/reader/profiles"
+    series_profile = details + "/reader-profile"
+    Browser(owner.url).request(profiles_url, 401)
+    config = json.loads(peer.request(profiles_url, 200))
+    assert config["defaults"] == defaults
+    for profile, mode, direction in (("manga", "paged", "rtl"), ("webtoon", "vertical", "rtl"), ("western", "paged", "ltr")):
+        assert config["profiles"][profile] == {"inherited": {**defaults, "mode": mode, "direction": direction}, "custom": None}
+    assert json.loads(owner.request(series_profile, 200)) == {"profile": "automatic", "detectedProfile": None}
+    owner.request(series_profile, 400, method="PUT", body={"profile": "webtoon"})
+    owner.request(series_profile, 400, method="PUT", token=owner.csrf(), body={"profile": "unknown"})
+    owner.request(profiles_url + "/default", 400, method="PUT", token=owner.csrf(), body={"settings": override})
+    owner.request(series_profile, 200, method="PUT", token=owner.csrf(), body={"profile": "webtoon"})
+    inherited = {**defaults, "direction": "rtl", "mode": "vertical"}
+    assert json.loads(peer.request(sibling_url, 200))["preferences"] == {
+        "defaults": defaults, "series": None, "profile": "webtoon", "profileSettings": inherited, "profileOrigin": "manual",
+    }
+    webtoon_url = profiles_url + "/webtoon"
+    custom = {**inherited, "readingWidthPercent": 75}
+    owner.request(webtoon_url, 400, method="PUT", token=owner.csrf(), body={})
+    owner.request(webtoon_url, 204, method="PUT", token=owner.csrf(), body={"settings": custom})
+    assert json.loads(peer.request(book_url, 200))["preferences"]["profileSettings"] == custom
+    assert json.loads(peer.request(profiles_url, 200))["profiles"]["manga"] == config["profiles"]["manga"]
+    saved = json.loads(owner.request(preferences_url, 200, method="PUT", token=owner.csrf(), body={"settings": override}))
+    assert saved["series"] == override and saved["profileSettings"] == custom
+    owner.request(webtoon_url, 204, method="PUT", token=owner.csrf(), body={"settings": None})
+    saved = json.loads(peer.request(preferences_url, 200, method="PUT", token=peer.csrf(), body={"settings": None}))
+    assert saved["series"] is None and saved["profileSettings"] == inherited
+    saved = json.loads(owner.request(series_profile, 200, method="PUT", token=owner.csrf(), body={"profile": "custom", "settings": override}))
+    assert saved["series"] == override and saved["profile"] == "webtoon"
+    owner.request(series_profile, 200, method="PUT", token=owner.csrf(), body={"profile": "default"})
+    assert json.loads(peer.request(book_url, 200))["preferences"] == {
+        "defaults": defaults, "series": None, "profile": "default", "profileOrigin": "manual",
+    }
+
+
+def verify_reader_detection(owner, root, path):
+    samples = {
+        "Scroll Evidence": ([520, 520], None, "webtoon"),
+        "Mixed Evidence": ([520, 180], None, None),
+        "Manga Evidence": ([180], "<Manga>YesAndRightToLeft</Manga>", "manga"),
+        "Western Evidence": ([180], "<Format>Western Comic</Format>", "western"),
+    }
+    for index, (title, (heights, comic_info, _)) in enumerate(samples.items()):
+        for chapter, height in enumerate(heights, 1):
+            with ZipFile(path / f"{title} Ch.{chapter:02}.cbz", "w") as archive:
+                for page in range(8):
+                    archive.writestr(f"{page:03}.png", synthetic_png(170 + index, 80 + chapter, 40 + page,
+                                     width=160, height=150 if page in (0, 7) else height))
+                if comic_info:
+                    archive.writestr("ComicInfo.xml", f"<ComicInfo>{comic_info}</ComicInfo>")
+    owner.scan(root)
+
+    for title, (heights, _, expected) in samples.items():
+        query = "?" + urlencode({"search": title})
+        (series,) = owner.series(root, query)["items"]
+        url = f"{LIBRARY_ROOTS}/{root}/series/{series['key']}"
+        files = owner.files(root, query)["items"]
+        (first,) = [item for item in files if item["relativePath"].endswith("Ch.01.cbz")]
+        reader = f"/api/reader/{first['contentId']}"
+        owner.request(url + "/reader-profile", 404)
+        assert not json.loads(owner.request(reader + "?preview=true", 200))["canSaveProfile"]
+        if title == "Scroll Evidence":
+            owner.request(reader + "/progress", 200, method="PUT", token=owner.csrf(),
+                          body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 2})
+        owner.request(url + "/metadata", 200, method="PUT", token=owner.csrf(), body={"title": title, "kind": "manga"})
+        if expected:
+            # Verify admission alone queues detection. No file has been opened from Library yet.
+            deadline = time.monotonic() + 20
+            while time.monotonic() < deadline:
+                choice = json.loads(owner.request(url + "/reader-profile", 200))
+                if choice["detectedProfile"] == expected:
+                    break
+                time.sleep(0.15)
+            else:
+                raise AssertionError((title, choice))
+        book = json.loads(owner.request(reader, 200))
+        assert book["canSaveProfile"] and book["preferences"].get("profile") == expected
+        assert book["preferences"].get("profileOrigin") == ("detected" if expected else None)
+        if title == "Scroll Evidence":
+            assert book["progress"]["pageIndex"] == 2
+            owner.request(url + "/reader-profile", 200, method="PUT", token=owner.csrf(), body={"profile": "default"})
+            for item in files:
+                preferences = json.loads(owner.request(f"/api/reader/{item['contentId']}", 200))["preferences"]
+                assert preferences["profile"] == "default" and preferences["profileOrigin"] == "manual"
+            saved = json.loads(owner.request(url + "/reader-profile", 200, method="PUT", token=owner.csrf(), body={"profile": "automatic"}))
+            assert saved["profile"] == "webtoon" and saved["profileOrigin"] == "detected"
+
+
 def verify_reader_continuation(owner, root_id, path):
     samples = {
         "Reading Sequence": ["Ch.01", "Ch.02", "Ch.03", "Ch.04", "Vol.01 Ch.1-3", "Vol.02 Ch.4-6"],
@@ -1791,8 +1883,13 @@ def verify_reader_continuation(owner, root_id, path):
     Browser(owner.url).request(f"/api/reader/{unconfirmed['contentId']}/next", 401)
     next_release("Reading Sequence", "Ch.03")
     next_release("Reading Sequence", "Ch.03", "Ch.04", preview=True, chapter="4")
+    # Old clients could save progress before a file was admitted to the Library.
+    owner.request(f"/api/reader/{unconfirmed['contentId']}/progress", 200, method="PUT", token=owner.csrf(),
+                  body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 1})
+    assert unconfirmed["contentId"] not in {item["contentId"] for item in json.loads(owner.request("/api/reader/recent", 200))}
     for title, endpoint in endpoints.items():
         owner.request(endpoint + "/metadata", 200, method="PUT", token=owner.csrf(), body={"title": title, "kind": "manga"})
+    assert unconfirmed["contentId"] in {item["contentId"] for item in json.loads(owner.request("/api/reader/recent", 200))}
 
     next_release("Reading Sequence", "Ch.03", "Ch.04", chapter="4")
     next_release("Reading Sequence", "Vol.01 Ch.1-3", "Vol.02 Ch.4-6", volume="2")
@@ -3089,6 +3186,7 @@ def smoke(start, media, *, readonly=False):
         verify_numbered_and_manual_intake_groups(first, roots[-1]["id"], media / "intake")
         verify_intake_folder_bulk_tags(first, roots[-1]["id"], media / "intake")
         verify_reader_continuation(first, roots[-1]["id"], media / "intake")
+        verify_reader_detection(first, roots[-1]["id"], media / "intake")
         verify_maintenance(first)
         roots = first.roots()
         inventory = first.files(roots[0]["id"], "?limit=100")

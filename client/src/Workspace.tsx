@@ -6,7 +6,7 @@ import { Catalog } from './Catalog';
 import type { CatalogView } from './Catalog';
 import { PageSizeSetting } from './PageSize';
 import { Reader } from './Reader';
-import { ReaderDefaultsSetting } from './ReaderPreferences';
+import { ReaderProfilesSetting } from './ReaderPreferences';
 import { seriesHref, seriesLocation, toolsLocation } from './library';
 import { toolsNavigation } from './toolsNavigation';
 import { Brand, Button, SectionHeader, SegmentedControl } from './ui';
@@ -150,7 +150,7 @@ function SettingsDetails({ appearance, onAppearanceChange, serverId, onSignedOut
         <SectionHeader id="pagination-heading" title="Lists" />
         <div className="max-w-56"><PageSizeSetting /></div>
       </section>
-      <ReaderDefaultsSetting onSignedOut={onSignedOut} />
+      <ReaderProfilesSetting onSignedOut={onSignedOut} />
       <section className="surface grid gap-3 p-4 sm:p-5" aria-labelledby="server-details">
         <SectionHeader id="server-details" title="Primary server" />
         <dl className="m-0">

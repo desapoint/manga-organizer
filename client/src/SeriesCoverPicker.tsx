@@ -1,4 +1,5 @@
 import { ImageIcon } from 'lucide-react';
+import { useToast } from './Toast';
 import { useEffect, useState } from 'react';
 import { getCsrfToken } from './api';
 import { ROOTS_URL } from './library';
@@ -79,7 +80,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   const [local, setLocal] = useState<Candidate>();
   const [version, setVersion] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
+  const notify = useToast();
   const [error, setError] = useState('');
   const scope = '?published=' + Boolean(published);
   const query = scope + '&offset=' + offset + '&limit=' + pageSize + (fileId ? '&fileId=' + encodeURIComponent(fileId) : '');
@@ -133,14 +134,12 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
     setSelection(choice);
     onSelectionChange?.(choice);
     setError('');
-    setNotice('');
   }
 
   async function save() {
     if (!selection || !canSave || busy) return;
     setBusy(true);
     setError('');
-    setNotice('');
     try {
       if (staging && onCoverDraftChange) {
         if (selection.kind === 'automatic') {
@@ -155,7 +154,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
         onCoverDraftChange(selection);
         setSelection(undefined);
         onSelectionChange?.(undefined);
-        setNotice('Cover choice saved to this review.');
+        notify('info', 'Cover choice saved to this review.');
         return;
       }
       const response = await saveSeriesCoverPreference(url, selection, await getCsrfToken(), published);
@@ -172,10 +171,10 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
       setSelection(undefined);
       onSelectionChange?.(undefined);
       setVersion(value => value + 1);
-      setNotice('Series cover saved.');
+      notify('success', 'Series cover saved.');
       onSaved();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not save the series cover.');
+      notify('error', reason instanceof Error ? reason.message : 'Could not save the series cover.');
     } finally {
       setBusy(false);
     }
@@ -245,7 +244,6 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
     </div>}
     {pinActions ? <ModalFooter>{actions}</ModalFooter> : <div className="action-row justify-end">{actions}</div>}
     {staging && <p className="m-0 text-sm text-muted">This choice applies when you confirm the match or save the series metadata.</p>}
-    {notice && <p role="status" className="m-0 text-sm text-muted">{notice}</p>}
     {error && <p role="alert" className="m-0 text-sm text-danger">{error}</p>}
   </section>;
 }

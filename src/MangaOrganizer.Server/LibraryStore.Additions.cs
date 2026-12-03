@@ -13,10 +13,13 @@ internal sealed partial class LibraryStore
     internal static void InitializeLibraryAdditions(SqliteCommand command) =>
         WriteLibraryAdditions(command, "1", "NULL");
 
-    private static void RecordLibraryAdditions(SqliteCommand command, string scope) =>
-        WriteLibraryAdditions(command, scope, "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')");
+    private static void RecordLibraryAdditions(SqliteCommand command, string scope)
+    {
+        var added = WriteLibraryAdditions(command, scope, "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')");
+        QueueReaderDetections(command, scope, reconsider: added > 0);
+    }
 
-    private static void WriteLibraryAdditions(SqliteCommand command, string scope, string addedAt)
+    private static int WriteLibraryAdditions(SqliteCommand command, string scope, string addedAt)
     {
         command.CommandText = "INSERT OR IGNORE INTO library_addition(file_id, content_id, added_at) SELECT f.id, f.content_id, " +
             addedAt + " FROM library_file f WHERE (" + scope + ")" + LibraryVisibility + """
@@ -24,7 +27,7 @@ internal sealed partial class LibraryStore
                 SELECT 1 FROM library_addition a WHERE a.file_id = f.id AND a.content_id = f.content_id
             );
             """;
-        command.ExecuteNonQuery();
+        return command.ExecuteNonQuery();
     }
 
     private static void RecordGroupAdditions(SqliteCommand command) => RecordLibraryAdditions(command, """

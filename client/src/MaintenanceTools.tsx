@@ -1,4 +1,5 @@
 import { Image, ScanSearch } from 'lucide-react';
+import { useToast } from './Toast';
 import { useState } from 'react';
 import { getCsrfToken } from './api';
 import { formatSize, scanIsActive } from './library';
@@ -18,8 +19,7 @@ export function MaintenanceTools({ roots, onSignedOut, onChanged }: {
   const [selection, setSelection] = useState<string[]>([]);
   const [results, setResults] = useState<ScanResult[]>([]);
   const [pending, setPending] = useState<'scan' | 'artwork' | null>(null);
-  const [notice, setNotice] = useState('');
-  const [error, setError] = useState('');
+  const notify = useToast();
   const libraries = roots?.filter(root => root.kind !== 'import') ?? [];
   const selected = selection.filter(id => libraries.some(root => root.id === id));
   const scanReady = libraries.some(root => !scanIsActive(root) && root.state !== 'paused');
@@ -42,18 +42,16 @@ export function MaintenanceTools({ roots, onSignedOut, onChanged }: {
 
   async function scan(allLibraries: boolean) {
     setPending('scan');
-    setError('');
-    setNotice('');
     try {
       const outcome = await request<ScanResult[]>('scans', { allLibraries, rootIds: allLibraries ? [] : selected, full: mode === 'full' });
       if (outcome) {
         setResults(outcome);
         const count = outcome.filter(result => result.state === 'queued').length;
-        setNotice(count ? `Requested ${count} ${count === 1 ? 'scan' : 'scans'}.` : 'No additional scans were queued.');
+        notify('info', count ? `Requested ${count} ${count === 1 ? 'scan' : 'scans'}.` : 'No additional scans were queued.');
         onChanged();
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not queue scans.');
+      notify('error', reason instanceof Error ? reason.message : 'Could not queue scans.');
     } finally {
       setPending(null);
     }
@@ -61,24 +59,20 @@ export function MaintenanceTools({ roots, onSignedOut, onChanged }: {
 
   async function clearArtwork() {
     setPending('artwork');
-    setError('');
-    setNotice('');
     try {
       const outcome = await request<{ images: number; imageBytes: number }>('artwork-cache/clear', {});
       if (outcome) {
-        setNotice(`Cleared ${outcome.images.toLocaleString()} cached ${outcome.images === 1 ? 'image' : 'images'} (${formatSize(outcome.imageBytes)} of stored images).`);
+        notify('success', `Cleared ${outcome.images.toLocaleString()} cached ${outcome.images === 1 ? 'image' : 'images'} (${formatSize(outcome.imageBytes)} of stored images).`);
         onChanged();
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not clear cached artwork.');
+      notify('error', reason instanceof Error ? reason.message : 'Could not clear cached artwork.');
     } finally {
       setPending(null);
     }
   }
 
   return <>
-    {error && <p role="alert" className="m-0 text-danger">{error}</p>}
-    {notice && <p role="status" className="m-0 text-positive">{notice}</p>}
     <section className="surface grid gap-3 p-4" aria-labelledby="maintenance-scans">
       <SectionHeader id="maintenance-scans" title="Library scans" />
       {!roots && <p role="status" className="m-0">Loading library folders…</p>}
