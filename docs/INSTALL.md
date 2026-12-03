@@ -31,6 +31,8 @@ The installer defaults to `http://127.0.0.1:8787`. Choose **Private local networ
 
 In **Settings → Software updates**, select **Stable releases** or **Include prereleases**, then use **Check for updates** and **Review update**. The dialog shows the release changelog before you choose **Install and restart**. You can start the update from any browser signed in as the owner. Once the package is verified, the server shuts down gracefully and applies the update under its existing account. Installed Windows copies run Setup silently and reuse their registered port and firewall rule. Windows and Linux portable copies apply the verified archive. The running account needs write access to the installation directory.
 
+Release changelogs list **New features**, **Changes**, and **Fixes**, with details from the pull requests and commits included in the release. The WebUI also loads the full changelog when GitHub publishes it as a separate attachment.
+
 The updater keeps a copy of the previous binaries and restarts the server with its existing launch arguments. Startup backs up the database and runs pending migrations. Keep Settings open to see when the new version is ready. An installed copy running an older build that opens an interactive Setup wizard needs that wizard once to gain unattended updates. [GitHub Releases](https://github.com/desapoint/manga-organizer/releases)
 
 ## Linux x64 or ARM64

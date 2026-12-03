@@ -49,7 +49,7 @@ python packaging/release-notes.py --commit "$GITHUB_SHA" --previous "$previous" 
   --repo "$GITHUB_REPOSITORY" --url "$repo_url" --pr "${RELEASE_PR:-}" >> "$notes"
 cat >> "$notes" <<EOF
 
-## Install or update
+**Install or update**
 
 - Windows x64 can update from Settings or use \`MangaOrganizer-Setup-win-x64.exe\`.
 - Linux uses the self-contained archive for x64 or ARM64.
@@ -60,7 +60,7 @@ cat >> "$notes" <<EOF
 EOF
 if [[ $(wc -c < "$notes") -gt 120000 ]]; then
   cp "$notes" "$artifacts/CHANGELOG.md"
-  printf '## Full changelog\n\n[Read the complete changes](%s/releases/download/%s/CHANGELOG.md).\n\n[Install guide](%s/blob/%s/docs/INSTALL.md)\n' \
+  printf '**Full changelog**\n\n[Read the complete changes](%s/releases/download/%s/CHANGELOG.md).\n\n[Install guide](%s/blob/%s/docs/INSTALL.md)\n' \
     "$repo_url" "$TAG" "$repo_url" "$GITHUB_SHA" > "$notes"
 fi
 (

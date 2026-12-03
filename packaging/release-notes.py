@@ -9,6 +9,65 @@ import sys
 
 MERGE = re.compile(r"^Merge pull request #(\d+)\b")
 SQUASH = re.compile(r"\(#(\d+)\)$")
+SECTIONS = ("New features", "Changes", "Fixes")
+SECTION_NAMES = {name.lower(): name for name in SECTIONS}
+HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$")
+FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
+
+
+def markdown_lines(body):
+    fence = None
+    for line in body.splitlines():
+        marker = FENCE.match(line)
+        if fence:
+            if marker and marker[1].startswith(fence) and not line[marker.end():].strip():
+                fence = None
+            yield line, None
+        else:
+            if marker:
+                fence = marker[1]
+            yield line, HEADING.match(line)
+
+
+def explicit_changes(body):
+    sections = {}
+    name = None
+    level = 0
+    for line, heading in markdown_lines(body):
+        if heading and len(heading[1]) <= level:
+            name = None
+        if heading and name is None:
+            section = SECTION_NAMES.get(heading[2].lower())
+            if section:
+                name, level = section, len(heading[1])
+                sections.setdefault(name, [])
+                continue
+        if name:
+            sections[name].append(line)
+    return {name: "\n".join(lines).strip() for name, lines in sections.items() if any(line.strip() for line in lines)}
+
+
+def category(title, pull=None):
+    names = set()
+    for label in (pull or {}).get("labels") or []:
+        name = re.sub(r"^(?:type|kind)[\s:/-]+", "", label["name"].lower())
+        names.add(name)
+    if names & {"bug", "fix", "bugfix", "regression", "stability"}:
+        return "Fixes"
+    if names & {"feature", "new feature", "new features"}:
+        return "New features"
+    if names & {"enhancement", "change", "performance", "ui", "ux"}:
+        return "Changes"
+    if re.match(r"^(?:fix|correct|repair|resolve|prevent)\b", title, re.I):
+        return "Fixes"
+    if re.match(r"^(?:feat|add|introduce|implement|enable|support)\b", title, re.I):
+        return "New features"
+    return "Changes"
+
+
+def nest_headings(body):
+    return "\n".join("#### " + heading[2] if heading and len(heading[1]) < 4 else line
+                     for line, heading in markdown_lines(body))
 
 
 def git(*args):
@@ -41,11 +100,9 @@ def describe_commits(commit, repository_url):
 def notes(commit, previous, repository, repository_url, release_pr=None):
     revision = f"{previous}..{commit}" if previous else commit
     history = git("log", "--first-parent", "--reverse", "--format=%H%x1f%s", revision)
-    yield "## Changes in this release"
     if previous:
         yield f"[Compare with {previous}]({repository_url}/compare/{previous}...{commit})"
-    if not history:
-        yield "There are no source changes since the previous release."
+    entries = {name: [] for name in SECTIONS}
     emitted = set()
     for entry in history.splitlines():
         sha, subject = entry.split("\x1f", 1)
@@ -57,14 +114,21 @@ def notes(commit, previous, repository, repository_url, release_pr=None):
             emitted.add(number)
             pull = pull_request(repository, number)
             title = (pull or {}).get("title") or subject
-            yield f"### {title}\n\n[PR #{number}]({repository_url}/pull/{number})"
+            heading = f"### {title}\n\n[PR #{number}]({repository_url}/pull/{number})"
             body = ((pull or {}).get("body") or "").strip()
-            if body:
-                yield body
-            if len(body.splitlines()) < 2:
-                yield "\n".join(describe_commits(sha, repository_url))
+            changes = explicit_changes(body)
+            if not changes:
+                if len(body.splitlines()) < 2:
+                    body = "\n\n".join(filter(None, [body, "\n".join(describe_commits(sha, repository_url))]))
+                changes = {category(title, pull): body}
+            for section, detail in changes.items():
+                entries[section].append(heading + "\n\n" + nest_headings(detail))
         else:
-            yield "\n".join(describe_commits(sha, repository_url))
+            entries[category(subject)].append(nest_headings("\n".join(describe_commits(sha, repository_url))))
+
+    for section, details in entries.items():
+        yield f"## {section}"
+        yield from details or ["No entries in this release."]
 
 
 if __name__ == "__main__":

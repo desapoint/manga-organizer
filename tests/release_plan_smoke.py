@@ -59,14 +59,14 @@ def verify(repo):
     for subject, body in (
         ("Add scan queue (#95)", "Keep the reviewed files in the queued request."),
         ("Add update review (#96)", "Display the changelog before installing."),
-        ("Handle stale selections", "Leave an item pending when its content ID has changed."),
+        ("Fix stale selections", "Leave an item pending when its content ID has changed."),
     ):
         git(repo, "-c", "user.name=Release Test", "-c", "user.email=test@example.invalid",
             "commit", "--allow-empty", "-qm", subject, "-m", body)
     gh.write_text(r"""#!/bin/sh
 case "$2" in
-  */95) printf '%s\n' '{"title":"Queue scan actions","body":"## Grouping\n\nApply the reviewed files after scanning."}' ;;
-  */96) printf '%s\n' '{"title":"Review releases","body":"Show release details."}' ;;
+  */95) printf '%s\n' '{"title":"Queue scan actions","body":"## New features\n\nApply the reviewed files after scanning.\n\n### Queue details\n\nKeep the original selection.\n\n## Fixes\n\nKeep replacements out of the action.\n\n## Validation\n\nTest report."}' ;;
+  */96) printf '%s\n' '{"title":"Add release review","body":"Show release details.","labels":[{"name":"enhancement"}]}' ;;
 esac
 """)
     changelog = subprocess.check_output([
@@ -77,6 +77,13 @@ esac
     assert "Display the changelog before installing." in changelog
     assert "Leave an item pending when its content ID has changed." in changelog
     assert changelog.index("PR #95") < changelog.index("PR #96")
+    assert [line for line in changelog.splitlines() if line.startswith("## ")] == ["## New features", "## Changes", "## Fixes"]
+    new, remainder = changelog.split("## Changes", 1)
+    changed, fixed = remainder.split("## Fixes", 1)
+    assert "Keep the original selection." in new
+    assert "Display the changelog before installing." in changed
+    assert "Keep replacements out of the action." in fixed
+    assert "Test report." not in changelog
     assert "Release fixture" not in changelog
 
 
