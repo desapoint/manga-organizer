@@ -12,7 +12,7 @@ import type { ProfileConfiguration, ReaderPreferences, ReaderProfileChoice, Read
 import { ReaderReleaseMenu } from './ReaderReleaseMenu';
 import { EditReleaseTags } from './ReleaseTagsEditor';
 import { ReaderPagination } from './ReaderPagination';
-import { ReaderFinishTile } from './ReaderFinishTile';
+import { ReaderFinishFrame, ReaderFinishTile } from './ReaderFinishTile';
 import type { ReaderEnding } from './ReaderFinishTile';
 import { SeriesMetadataDialog } from './SeriesInfo';
 import { Select } from './Select';
@@ -97,7 +97,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const [first, last] = pageRange(page, book?.pageCount ?? 1, paged ? layout : 'single');
   const view = book ? paged ? atEnding ? 'ending' : `${first}:${last}` : mode : null;
   const pageStatus = settled && settled.view === view ? settled.readable ? 'ready' : 'error' : 'loading';
-  const { viewport, canvas, zoom, changeZoom, resetZoom, mouseDrag, suppressClick } = useReaderGestures(view, mode === 'horizontal', direction === 'rtl');
+  const { viewport, canvas, zoom, changeZoom, resetZoom, mouseDrag, suppressClick } = useReaderGestures(view, mode === 'horizontal', direction === 'rtl', !atEnding);
   const previousPage = useRef<{ page: number; view: string } | null>(null);
   const [bookError, setBookError] = useState('');
   const [progress, setProgress] = useState<Progress>({ pageIndex: 0, revision: 0, completed: false });
@@ -503,7 +503,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
             else if (paged && zoneWidth > 0 && position >= 1 - zoneWidth / 100) move(forwardOnLeft ? -1 : 1);
             else if (!showControls && (!paged || zoom === 100 && fit === 'page') && pageStatus !== 'error') toggleControls();
           }}>
-          {paged ? atEnding ? <div className="grid min-h-full place-items-center p-4">{finishTile}</div> :
+          {paged ? atEnding ? <ReaderFinishFrame className="h-full">{finishTile}</ReaderFinishFrame> :
             <ReaderCanvas viewport={viewport} canvas={canvas} url={url} first={first} last={last} count={book.pageCount} direction={direction}
             fit={fit} zoom={zoom} onSettled={readable => {
               setSettled({ view, readable });
