@@ -17,7 +17,7 @@ import { CollectionForm, SeriesCollectionMembership, useTagNames } from './Colle
 import { DeleteSelectionAction, DeleteSelectionDialog } from './DeleteSelection';
 import { FileAssociationEditor } from './FileAssociationEditor';
 import { FileMove } from './FileOperations';
-import { IntakeGroupingDialog } from './IntakeGrouping';
+import { IntakeChanges, IntakeGroupingDialog } from './IntakeGrouping';
 import { hasIntakeSuggestion, IntakeCoverActions, IntakeSeriesMatch, LinkIntakeMatches } from './IntakeSeriesMatch';
 import { useToast } from './Toast';
 import { usePageOffset, usePageSize } from './PageSize';
@@ -263,25 +263,27 @@ function FileAssociationAction({ file, rootId, onSignedOut, onChange, intake }: 
 function SplitIntakeFile({ rootId, file, onSignedOut, onChange }: {
   rootId: string; file: CatalogEntry; onSignedOut: () => void; onChange: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [reviewed, setReviewed] = useState<CatalogEntry>();
   const [busy, setBusy] = useState(false);
   const notify = useToast();
 
   async function split() {
+    if (!reviewed) return;
     setBusy(true);
     try {
-      const response = await fetch(`${ROOTS_URL}/${rootId}/series/${file.seriesKey}/split-file`, {
+      const response = await fetch(`${ROOTS_URL}/${rootId}/series/${reviewed.seriesKey}/split-file`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
-        body: JSON.stringify({ fileId: file.id, contentId: file.contentId }),
+        body: JSON.stringify({ fileId: reviewed.id, contentId: reviewed.contentId }),
       });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {
         const problem = await response.json().catch(() => null) as { message?: string } | null;
         throw new Error(problem?.message ?? 'Could not split this file.');
       }
-      setOpen(false);
-      notify('success', 'File split into a separate group.');
+      setReviewed(undefined);
+      if (response.status === 202) notify('info', 'Split queued · 1 file.');
+      else notify('success', 'File split into a separate group.');
       onChange();
     } catch (reason) {
       notify('error', reason instanceof Error ? reason.message : 'Could not split this file.');
@@ -292,10 +294,10 @@ function SplitIntakeFile({ rootId, file, onSignedOut, onChange }: {
 
   return <>
     <Button variant="ghost" icon={Split} size="icon" title="Split from this series" aria-label="Split from this series"
-      onClick={() => setOpen(true)} />
-    {open && <Modal title="Split file from series" onClose={() => { if (!busy) setOpen(false); }}>
+      onClick={() => setReviewed(file)} />
+    {reviewed && <Modal title="Split file from series" onClose={() => { if (!busy) setReviewed(undefined); }}>
       <div className="grid gap-3">
-        <p className="m-0 text-sm wrap-anywhere"><code>{file.relativePath}</code></p>
+        <p className="m-0 text-sm wrap-anywhere"><code>{reviewed.relativePath}</code></p>
         <p className="m-0 text-sm text-muted">Review this file as a separate group in Import. The file stays at its current path.</p>
         <ModalFooter>
           <Button variant="secondary" icon={Split} disabled={busy} onClick={() => void split()}>Split file</Button>
@@ -1146,6 +1148,7 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
         <SectionHeader id="inventory-heading" title="Import series" />
         <ActionLink variant="secondary" icon={ArrowLeft} href="/intake">All Import series</ActionLink>
       </div>
+      <IntakeChanges key={inventory.rootId} {...catalog} />
       <GroupedInventory key={inventory.rootId} {...catalog} scanComplete={scanComplete} onInspect={onInspect} catalogView="all" focusSeriesKey={focusSeriesKey}
         coverVersion={coverVersion} coverGrid={false} search="" sort="title" filters={defaultCatalogFilters} />
       {intakeDetails}
@@ -1190,6 +1193,7 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
         <CollectionForm preset={{ search: query, coverOnly: filters.coverOnly, includeTags: filters.includeTags, excludeTags: filters.excludeTags }} tags={tags} onSignedOut={inventory.onSignedOut}
           onCancel={() => setSaveFilters(false)} onSaved={collection => { setSaveFilters(false); notify('success', `Created collection “${collection.name}”.`); }} />
       </Modal>}
+      {intake && <IntakeChanges key={inventory.rootId} {...catalog} />}
       {view === 'files' ? <FileInventory key={JSON.stringify([catalogView, query, fileOrder, reading, intake ? null : filters])} {...catalog} onInspect={onInspect}
         management={intake ? catalog : undefined} search={query} catalogView={catalogView} sort={fileOrder} filters={intake ? undefined : filters}
         reading={reading} onCoverageChanged={intake ? undefined : catalog.onDataChanged} /> :

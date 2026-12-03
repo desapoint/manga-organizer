@@ -388,12 +388,16 @@ internal sealed partial class LibraryStore
         command.CommandText = "SELECT file_count FROM library_root WHERE id = $id;";
         var previousCount = (long)command.ExecuteScalar()!;
         var published = count != 0 || previousCount == 0;
+        var intakeReviews = false;
         if (!published)
         {
             command.CommandText = "UPDATE library_root SET state = 'emptyReview' WHERE id = $id;";
         }
         else
         {
+            command.CommandText = "SELECT EXISTS(SELECT 1 FROM intake_review_queue WHERE root_id = $id AND state = 'queued');";
+            intakeReviews = (long)command.ExecuteScalar()! != 0;
+            if (intakeReviews) StageIntakeReviewRenames(command);
             QueueArrivingSeries(command);
             StageRenamedReviews(command);
             command.CommandText = """
@@ -487,6 +491,7 @@ internal sealed partial class LibraryStore
             command.Parameters.AddWithValue("$skipped", skippedLinks);
             command.Parameters.AddWithValue("$scan", JsonSerializer.Serialize(scan.Snapshot() with { Phase = "complete" }));
             command.ExecuteNonQuery();
+            if (intakeReviews) CompleteIntakeReviews(database, transaction, rootId, cancellationToken);
             RecordLibraryAdditions(command, "f.root_id = $id");
             RecordChapterIdentities(database, command, "SELECT DISTINCT work_key FROM chapter_location_work WHERE root_id = $id");
         }

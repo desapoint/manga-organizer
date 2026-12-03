@@ -41,8 +41,8 @@ internal static class MetadataEndpoints
         {
             if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) ||
                 !IsContentId(change.FileId) || !IsContentId(change.ContentId)) return Results.BadRequest();
-            var error = store.SplitIntakeFile(root, seriesKey.ToLowerInvariant(), change.FileId!.ToLowerInvariant(), change.ContentId!.ToLowerInvariant());
-            return error is null ? Results.NoContent() : Results.Conflict(new { message = error });
+            var result = store.SplitIntakeFile(root, seriesKey.ToLowerInvariant(), change.FileId!.ToLowerInvariant(), change.ContentId!.ToLowerInvariant());
+            return LibraryEndpoints.IntakeReviewResponse(result);
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
         series.MapGet("/metadata/search", async (Guid root, string seriesKey, string? title, LibraryStore store,
             MetadataAgent agent, CancellationToken cancellationToken) =>

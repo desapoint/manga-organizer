@@ -40,6 +40,7 @@ internal sealed partial class LibraryStore
         new("series_metadata_binding", "Series bindings for selected folders", SelectedRoot, "root_id, series_key"),
         new("library_series_cover", "Indexed series covers", SelectedRoot, "root_id, series_key"),
         new("library_scan_checkpoint", "Saved scan progress", SelectedRoot, "root_id"),
+        new("intake_review_queue", "Queued Import changes and their results", SelectedRoot, "root_id, id"),
         new("library_scan_metadata", "Scan lookup progress", SelectedRoot, "root_id, series_key"),
         new("import_file_split", "Import grouping decisions", "file_id IN (SELECT id FROM library_file WHERE " + SelectedRoot + ")", "file_id"),
         new("library_addition", "Library addition records",

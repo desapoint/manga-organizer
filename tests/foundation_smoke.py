@@ -214,6 +214,7 @@ def verify_web_setup(executable, fixture, media):
     with closing(sqlite3.connect(appdata / "organizer.sqlite")) as database:
         database.executescript("""
             DROP TABLE schema_migration;
+            DROP TABLE intake_review_queue;
             DROP TABLE volume_completion;
             DROP TABLE chapter_volume_link;
             DROP VIEW existing_chapter_labels;
@@ -1174,8 +1175,8 @@ def verify_scan_checkpoints(executable, fixture):
     def control(action, expected=202):
         owner.request(f"{route}/{action}", expected, method="POST", token=owner.csrf())
 
-    def verify_in_progress():
-        owner.request(route + "?full=true", 202, method="POST", token=owner.csrf())
+    def verify_in_progress(full=True):
+        owner.request(route + ("?full=true" if full else ""), 202, method="POST", token=owner.csrf())
         wait_for(lambda root: (root["scanProgress"] or {}).get("currentPath") == slow.name
                  and root["scanProgress"]["phase"] == "hashing")
 
@@ -1224,6 +1225,61 @@ def verify_scan_checkpoints(executable, fixture):
         files = owner.files(root_id)["items"]
         assert {file["relativePath"] for file in files} == {first.name, arrived.name}
         assert files[0]["sha256"] != digest
+
+        root_url = f"{LIBRARY_ROOTS}/{root_id}"
+        owner.request(root_url, 200, method="PUT", token=owner.csrf(), body={"path": str(primary), "kind": "both"})
+        split_first = primary / "Split trial Ch.1.pdf"
+        split_second = primary / "Split trial Ch.2.pdf"
+        replaced = primary / "Replaced trial Ch.1.pdf"
+        retained = primary / "Retained trial Ch.1.pdf"
+        for file in (split_first, split_second, replaced, retained):
+            file.write_bytes(file.name.encode())
+        owner.scan(root_id)
+        by_path = {item["relativePath"]: item for item in owner.files(root_id, "?view=all")["items"]}
+        retained_group = by_path[retained.name]["seriesKey"]
+        token = owner.csrf()
+
+        def group(title, *paths):
+            selection = [by_path[path.name] for path in paths]
+            data = {"title": title, "seriesKeys": [item["seriesKey"] for item in selection],
+                    "reviewFiles": [{"seriesKey": item["seriesKey"], "fileId": item["id"], "contentId": item["contentId"]}
+                                    for item in selection]}
+            return json.loads(owner.request(root_url + "/group-series", 202, method="POST", token=token, body=data))["id"]
+
+        with slow.open("wb") as stream:
+            stream.truncate(1024 ** 3)
+        verify_in_progress(full=False)
+        control("pause")
+        wait_for(lambda root: root["state"] == "paused")
+        queued_group = group("Reviewed group", first, arrived)
+        assert group("Reviewed group", first, arrived) == queued_group
+        split = by_path[split_first.name]
+        queued_split = json.loads(owner.request(root_url + f"/series/{split['seriesKey']}/split-file",
+            202, method="POST", token=token, body={"fileId": split["id"], "contentId": split["contentId"]}))["id"]
+        conflicted = group("Changed selection", replaced, retained)
+        cancelled = group("Cancelled selection", replaced, retained)
+        changes = root_url + "/intake-changes"
+        owner.request(changes + f"/{cancelled}?state=queued", 204, method="DELETE", token=token)
+        assert {item["id"]: item["state"] for item in json.loads(owner.request(changes, 200))} == {
+            queued_group: "queued", queued_split: "queued", conflicted: "queued"}
+        control("stop")
+        slow.unlink()
+        renamed = arrived.with_name("Renamed discovery.pdf")
+        arrived.rename(renamed)
+        newcomer = primary / "A Cabin Ch.2.pdf"
+        newcomer.write_bytes(b"new chapter in a selected source")
+        replaced.write_bytes(b"replacement file")
+        owner.scan(root_id, full=True)
+        outcomes = {item["id"]: item for item in json.loads(owner.request(changes, 200))}
+        assert set(outcomes) == {queued_group, queued_split, conflicted}, outcomes
+        assert outcomes[queued_group]["state"] == outcomes[queued_split]["state"] == "complete", outcomes
+        assert outcomes[conflicted]["state"] == "review" and replaced.name in outcomes[conflicted]["problem"], outcomes
+        owner.request(changes + f"/{queued_group}?state=queued", 409, method="DELETE", token=token)
+        by_path = {item["relativePath"]: item for item in owner.files(root_id, "?view=all")["items"]}
+        assert by_path[first.name]["seriesKey"] == by_path[renamed.name]["seriesKey"] != by_path[newcomer.name]["seriesKey"]
+        assert by_path[split_first.name]["seriesKey"] != by_path[split_second.name]["seriesKey"]
+        assert by_path[retained.name]["seriesKey"] == retained_group
+        assert by_path[replaced.name]["seriesKey"] != by_path[retained.name]["seriesKey"]
 
 
 def verify_series_metadata(owner, root_id, path):
