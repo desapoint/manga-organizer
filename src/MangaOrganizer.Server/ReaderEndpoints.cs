@@ -44,6 +44,7 @@ internal static class ReaderEndpoints
             {
                 book.Title,
                 PageCount = book.Pages.Count,
+                PageSizes = book.Pages.Select(page => new { page.Width, page.Height }),
                 Progress = store.ReadProgress(owner, content),
                 Series = store.ReadReaderSeries(book.Source, content),
                 Preferences = store.ReadReaderPreferences(owner, book.Source),
@@ -113,7 +114,8 @@ internal static class ReaderEndpoints
             if (!TryOwner(context, out var owner)) return Results.Unauthorized();
             if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
             if (!TryContentId(contentId, out var content)) return Results.NotFound();
-            if (change.UpdateId == Guid.Empty || change.BaseRevision < 0 || change.PageIndex < 0) return Results.BadRequest();
+            if (change.UpdateId == Guid.Empty || change.BaseRevision < 0 || change.PageIndex < 0 || change.ScrollOffset is < 0 or > 1000)
+                return Results.BadRequest();
             if (books.Open(content, cancellationToken) is not { } book) return Unavailable();
             if (change.PageIndex >= book.Pages.Count) return Results.BadRequest();
             if (books.Page(content, book.Pages[change.PageIndex], cancellationToken) is null) return Unavailable();

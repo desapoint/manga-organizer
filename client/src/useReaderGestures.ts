@@ -14,7 +14,7 @@ function axisAnchor(pointer: number | undefined, viewportStart: number, viewport
   };
 }
 
-export function useReaderGestures(view: string | null) {
+export function useReaderGestures(view: string | null, horizontalScroll: boolean, rtl: boolean) {
   const viewport = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(100);
@@ -83,10 +83,15 @@ export function useReaderGestures(view: string | null) {
     }
 
     function wheel(event: WheelEvent) {
-      if (!event.ctrlKey || !event.deltaY) return;
-      event.preventDefault();
+      if (!event.deltaY) return;
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? port!.clientHeight : 1;
-      queueZoom(-event.deltaY * unit * 0.002, { x: event.clientX, y: event.clientY });
+      if (event.ctrlKey) {
+        event.preventDefault();
+        queueZoom(-event.deltaY * unit * 0.002, { x: event.clientX, y: event.clientY });
+      } else if (horizontalScroll && !event.deltaX && !event.shiftKey && port!.scrollHeight <= port!.clientHeight) {
+        event.preventDefault();
+        port!.scrollLeft += (rtl ? -1 : 1) * event.deltaY * unit;
+      }
     }
 
     function pinch(event: TouchEvent) {
@@ -122,7 +127,7 @@ export function useReaderGestures(view: string | null) {
       port.removeEventListener('touchend', pinch);
       port.removeEventListener('touchcancel', pinch);
     };
-  }, [changeZoom, view]);
+  }, [changeZoom, view, horizontalScroll, rtl]);
 
   function onPointerDown(event: PointerEvent<HTMLDivElement>) {
     if (event.isPrimary) suppressClick.current = false;

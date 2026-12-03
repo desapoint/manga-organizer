@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace MangaOrganizer.Server;
 
@@ -9,8 +10,9 @@ internal sealed record ReaderSeries(string? Title, string? ReleaseTitle, string?
 internal sealed record ReaderReleaseChoice(string ContentId, string FileId, string RelativePath, string Format, int? PageCount,
     bool HasCover, string? CoverSeriesKey, ReleaseTags Tags);
 internal sealed record ReaderReleases(Guid RootId, string SeriesKey, string? Volume, string? Chapter, IReadOnlyList<ReaderReleaseChoice> Items);
-internal sealed record ReadingProgress(int PageIndex, int Revision, bool Completed);
-internal sealed record ReadingChange(Guid UpdateId, int BaseRevision, int PageIndex, bool? Completed);
+internal sealed record ReadingProgress(int PageIndex, int Revision, bool Completed,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ScrollOffset = null);
+internal sealed record ReadingChange(Guid UpdateId, int BaseRevision, int PageIndex, bool? Completed, int? ScrollOffset);
 internal sealed record ReadingResult(ReadingProgress Progress, bool Conflict);
 internal sealed record ResumeReading(string ContentId, string Title, Guid RootId, string SeriesKey, bool HasCover,
     DateTimeOffset? LastScannedAt, int PageIndex, int PageCount);
@@ -165,16 +167,19 @@ internal sealed partial class LibraryStore
         if (change.BaseRevision != progress.Revision) return new(progress, true);
         if (change.PageIndex == 0 && progress.PageIndex == 0 && change.Completed is null) return new(progress, false);
 
-        var next = new ReadingProgress(change.PageIndex, checked(progress.Revision + 1), change.Completed ?? progress.Completed);
+        var scrollOffset = change.ScrollOffset ?? (change.PageIndex == progress.PageIndex ? progress.ScrollOffset : null);
+        var next = new ReadingProgress(change.PageIndex, checked(progress.Revision + 1), change.Completed ?? progress.Completed, scrollOffset);
         command.Parameters.AddWithValue("$position", next.PageIndex);
         command.Parameters.AddWithValue("$pageCount", pageCount);
         command.Parameters.AddWithValue("$revision", next.Revision);
         command.Parameters.AddWithValue("$complete", next.Completed);
+        command.Parameters.AddWithValue("$offset", (object?)next.ScrollOffset ?? DBNull.Value);
         command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow);
         command.CommandText = """
-            INSERT INTO reading_progress VALUES ($owner, $content, $position, $pageCount, $revision, $complete, $now)
+            INSERT INTO reading_progress(owner_id, content_id, page_index, page_count, revision, completed, updated_at, scroll_offset)
+            VALUES ($owner, $content, $position, $pageCount, $revision, $complete, $now, $offset)
             ON CONFLICT(owner_id, content_id) DO UPDATE SET page_index = excluded.page_index, page_count = excluded.page_count,
-                revision = excluded.revision, completed = excluded.completed, updated_at = excluded.updated_at;
+                revision = excluded.revision, completed = excluded.completed, updated_at = excluded.updated_at, scroll_offset = excluded.scroll_offset;
             INSERT INTO reading_progress_event VALUES ($owner, $content, $update, $revision);
             """;
         command.ExecuteNonQuery();
@@ -217,8 +222,8 @@ internal sealed partial class LibraryStore
 
     private static ReadingProgress ReadProgress(SqliteCommand command)
     {
-        command.CommandText = "SELECT page_index, revision, completed FROM reading_progress WHERE owner_id = $owner AND content_id = $content;";
+        command.CommandText = "SELECT page_index, revision, completed, scroll_offset FROM reading_progress WHERE owner_id = $owner AND content_id = $content;";
         using var rows = command.ExecuteReader();
-        return rows.Read() ? new(rows.GetInt32(0), rows.GetInt32(1), rows.GetBoolean(2)) : new(0, 0, false);
+        return rows.Read() ? new(rows.GetInt32(0), rows.GetInt32(1), rows.GetBoolean(2), ReadInt(rows, 3)) : new(0, 0, false);
     }
 }

@@ -1650,6 +1650,7 @@ def verify_reader(owner, peer, root_id, path):
     Browser(owner.url).request(f"{book_url}/pages/0", 401)
     book = json.loads(owner.request(book_url, 200))
     assert book["pageCount"] == 2 and book["progress"]["revision"] == 0
+    assert len(book["pageSizes"]) == 2 and all(page["width"] > 0 and page["height"] > 0 for page in book["pageSizes"])
     assert book["preferences"] == {"defaults": None, "series": None}
     assert owner.request(f"{book_url}/pages/0", 200) == synthetic_png(32, 160, 122)
     assert owner.request(f"{book_url}/pages/1", 200) == synthetic_png(221, 42, 70, 26, 39)
@@ -1659,11 +1660,16 @@ def verify_reader(owner, peer, root_id, path):
     assert json.loads(owner.request("/api/reader/recent", 200)) == []
 
     defaults_url = "/api/reader/preferences"
-    defaults = {"direction": "ltr", "layout": "spread", "fit": "page", "zoom": 125, "zoneWidth": 15}
-    override = {**defaults, "direction": "rtl", "fit": "width", "zoneWidth": 0}
+    legacy = {"direction": "ltr", "layout": "spread", "fit": "page", "zoom": 125, "zoneWidth": 15}
+    defaults = {**legacy, "mode": "vertical", "readingWidth": 720}
+    override = {**defaults, "direction": "rtl", "fit": "width", "zoneWidth": 0, "mode": "horizontal"}
     Browser(owner.url).request(defaults_url, 401)
     owner.request(defaults_url, 400, method="PUT", body=defaults)
     owner.request(defaults_url, 400, method="PUT", token=owner.csrf(), body={**defaults, "zoom": 301})
+    owner.request(defaults_url, 400, method="PUT", token=owner.csrf(), body={**defaults, "mode": "other"})
+    owner.request(defaults_url, 400, method="PUT", token=owner.csrf(), body={**defaults, "readingWidth": 319})
+    owner.request(defaults_url, 204, method="PUT", token=owner.csrf(), body=legacy)
+    assert json.loads(peer.request(defaults_url, 200))["defaults"] == {**legacy, "mode": "paged", "readingWidth": 800}
     owner.request(defaults_url, 204, method="PUT", token=owner.csrf(), body=defaults)
     assert json.loads(peer.request(defaults_url, 200))["defaults"] == defaults
     preferences_url = f"{book_url}/preferences?" + urlencode({"file": archive["id"]})
@@ -1702,10 +1708,11 @@ def verify_reader(owner, peer, root_id, path):
     assert chapter_book["series"]["releaseTitle"] == "Opening chapter" and chapter_book["series"]["metadata"]["title"] == "Éclipse"
     owner.request(f"{details}/coverage", 204, method="PUT", token=owner.csrf(),
                   body={"contentId": identity, "volume": "1", "chapters": ["1", "2"]})
-    first_update = {"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 1}
+    first_update = {"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 1, "scrollOffset": 340}
     owner.request(f"{book_url}/progress", 400, method="PUT", body=first_update)
+    owner.request(f"{book_url}/progress", 400, method="PUT", token=owner.csrf(), body={**first_update, "scrollOffset": 1001})
     result = json.loads(owner.request(f"{book_url}/progress", 200, method="PUT", token=owner.csrf(), body=first_update))
-    assert result == {"pageIndex": 1, "revision": 1, "completed": False}
+    assert result == {"pageIndex": 1, "revision": 1, "completed": False, "scrollOffset": 340}
     assert json.loads(peer.request(book_url, 200))["progress"] == result
     series_reading = json.loads(peer.request(f"{details}/details", 200))["reading"]
     assert series_reading["contentId"] == identity and (series_reading["pageIndex"], series_reading["pageCount"]) == (1, 2)

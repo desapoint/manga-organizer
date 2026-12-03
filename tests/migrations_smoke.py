@@ -52,6 +52,7 @@ def drop_admission_and_chapter_schema(database):
         ALTER TABLE library_content DROP COLUMN archive_page_count;
         DROP TABLE volume_completion;
         DROP TABLE reader_preference;
+        ALTER TABLE reading_progress DROP COLUMN scroll_offset;
         DROP TABLE chapter_volume_link;
         DROP VIEW existing_chapter_labels;
         DROP VIEW canonical_legacy_coverage;
