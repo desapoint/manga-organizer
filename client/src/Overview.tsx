@@ -1,7 +1,7 @@
 import { ArrowUpRight, BookOpen, ChevronDown, ChevronUp, FolderCog, Library } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { ReactNode } from 'react';
-import { seriesHref } from './library';
+import { seriesHref, seriesReaderHref } from './library';
 import type { LibraryRoot } from './library';
 import { SeriesCoverPreview } from './SeriesCover';
 import { ActionLink, Button, ProgressBar, ScanBadge, SectionHeader } from './ui';
@@ -80,7 +80,8 @@ export function Overview({ roots, onSignedOut }: { roots: LibraryRoot[]; onSigne
             <span>Page {read.pageIndex + 1} of {read.pageCount}</span>
             <ProgressBar aria-label="Reading position" value={read.pageIndex + 1} max={read.pageCount} />
           </div>
-          <ActionLink size="compact" className="justify-self-start" icon={BookOpen} href={`#read/${read.contentId}`}>Resume reading</ActionLink>
+          <ActionLink size="compact" className="justify-self-start" icon={BookOpen}
+            href={seriesReaderHref(read.contentId, read.rootId, read.seriesKey)}>Resume reading</ActionLink>
         </OverviewCard>)}
       </OverviewShelf>}
       {recentlyAdded.length > 0 && <OverviewShelf title="Recently added">

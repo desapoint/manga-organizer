@@ -8,6 +8,7 @@ namespace MangaOrganizer.Server;
 internal static class ReaderEndpoints
 {
     internal sealed record SeriesPreferenceChange([property: JsonRequired] ReaderSettings? Settings);
+    internal sealed record SeriesProfileChange(string? Profile, ReaderSettings? Settings = null);
 
     public static void MapReader(this RouteGroupBuilder api)
     {
@@ -33,12 +34,27 @@ internal static class ReaderEndpoints
             return Results.NoContent();
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
 
-        reader.MapGet("/{contentId}", (string contentId, string? file, Guid? root, string? series, HttpContext context, LibraryStore store, BookReader books,
-            CancellationToken cancellationToken) =>
+        reader.MapGet("/profiles", (HttpContext context, LibraryStore store) => TryOwner(context, out var owner)
+            ? Results.Ok(store.ReadReaderProfiles(owner)) : Results.Unauthorized());
+
+        reader.MapPut("/profiles/{profile}", async (string profile, SeriesPreferenceChange change, HttpContext context,
+            IAntiforgery antiforgery, LibraryStore store) =>
+        {
+            if (!TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !ReaderProfiles.IsNamed(profile)
+                || change.Settings is { } settings && !settings.IsValid()) return Results.BadRequest();
+            store.SaveNamedReaderProfile(owner, profile, change.Settings);
+            return Results.NoContent();
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
+
+        reader.MapGet("/{contentId}", (string contentId, string? file, Guid? root, string? series, bool? preview, HttpContext context,
+            LibraryStore store, BookReader books, ReaderProfileDetector detector, CancellationToken cancellationToken) =>
         {
             if (!TryOwner(context, out var owner)) return Results.Unauthorized();
             if (!TryContentId(contentId, out var content)) return Results.NotFound();
             if (books.Open(content, cancellationToken, file, root, series) is not { } book) return Unavailable();
+            var workKey = preview == true ? null : store.PublishedReaderDetectionKey(book.Source);
+            if (workKey is not null) detector.Check(workKey, cancellationToken);
 
             return Results.Ok(new
             {
@@ -48,6 +64,7 @@ internal static class ReaderEndpoints
                 Progress = store.ReadProgress(owner, content),
                 Series = store.ReadReaderSeries(book.Source, content),
                 Preferences = store.ReadReaderPreferences(owner, book.Source),
+                CanSaveProfile = workKey is not null,
                 File = new
                 {
                     Id = book.Source.FileId,
@@ -137,6 +154,29 @@ internal static class ReaderEndpoints
 
             var result = store.SaveProgress(owner, content, change, book.Pages.Count);
             return result.Conflict ? Results.Conflict(result.Progress) : Results.Ok(result.Progress);
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
+    }
+
+    public static void MapSeriesReaderProfiles(this RouteGroupBuilder library)
+    {
+        var series = library.MapGroup("/{root:guid}/series/{seriesKey}/reader-profile");
+        series.MapGet("", (Guid root, string seriesKey, LibraryStore store, HttpContext context) =>
+        {
+            if (!TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!LibraryEndpoints.IsSeriesKey(seriesKey)) return Results.BadRequest();
+            return store.ReadSeriesReaderProfile(root, seriesKey.ToLowerInvariant(), owner) is { } profile
+                ? Results.Ok(profile) : Results.NotFound();
+        });
+        series.MapPut("", async (Guid root, string seriesKey, SeriesProfileChange change, LibraryStore store,
+            HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey)
+                || (change.Profile == "custom" ? change.Settings?.IsValid() != true :
+                    change.Settings is not null || change.Profile is not ("automatic" or "default") && !ReaderProfiles.IsNamed(change.Profile)))
+                return Results.BadRequest();
+            return store.SaveSeriesReaderProfile(root, seriesKey.ToLowerInvariant(), owner, change.Profile!, change.Settings) is { } preferences
+                ? Results.Ok(preferences) : Results.NotFound();
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
     }
 

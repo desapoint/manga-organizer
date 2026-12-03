@@ -1,4 +1,5 @@
 import { Check, ExternalLink, Eye, RefreshCw } from 'lucide-react';
+import { useToast } from './Toast';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { AniListCandidateReview } from './AniListCandidateReview';
@@ -76,8 +77,7 @@ function SeriesQueue({ roots, version, onSignedOut, onChanged }: ToolProps) {
 function SuggestionPage({ root, search, version, roots, onSignedOut, onChanged }: ToolProps & { root: string; search: string }) {
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState('');
-  const [refreshError, setRefreshError] = useState('');
+  const notify = useToast();
   const { page, error, offset, setOffset, retry } = useInventoryPage<QueueRow>(endpoint, `${version}:${revision}`,
     onSignedOut, root ? { root, search } : { search });
   const queued = !!page?.items.some(item => item.queued && !item.conflictingMetadata);
@@ -91,17 +91,15 @@ function SuggestionPage({ root, search, version, roots, onSignedOut, onChanged }
 
   async function refreshPage() {
     setBusy(true);
-    setRefreshError('');
-    setNotice('');
     try {
       const result = await post<{ queued: number }>(endpoint + '/refresh',
         { items: refreshable.map(({ rootId, seriesKey, queued }) => ({ rootId, seriesKey, alreadyQueued: queued })) }, onSignedOut);
       if (result) {
-        setNotice(result.queued === 0 ? 'This page is already up to date or queued.' : `Queued ${result.queued} series for lookup.`);
+        notify('info', result.queued === 0 ? 'This page is already up to date or queued.' : `Queued ${result.queued} series for lookup.`);
         reload();
       }
     } catch (reason) {
-      setRefreshError(reason instanceof Error ? reason.message : 'Could not queue this page.');
+      notify('error', reason instanceof Error ? reason.message : 'Could not queue this page.');
     } finally {
       setBusy(false);
     }
@@ -112,9 +110,7 @@ function SuggestionPage({ root, search, version, roots, onSignedOut, onChanged }
       <Button variant="secondary" icon={RefreshCw} disabled={busy || refreshable.length === 0} onClick={() => void refreshPage()}>
         Rescan this page
       </Button>
-      {notice && <span role="status" className="text-sm text-muted">{notice}</span>}
     </div>
-    {refreshError && <p role="alert" className="m-0 text-danger">{refreshError}</p>}
     {error && <div className="action-row"><span role="alert" className="text-danger">Could not load metadata suggestions.</span>
       <Button variant="secondary" onClick={retry}>Retry</Button></div>}
     {!page && !error && <p role="status">Loading metadata suggestions…</p>}

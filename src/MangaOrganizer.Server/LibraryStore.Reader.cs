@@ -203,6 +203,7 @@ internal sealed partial class LibraryStore
                 LEFT JOIN content_metadata cm ON cm.content_id = f.content_id LEFT JOIN series_metadata m ON m.id = cm.metadata_id
                 WHERE p.owner_id = $owner AND p.completed = 0 AND {{ReadingActivity("p")}}
                     AND f.extension IN ('cbz', 'zip', 'cbr', 'rar') AND r.state <> 'unavailable'
+                    {{SeriesVisibility(true)}}
             )
             SELECT read.content_id, read.title, read.root_id, read.series_key,
                 EXISTS(SELECT 1 FROM library_series_cover cover WHERE cover.root_id = read.root_id AND cover.series_key = read.series_key),

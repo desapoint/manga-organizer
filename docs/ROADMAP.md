@@ -51,10 +51,10 @@ The backlog defines dependencies, PR boundaries, tests and existing implementati
 
 ### Planned reader types
 
-- [ ] Detect and save a series' media type on first open using available metadata and reliable page-layout evidence. Load its **Webtoon**, **Western comics**, or **Manga** reader profile automatically. Use the **Default** profile when the evidence is inconclusive. Let the owner correct the detected type.
-- [ ] Make all four profiles configurable separately. Start the Webtoon profile in Vertical scroll and the Manga and Western comics profiles in Paged mode. A customized profile can choose its own viewer mode, direction, page layout, fit, initial reading width and page-turn zones. **Use defaults** keeps the initial mode selected for the media type and inherits the other settings from the Default profile. A saved series override takes precedence over its profile, and reader changes can still be tried for the current session.
+- [x] Detect a series’ reader profile when it enters Library. Backfill existing Library series and check pending detection on reader open. Use **Default** when the metadata and page evidence are inconclusive. Manual series choices take precedence.
+- [x] Configure Default, Manga, Webtoon and Western comics separately. Assign a profile from the series page. With **Use defaults**, the named profiles keep their built-in viewer mode and direction and inherit the other fields from Default. A saved series override takes precedence over its profile. Reader changes can still be tried for the current session.
 - [x] Add a **Viewer mode** dropdown with **Paged**, **Vertical scroll**, and **Horizontal scroll**. Paged mode offers single pages and two-page spreads. Vertical scroll stitches consecutive pages into one strip that can be scrolled up or down. Horizontal scroll stitches pages side by side in the selected reading direction. Both scrolling modes load nearby images as needed and resume at the saved reading position.
-- [x] Add a configurable maximum reading width for vertical scroll. The strip fits within narrow screens and can be narrowed to show more of a tall page at once.
+- [x] Add a configurable initial reading width for vertical scroll. The strip starts at 60% of the available reader width and can be adjusted to show more of a tall page at once.
 
 The Tools follow-up starts with playable volume actions and filtered file navigation, followed by the Duplicates and Versions modules, intake eligibility and per-folder target routing, and guarded maintenance actions. The confirmed Library admission and reset rules are documented separately. [Tools and intake](TOOLS-AND-INTAKE.md)
 

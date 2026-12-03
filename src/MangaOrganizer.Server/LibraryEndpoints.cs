@@ -17,6 +17,7 @@ internal static class LibraryEndpoints
         library.MapFileCoverage();
         library.MapIntakeNaming();
         library.MapSeriesCovers();
+        library.MapSeriesReaderProfiles();
         library.MapChapterEditions();
         api.MapCollections();
         var preferences = api.MapGroup("/library/preferences").RequireAuthorization();

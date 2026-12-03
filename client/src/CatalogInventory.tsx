@@ -1,7 +1,7 @@
 import {
   ArrowDown, ArrowDownAZ, ArrowDownWideNarrow, ArrowDownZA, ArrowLeft, ArrowUp, ArrowUpNarrowWide, BookOpen, ChevronLeft,
   ChevronRight, ChevronsLeft, ChevronsRight, Copy, Folders, Group, ImagePlus, Info, Library, ListMinus,
-  ListOrdered, ListPlus, ListTree, Pencil, RefreshCw, Search, Split, Trash2, X,
+  ListOrdered, ListPlus, ListTree, Pencil, RefreshCw, Search, Settings2, Split, Trash2, X,
 } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -33,6 +33,7 @@ import { AniListSearchAction, AniListSearchDialog, MetadataDescription, Metadata
 import { EditionCoverage, SeriesChapterList, SeriesVolumeList } from './EditionCoverage';
 import { CoverPreview, FileCoverPreview, SeriesCover, SeriesCoverDialog, SeriesCoverPreview } from './SeriesCover';
 import { SeriesCoverEditor } from './SeriesCoverEditor';
+import { SeriesReaderProfile } from './SeriesReaderProfile';
 import { ChooseSeriesCover, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
 import { duplicateCoverageHref, duplicateFoldersHref, duplicateToolsHref, formatSize, linkedSeriesAction, isReadableArchive, organizeToolsHref, pageCountLabel, ROOTS_URL,
@@ -738,7 +739,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
 }) {
   const [revision, setRevision] = useState(0);
   const [refreshingProgress, setRefreshingProgress] = useState(false);
-  const [dialog, setDialog] = useState<'info' | 'cover' | 'cover-editor' | 'metadata' | 'anilist' | 'chapter-mappings' | 'delete' | null>(null);
+  const [dialog, setDialog] = useState<'info' | 'cover' | 'cover-editor' | 'metadata' | 'anilist' | 'chapter-mappings' | 'reader-profile' | 'delete' | null>(null);
   const [selectedView, setView] = useState<SeriesView | null>(openFiles ? 'files' : null);
   const [volume, setVolume] = useState<string | null>(null);
   const catalog = { ...inventory, version: `${inventory.version}:${revision}` };
@@ -811,6 +812,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
               ...(metadata ? [{ label: 'Change cover', icon: ImagePlus, onSelect: () => setDialog('cover-editor') }] : []),
               { label: 'Edit metadata', icon: Pencil, onSelect: () => setDialog('metadata') },
               { label: 'Find on AniList', icon: Search, onSelect: () => setDialog('anilist') },
+              ...(published ? [{ label: 'Reader profile', icon: Settings2, onSelect: () => setDialog('reader-profile') }] : []),
               { label: 'Chapter mappings', icon: ListTree, onSelect: () => setDialog('chapter-mappings') },
               { label: 'Review duplicates in Tools', icon: Copy, href: duplicateCoverageHref({ rootId, seriesKey }) },
               { label: 'Compare folders in Tools', icon: Folders, href: duplicateFoldersHref({ rootId, seriesKey }) },
@@ -878,6 +880,7 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
       {dialog === 'metadata' && <MetadataDraftDialog {...editor} metadata={metadata} onClose={() => setDialog(null)} />}
       {dialog === 'anilist' && <AniListSearchDialog {...editor} onClose={() => setDialog(null)} />}
       {dialog === 'chapter-mappings' && <ChapterMappingDialog {...editor} version={version} onClose={() => setDialog(null)} />}
+      {dialog === 'reader-profile' && <SeriesReaderProfile seriesUrl={seriesUrl} onClose={() => setDialog(null)} onSignedOut={onSignedOut} />}
       {dialog === 'delete' && <DeleteSelectionDialog rootId={rootId} title="Delete series" onSignedOut={onSignedOut}
         selection={{ scope: published ? 'library-series' : 'import-series', ids: [seriesKey] }}
         onClose={() => setDialog(null)} onChanged={allRemoved => {

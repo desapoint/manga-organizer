@@ -1,9 +1,9 @@
-import { Check, CircleAlert, X } from 'lucide-react';
+import { Check, CircleAlert, Info, X } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { MouseEvent, ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
-type Kind = 'success' | 'error';
+type Kind = 'success' | 'info' | 'error';
 type ToastAction = { href: string; label: string };
 type Notice = { id: number; kind: Kind; message: string; action?: ToastAction | ToastAction[] };
 type Notify = (kind: Kind, message: string, action?: Notice['action']) => void;
@@ -27,7 +27,7 @@ function ToastItem({ notice, dismiss }: { notice: Notice; dismiss: (id: number) 
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const actionCount = Array.isArray(action) ? action.length : Number(Boolean(action));
-  const duration = actionCount > 1 ? 10000 : actionCount === 1 ? 8000 : kind === 'error' ? 5000 : 3000;
+  const duration = actionCount > 1 ? 10000 : actionCount === 1 ? 8000 : kind === 'error' ? 5000 : kind === 'info' ? 4000 : 3000;
   const remaining = useRef(duration);
   useEffect(() => {
     if (hovered || focused) return;
@@ -38,8 +38,9 @@ function ToastItem({ notice, dismiss }: { notice: Notice; dismiss: (id: number) 
       remaining.current = Math.max(0, deadline - performance.now());
     };
   }, [dismiss, focused, hovered, id]);
-  const Icon = kind === 'error' ? CircleAlert : Check;
-  const icon = <Icon aria-hidden="true" className={`size-4 shrink-0 ${kind === 'error' ? 'text-danger' : 'text-positive'}`} />;
+  const style = { success: [Check, 'text-positive'], info: [Info, 'text-accent-readable'], error: [CircleAlert, 'text-danger'] } as const;
+  const [Icon, color] = style[kind];
+  const icon = <Icon aria-hidden="true" className={`size-4 shrink-0 ${color}`} />;
   const status = kind === 'error' ? 'alert' : 'status';
   const single = action && !Array.isArray(action) ? action : null;
 
@@ -85,7 +86,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   const nextId = useRef(0);
   const notify = useCallback<Notify>((kind, message, action) => {
     const id = ++nextId.current;
-    setNotices(current => [...current.slice(-3), { id, kind, message, action }]);
+    setNotices(current => !action && current.some(notice => !notice.action && notice.kind === kind && notice.message === message)
+      ? current : [...current.slice(-3), { id, kind, message, action }]);
   }, []);
   const dismiss = useCallback((id: number) => setNotices(current => current.filter(notice => notice.id !== id)), []);
   const attach = useCallback((element: HTMLElement) => {

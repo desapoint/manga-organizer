@@ -1,4 +1,5 @@
 import { useEffect, useId, useState } from 'react';
+import { useToast } from './Toast';
 import type { FormEvent } from 'react';
 import { getCsrfToken } from './api';
 import { Button, ModalFooter } from './ui';
@@ -11,7 +12,7 @@ export function ChapterCoverage({ url, contentId, volumeHint, chapterHint, onSav
   const [start, setStart] = useState<{ volume: string; chapters: string; source?: string } | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const notify = useToast();
 
   useEffect(() => {
     const request = new AbortController();
@@ -36,8 +37,6 @@ export function ChapterCoverage({ url, contentId, volumeHint, chapterHint, onSav
     const volume = String(data.get('volume') ?? '').trim();
     const chapters = String(data.get('chapters') ?? '').split(/[,\n]/).map(value => value.trim()).filter(Boolean);
     setBusy(true);
-    setError('');
-    setSaved(false);
     try {
       const response = await fetch(url + (published ? '?published=true' : ''), { method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
         body: JSON.stringify({ contentId, volume, chapters, wholeVolume: volume.length > 0 && chapters.length === 0 }) });
@@ -46,10 +45,10 @@ export function ChapterCoverage({ url, contentId, volumeHint, chapterHint, onSav
         const failure = await response.json().catch(() => null) as { message?: string } | null;
         throw new Error(failure?.message ?? 'Could not save chapter coverage.');
       }
-      setSaved(true);
+      notify('success', 'Chapter coverage saved.');
       onSaved();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not save chapter coverage.');
+      notify('error', reason instanceof Error ? reason.message : 'Could not save chapter coverage.');
     } finally {
       setBusy(false);
     }
@@ -67,7 +66,6 @@ export function ChapterCoverage({ url, contentId, volumeHint, chapterHint, onSav
           <Button type="submit" form={formId} disabled={busy}>Save coverage</Button>
         </ModalFooter>
       </form>}
-      {saved && <p role="status" className="m-0 text-positive">Chapter coverage saved.</p>}
       {error && <p role="alert" className="m-0 text-danger">{error}</p>}
     </div>
   );

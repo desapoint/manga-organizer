@@ -1,4 +1,5 @@
 import { FolderCog } from 'lucide-react';
+import { useToast } from './Toast';
 import { useEffect, useState } from 'react';
 import { BatchOrganizer, IntakeTransfer } from './BatchOrganizer';
 import { FileInventory, useInventoryPage } from './CatalogInventory';
@@ -42,7 +43,7 @@ function OrganizeInventory({ source, seriesKey, folders, version, onSignedOut, o
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [revision, setRevision] = useState(0);
-  const [notice, setNotice] = useState('');
+  const notify = useToast();
   const rootId = source.id;
   const managedFolders = source.managed ? folders.filter(folder => folder.managed && (source.kind !== 'import' || folder.id === source.id)) : [];
   const destinations = managedFolders.filter(folder => folder.kind !== 'import');
@@ -55,7 +56,7 @@ function OrganizeInventory({ source, seriesKey, folders, version, onSignedOut, o
     intakeDestinations: source.kind === 'library' ? undefined : availableIntakeDestinations(source, folders),
     onDataChanged: () => setRevision(value => value + 1),
     onMoved: () => {
-      setNotice('File changes recorded in File operation history.');
+      notify('success', 'File changes recorded in File operation history.');
       onChanged();
     },
   };
@@ -81,7 +82,6 @@ function OrganizeInventory({ source, seriesKey, folders, version, onSignedOut, o
     </div>
     {source.kind !== 'library' && <IntakeTransfer source={source} folders={folders} version={currentVersion}
       onSignedOut={onSignedOut} onChanged={management.onMoved} seriesKey={seriesKey} />}
-    {notice && <p role="status" className="m-0 text-sm text-positive">{notice}</p>}
     {seriesKey && <EditionCoverage url={`${seriesUrl}/${seriesKey}`} version={currentVersion}
       onSignedOut={onSignedOut} onChange={management.onDataChanged} />}
     <FileInventory key={query} {...folder} search={query} seriesKey={seriesKey} management={management} />
