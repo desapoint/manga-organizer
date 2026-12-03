@@ -6,20 +6,26 @@ internal static class WebUi
 
     public static WebApplicationBuilder CreateBuilder(string[] args)
     {
-        var builder = WebApplication.CreateBuilder(new WebApplicationOptions
+        return WebApplication.CreateBuilder(new WebApplicationOptions
         {
             Args = args,
             WebRootPath = Path.Combine(AppContext.BaseDirectory, "wwwroot"),
         });
-        builder.Configuration["AllowedHosts"] ??= "localhost;127.0.0.1;[::1]";
+    }
 
-        if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]) &&
-            !builder.Configuration.GetSection("Kestrel:Endpoints").Exists())
+    internal static void ConfigureListener(WebApplicationBuilder builder, WindowsInstallation? installation, bool setupOnly = false)
+    {
+        var useDefaultListener = string.IsNullOrWhiteSpace(builder.Configuration["urls"]) &&
+            !builder.Configuration.GetSection("Kestrel:Endpoints").Exists();
+        if (builder.Configuration["AllowedHosts"] is null)
         {
-            builder.WebHost.UseUrls(DefaultUrl);
+            IEnumerable<string> hosts = ["localhost", "127.0.0.1", "[::1]"];
+            if (useDefaultListener && !setupOnly && installation?.Lan == true)
+                hosts = hosts.Concat(WindowsInstallation.LocalNetworkHosts());
+            builder.Configuration["AllowedHosts"] = string.Join(';', hosts.Distinct(StringComparer.OrdinalIgnoreCase));
         }
-
-        return builder;
+        if (useDefaultListener)
+            builder.WebHost.UseUrls(installation?.Listener(setupOnly) ?? DefaultUrl);
     }
 
     public static void UseWebUi(this WebApplication app)

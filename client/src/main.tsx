@@ -9,6 +9,7 @@ import { Workspace } from './Workspace';
 import { FirstRunSetup } from './FirstRunSetup';
 import type { SetupStatus } from './FirstRunSetup';
 import { ToastProvider } from './Toast';
+import { ContainerUpdateNotice } from './SoftwareUpdates';
 import { AuthLayout, Button, PageHeader } from './ui';
 import './styles.css';
 
@@ -113,6 +114,7 @@ function App() {
 
   if (typeof connection === 'object') {
     return <PageSizeProvider onSignedOut={returnToSignIn}>
+      <ContainerUpdateNotice />
       <Workspace location={location} serverId={connection.id} signingOut={busy} error={error}
         onSignOut={signOut} onSignedOut={returnToSignIn} appearance={appearance} onAppearanceChange={setAppearance} />
     </PageSizeProvider>;
