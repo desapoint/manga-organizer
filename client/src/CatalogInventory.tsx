@@ -263,24 +263,25 @@ function FileAssociationAction({ file, rootId, onSignedOut, onChange, intake }: 
 function SplitIntakeFile({ rootId, file, onSignedOut, onChange }: {
   rootId: string; file: CatalogEntry; onSignedOut: () => void; onChange: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [reviewed, setReviewed] = useState<CatalogEntry>();
   const [busy, setBusy] = useState(false);
   const notify = useToast();
 
   async function split() {
+    if (!reviewed) return;
     setBusy(true);
     try {
-      const response = await fetch(`${ROOTS_URL}/${rootId}/series/${file.seriesKey}/split-file`, {
+      const response = await fetch(`${ROOTS_URL}/${rootId}/series/${reviewed.seriesKey}/split-file`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
-        body: JSON.stringify({ fileId: file.id, contentId: file.contentId }),
+        body: JSON.stringify({ fileId: reviewed.id, contentId: reviewed.contentId }),
       });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {
         const problem = await response.json().catch(() => null) as { message?: string } | null;
         throw new Error(problem?.message ?? 'Could not split this file.');
       }
-      setOpen(false);
+      setReviewed(undefined);
       if (response.status === 202) notify('info', 'Split queued · 1 file.');
       else notify('success', 'File split into a separate group.');
       onChange();
@@ -293,10 +294,10 @@ function SplitIntakeFile({ rootId, file, onSignedOut, onChange }: {
 
   return <>
     <Button variant="ghost" icon={Split} size="icon" title="Split from this series" aria-label="Split from this series"
-      onClick={() => setOpen(true)} />
-    {open && <Modal title="Split file from series" onClose={() => { if (!busy) setOpen(false); }}>
+      onClick={() => setReviewed(file)} />
+    {reviewed && <Modal title="Split file from series" onClose={() => { if (!busy) setReviewed(undefined); }}>
       <div className="grid gap-3">
-        <p className="m-0 text-sm wrap-anywhere"><code>{file.relativePath}</code></p>
+        <p className="m-0 text-sm wrap-anywhere"><code>{reviewed.relativePath}</code></p>
         <p className="m-0 text-sm text-muted">Review this file as a separate group in Import. The file stays at its current path.</p>
         <ModalFooter>
           <Button variant="secondary" icon={Split} disabled={busy} onClick={() => void split()}>Split file</Button>
