@@ -1,6 +1,6 @@
 # Install Manga Organizer
 
-Each pull request merged into `main` produces a GitHub development prerelease. Download the assets for one primary server and verify the file hashes against `SHA256SUMS.txt`. Windows and Linux packages are self-contained. The Windows setup program is unsigned. [GitHub Releases](https://github.com/desapoint/manga-organizer/releases)
+Each pull request merged into `main` produces a timestamped GitHub development prerelease. Tags such as `v0.1.0-snapshot.20261203142000.94` encode the merge time in UTC and the PR number. A pushed stable version tag such as `v0.1.0` publishes a full release. Release notes include the merged PR, its description when available, the commit, installation guidance and GitHub's change summary. Windows and Linux packages are self-contained. The Windows setup program is unsigned. Verify manually downloaded assets against `SHA256SUMS.txt`. [GitHub Releases](https://github.com/desapoint/manga-organizer/releases)
 
 ## Database upgrades
 
@@ -17,7 +17,7 @@ When an existing database has pending migrations, startup and `--migrate` verify
 | Docker amd64 or ARM64 | `MangaOrganizer-docker-install.zip` and a release image in GitHub Container Registry. Offline archives are `MangaOrganizer-docker-amd64.tar.gz` and `MangaOrganizer-docker-arm64.tar.gz`. |
 | Unraid amd64 | `MangaOrganizer-unraid.xml` and the same Docker image |
 
-Android, Windows and Linux clients use the server's WebUI. For these development builds, access the WebUI on the server loopback or through a tunnel. Keep the server's database and session keys in private local appdata.
+Android, Windows and Linux clients use the server's WebUI. Use the Windows private-network option for devices on the same LAN, or a tunnel for deployments that bind to loopback. Keep the server's database and session keys in private local appdata.
 
 ## Windows x64
 
@@ -25,7 +25,9 @@ Run the setup program to install for your Windows user. Open **Manga Organizer**
 
 Choose and confirm an owner password of 12–256 characters. Use **Browse server** to choose an optional library folder, then finish setup and sign in. The server shows setup until an owner has been configured. On later launches it opens directly in server mode. The default data folder is `%LOCALAPPDATA%\MangaOrganizer`.
 
-The WebUI defaults to `http://127.0.0.1:8787`. To choose a different local port, start the executable with `--urls http://127.0.0.1:8788` or set `ASPNETCORE_URLS` in its launching environment.
+The installer defaults to `http://127.0.0.1:8787`. Choose **Private local network** and a TCP port during setup to connect from another device on the same subnet at `http://<server-LAN-IP>:<port>`. Windows asks for administrator approval to create a firewall rule scoped to that executable, port, private network profile and local subnet. Finish the first-run owner setup on the server itself. Later, use **Modify** under Windows Installed Apps or **Modify Manga Organizer** in Start to change the port or network access. The installer keeps the library database and media. Portable installs can still configure the listener through `--urls` or `ASPNETCORE_URLS`.
+
+In **Settings → Software updates**, select **Stable releases** or **Include prereleases** and check for a new version. On the Windows server PC, use its loopback URL to download and start a verified installer for an installed copy. The setup wizard handles the upgrade and offers to relaunch the server. A portable Windows or Linux release can download and apply its verified archive from Settings when the running account can write to its installation directory. The updater restarts the native server with its existing launch arguments and keeps a backup of the previous binaries.
 
 ## Linux x64 or ARM64
 
@@ -57,6 +59,8 @@ To install offline, run `docker load -i MangaOrganizer-docker-amd64.tar.gz` or u
 For an offline Unraid install, load `MangaOrganizer-docker-amd64.tar.gz` on the host and use the Compose bundle with its offline image reference where the Docker Compose plugin is installed. The Unraid template uses the registry image.
 
 ## Upgrades and catalog setup
+
+Container servers show an update notice when a new release is available. Copy the pinned image from **Settings → Software updates** into **Repository** when editing the container in Unraid, then apply the change. In Docker Compose, set `MANGA_ORGANIZER_IMAGE` to that image in `.env` and run `docker compose up -d`. Keep the same `/config` volume and media mounts. When migrations are pending, the new server verifies a database and key backup and applies the migrations before serving the WebUI.
 
 Stop the running server before replacing binaries or changing the image. Back up its data directory or config volume and retain it across reinstalls. Open **Library settings** to add, edit or remove library and import folders. The server saves changes in SQLite. Existing first-launch paths and `MANGA_ORGANIZER_LIBRARY_ROOTS__0`, `MANGA_ORGANIZER_LIBRARY_ROOTS__1` and later values are used when seeding the database configuration. For Docker, bind-mount each folder before selecting it in the WebUI.
 

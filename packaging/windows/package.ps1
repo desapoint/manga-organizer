@@ -29,12 +29,47 @@ $outputPath = (Resolve-Path -LiteralPath $OutputDir).Path
 & "$compilerDir\ISCC.exe" "/DReleaseVersion=$Version" "/DPayloadDir=$payloadPath" "/O$outputPath" "$PSScriptRoot\installer.iss"
 
 $installation = Join-Path $env:RUNNER_TEMP 'manga-organizer-installed'
-Run-Setup "$outputPath\MangaOrganizer-Setup-win-x64.exe" ($silent + '/SP-' + "/DIR=`"$installation`"")
+$setupFlags = $silent + '/SP-' + "/DIR=`"$installation`""
+$installedSetup = Join-Path $installation 'MangaOrganizer.Setup.exe'
+$registryKey = 'HKCU:\Software\MangaOrganizer\Install'
+$uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{18826A88-F7BC-48AB-9AA5-64EE67683D2D}_is1'
+$ruleHash = [System.Security.Cryptography.SHA256]::HashData([Text.Encoding]::Unicode.GetBytes($env:LOCALAPPDATA.ToLowerInvariant()))
+$ruleName = 'MangaOrganizer.' + [Convert]::ToHexString($ruleHash).ToLowerInvariant()
+Run-Setup "$outputPath\MangaOrganizer-Setup-win-x64.exe" $setupFlags
 try {
+    if ((Get-ItemProperty -LiteralPath $uninstallKey).ModifyPath -ne "`"$installedSetup`"" -or
+        !(Test-Path -LiteralPath $installedSetup)) {
+        throw 'Windows Installed Apps did not get a working Modify command.'
+    }
     python tests/foundation_smoke.py --app "$installation\MangaOrganizer.Server.exe"
+
+    Run-Setup $installedSetup ($setupFlags + '/LANACCESS=1' + '/WEBPORT=18787')
+    $network = Get-ItemProperty -LiteralPath $registryKey
+    $rule = Get-NetFirewallRule -Name $ruleName
+    $ports = Get-NetFirewallPortFilter -AssociatedNetFirewallRule $rule
+    $address = Get-NetFirewallAddressFilter -AssociatedNetFirewallRule $rule
+    $program = Get-NetFirewallApplicationFilter -AssociatedNetFirewallRule $rule
+    if ($network.Lan -ne 1 -or $network.Port -ne 18787 -or
+        $rule.Profile -ne 'Private' -or $rule.Action -ne 'Allow' -or $rule.Direction -ne 'Inbound' -or
+        $ports.Protocol -ne 'TCP' -or $ports.LocalPort -ne '18787' -or $address.RemoteAddress -ne 'LocalSubnet' -or
+        $program.Program -ne "$installation\MangaOrganizer.Server.exe") {
+        throw 'Modify did not create the scoped firewall rule and matching listener settings.'
+    }
+
+    Run-Setup "$outputPath\MangaOrganizer-Setup-win-x64.exe" ($setupFlags + '/MOUPDATE=1')
+    $preserved = Get-ItemProperty -LiteralPath $registryKey
+    if ($preserved.Port -ne 18787 -or $preserved.Lan -ne 1) {
+        throw 'An in-app upgrade did not preserve the installed listener settings.'
+    }
+    Run-Setup $installedSetup ($setupFlags + '/LANACCESS=1' + '/WEBPORT=18788')
+    $rules = @(Get-NetFirewallRule -Name $ruleName)
+    if ($rules.Count -ne 1 -or (Get-NetFirewallPortFilter -AssociatedNetFirewallRule $rules[0]).LocalPort -ne '18788') {
+        throw 'Modify did not replace the old firewall port.'
+    }
 } finally {
     Run-Setup "$installation\unins000.exe" $silent
 }
-if (Test-Path -LiteralPath "$installation\MangaOrganizer.Server.exe") {
-    throw 'The uninstaller left the installed server executable in place.'
+if ((Test-Path -LiteralPath "$installation\MangaOrganizer.Server.exe") -or
+    (Test-Path -LiteralPath $installedSetup) -or (Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue)) {
+    throw 'The uninstaller left installer files or a firewall rule in place.'
 }

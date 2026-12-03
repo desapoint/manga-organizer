@@ -236,6 +236,7 @@ def verify_web_setup(executable, fixture, media):
             ALTER TABLE library_file DROP COLUMN indexed_at;
             ALTER TABLE library_settings DROP COLUMN cover_columns;
             ALTER TABLE library_settings DROP COLUMN page_size;
+            ALTER TABLE library_settings DROP COLUMN update_channel;
             ALTER TABLE library_root DROP COLUMN last_scan;
             DROP TABLE series_cover_preference;
             DROP TABLE series_release_metadata;
@@ -3233,6 +3234,7 @@ def smoke(start, media, *, readonly=False):
         assert first.request(stylesheet, 200)
         assert first.headers.get_content_type() == "text/css"
         first.request("/api/server", 401)
+        first.request("/api/updates", 401)
         first.request(LIBRARY_ROOTS, 401)
         first.request(f"{LIBRARY_ROOTS}/{uuid4()}/series", 401)
         first.request("/api/library/folders", 401)
@@ -3243,6 +3245,18 @@ def smoke(start, media, *, readonly=False):
         (session,) = first.headers.get_all("Set-Cookie")
         assert session.startswith("MangaOrganizer.Session.") and "; httponly" in session.lower()
         server_id = first.server_id()
+        updates = json.loads(first.request("/api/updates", 200))
+        assert updates["channel"] == "stable" and updates["method"] in {"portable", "installer", "container"}
+        if readonly:
+            assert updates["method"] == "container" and not updates["canInstall"]
+        first.request("/api/updates/channel", 400, method="PUT", body={"channel": "prerelease"})
+        first.request("/api/updates/channel", 400, method="PUT", token=first.csrf(), body={"channel": "unknown"})
+        first.request("/api/updates/channel", 204, method="PUT", token=first.csrf(), body={"channel": "prerelease"})
+        assert json.loads(first.request("/api/updates", 200))["channel"] == "prerelease"
+        first.request("/api/updates/channel", 204, method="PUT", token=first.csrf(), body={"channel": "stable"})
+        first.request("/api/updates/install", 400, method="POST", token=first.csrf(), body={"tag": "../invalid"})
+        if readonly:
+            first.request("/api/updates/install", 409, method="POST", token=first.csrf(), body={"tag": "v10.0.0"})
         second.request("/api/server", 401)
         second.sign_in(password)
         assert second.server_id() == server_id

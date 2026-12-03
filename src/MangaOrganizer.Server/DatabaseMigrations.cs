@@ -64,6 +64,7 @@ internal static class DatabaseMigrations
         new("0050-reader-profiles"),
         new("0051-reader-profile-detection", (_, command, _) => LibraryStore.InitializeReaderDetections(command)),
         new("0052-reader-finish-tile"),
+        new("0053-update-channel"),
     ];
 
     public static int Apply(string dataDirectory)

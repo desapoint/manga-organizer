@@ -1,0 +1,61 @@
+"""Exercise stable and timestamped GitHub release planning without contacting GitHub."""
+
+import json
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+
+PLAN = Path(__file__).resolve().parents[1] / "packaging" / "release-plan.sh"
+
+
+def git(repo, *args):
+    return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
+
+
+def plan(repo, env, event, ref, prs=()):
+    output = Path(repo, "plan.txt")
+    output.unlink(missing_ok=True)
+    subprocess.run(["bash", PLAN], cwd=repo, check=True, env={
+        **env, "GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "GITHUB_REF_NAME": ref.rsplit("/", 1)[-1],
+        "GITHUB_OUTPUT": str(output), "FIXTURE_PRS": json.dumps([prs]),
+    })
+    return dict(line.split("=", 1) for line in output.read_text().splitlines())
+
+
+def verify(repo):
+    git(repo, "init", "-q")
+    git(repo, "-c", "user.name=Release Test", "-c", "user.email=test@example.invalid",
+        "commit", "--allow-empty", "-qm", "Release fixture")
+    sha = git(repo, "rev-parse", "HEAD")
+    gh = Path(repo, "gh")
+    gh.write_text('#!/bin/sh\nprintf "%s\\n" "$FIXTURE_PRS"\n')
+    gh.chmod(0o755)
+    env = {
+        **os.environ, "PATH": f"{repo}:{os.environ['PATH']}",
+        "GITHUB_REPOSITORY": "desapoint/manga-organizer", "GITHUB_RUN_NUMBER": "77", "GITHUB_SHA": sha,
+    }
+
+    def merged(number, timestamp):
+        return {"number": number, "merged_at": timestamp, "base": {"ref": "main"}, "merge_commit_sha": sha}
+
+    earlier = plan(repo, env, "push", "refs/heads/main", [merged(110, "2026-12-02T01:02:03Z")])
+    later = plan(repo, env, "push", "refs/heads/main", [merged(94, "2026-12-03T01:02:03Z")])
+    assert earlier["tag"] == "v0.1.0-snapshot.20261202010203.110"
+    assert later["tag"] == "v0.1.0-snapshot.20261203010203.94"
+    assert later["tag"] > earlier["tag"] and later["publish"] == later["prerelease"] == "true"
+    assert later["pr"] == "94"
+    assert plan(repo, env, "pull_request", "refs/pull/95/merge")["publish"] == "false"
+    assert plan(repo, env, "push", "refs/tags/v0.1.0-prerelease.12") == {"build": "false"}
+
+    git(repo, "tag", "v0.1.0")
+    stable = plan(repo, env, "push", "refs/tags/v0.1.0")
+    assert stable["tag"] == "v0.1.0" and stable["publish"] == "true" and stable["prerelease"] == "false"
+    snapshot = plan(repo, env, "push", "refs/heads/main", [merged(95, "2026-12-04T01:02:03Z")])
+    assert snapshot["tag"] == "v0.1.1-snapshot.20261204010203.95"
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as repo:
+        verify(repo)
+    print("Passed timestamped development versions, stable tags and release-channel planning.")

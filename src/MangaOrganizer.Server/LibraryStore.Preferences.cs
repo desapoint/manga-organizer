@@ -5,6 +5,23 @@ internal sealed record LibraryPreferenceChange(int? CoverColumns, int? PageSize)
 
 internal sealed partial class LibraryStore
 {
+    internal string ReadUpdateChannel()
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.CommandText = "SELECT update_channel FROM library_settings WHERE singleton = 1;";
+        return (string)command.ExecuteScalar()!;
+    }
+
+    internal void SaveUpdateChannel(string channel)
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.CommandText = "UPDATE library_settings SET update_channel = $channel WHERE singleton = 1;";
+        command.Parameters.AddWithValue("$channel", channel);
+        command.ExecuteNonQuery();
+    }
+
     public LibraryPreferences ReadLibraryPreferences()
     {
         using var database = OpenDatabase();

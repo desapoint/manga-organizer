@@ -2,9 +2,10 @@ name: Development release
 
 on:
   pull_request:
-    paths: ['src/**', 'client/**', 'packaging/**', 'docs/INSTALL.md', 'tests/foundation_smoke.py', 'Dockerfile', '.dockerignore', '.github/workflows/release.yml']
+    paths: ['src/**', 'client/**', 'packaging/**', 'docs/INSTALL.md', 'tests/foundation_smoke.py', 'tests/release_plan_smoke.py', 'Dockerfile', '.dockerignore', '.github/workflows/release.yml']
   push:
     branches: [main]
+    tags: ['v*']
   workflow_dispatch:
 
 permissions:
@@ -24,12 +25,18 @@ jobs:
     outputs:
       build: ${{ steps.plan.outputs.build }}
       publish: ${{ steps.plan.outputs.publish }}
+      prerelease: ${{ steps.plan.outputs.prerelease }}
       tag: ${{ steps.plan.outputs.tag }}
+      pr: ${{ steps.plan.outputs.pr }}
+      merged: ${{ steps.plan.outputs.merged }}
       image: ${{ steps.plan.outputs.image }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Verify development and stable version planning
+        run: python tests/release_plan_smoke.py
       - id: plan
         run: bash packaging/release-plan.sh
         env:
@@ -81,14 +88,20 @@ jobs:
             -p:Version="${TAG#v}" -p:SourceRevisionId="$GITHUB_SHA" -o release-payload
           python packaging/runtime-notices.py release-payload
           cp docs/INSTALL.md release-payload/INSTALL.md
+          python packaging/portable-manifest.py release-payload
           mkdir -p release-out release-check
       - name: Package and smoke-test Windows ZIP and installer
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          Compress-Archive -Path release-payload/* -DestinationPath release-out/MangaOrganizer-win-x64.zip
+          [IO.Compression.ZipFile]::CreateFromDirectory(
+            (Resolve-Path release-payload).Path,
+            (Join-Path (Resolve-Path release-out).Path 'MangaOrganizer-win-x64.zip'))
           Expand-Archive -Path release-out/MangaOrganizer-win-x64.zip -DestinationPath release-check
+          if (!(Test-Path -LiteralPath release-check/.manga-organizer-payload)) {
+            throw 'The Windows portable archive is missing its update manifest.'
+          }
           python tests/foundation_smoke.py --app release-check/MangaOrganizer.Server.exe
           ./packaging/windows/package.ps1 -Version ($env:TAG.TrimStart('v')) -Payload release-payload -OutputDir release-out
       - name: Package and smoke-test Linux archive
@@ -156,25 +169,30 @@ jobs:
 
   publish:
     needs: [plan, native, docker]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.publish == 'true'
+    if: github.event_name == 'push' && needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     permissions:
       contents: write
       packages: write
+      pull-requests: read
     env:
       TAG: ${{ needs.plan.outputs.tag }}
       IMAGE: ${{ needs.plan.outputs.image }}
+      RELEASE_PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+      RELEASE_PR: ${{ needs.plan.outputs.pr }}
+      RELEASE_MERGED: ${{ needs.plan.outputs.merged }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/download-artifact@v7
         with:
           path: release-out
           merge-multiple: true
-      - name: Publish the image and GitHub prerelease
+      - name: Publish the image and GitHub release
         run: |
           printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           bash packaging/publish-release.sh release-out

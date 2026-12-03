@@ -10,6 +10,17 @@ using Microsoft.Data.Sqlite;
 
 const string sessionScheme = CookieAuthenticationDefaults.AuthenticationScheme;
 const string bootstrapPasswordSetting = "MANGA_ORGANIZER_BOOTSTRAP_PASSWORD";
+if (args is [PortableUpdate.ApplyArgument, var installPath, var parentId, .. var startupArguments] &&
+    int.TryParse(parentId, out var pid) && pid > 0)
+{
+    try { await PortableUpdate.ApplyAsync(installPath, pid, startupArguments); }
+    catch (Exception error) when (error is IOException or UnauthorizedAccessException or OperationCanceledException or System.ComponentModel.Win32Exception)
+    {
+        Console.Error.WriteLine($"Portable update failed: {error.Message}");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
 var migrationOnly = args is ["--migrate"];
 var builder = WebUi.CreateBuilder(migrationOnly ? [] : args);
 
@@ -35,9 +46,11 @@ catch (Exception error) when (error is SqliteException or IOException or Invalid
 }
 
 var bootstrapPassword = builder.Configuration[bootstrapPasswordSetting];
+var installation = WindowsInstallation.Detect();
 var (identity, _) = ServerStore.Open(dataDirectory, bootstrapPassword);
 if (identity is null)
 {
+    WebUi.ConfigureListener(builder, installation, setupOnly: true);
     if (!string.IsNullOrEmpty(bootstrapPassword) || !WebSetup.HasLoopbackUrls(builder.Configuration))
     {
         Console.Error.WriteLine($"For this server configuration, set {bootstrapPasswordSetting} to a password of 12–256 characters before first startup.");
@@ -52,6 +65,7 @@ if (identity is null)
     }
     builder = WebUi.CreateBuilder(args);
 }
+WebUi.ConfigureListener(builder, installation);
 
 builder.Services.AddSingleton(new LibraryStore(dataDirectory, () =>
 {
@@ -66,6 +80,8 @@ builder.Services.AddSingleton<ReaderProfileDetector>();
 builder.Services.AddSingleton(services => new ManagedFileOperations(services.GetRequiredService<LibraryStore>(), dataDirectory));
 builder.Services.AddSingleton(_ => new MetadataAgent(builder.Configuration["MANGA_ORGANIZER_METADATA_SERVICE_URL"]));
 builder.Services.AddSingleton<AniListProgressSync>();
+builder.Services.AddSingleton<GitHubReleaseFeed>();
+builder.Services.AddSingleton(services => new ServerUpdater(services.GetRequiredService<GitHubReleaseFeed>(), installation, args));
 builder.Services.AddHostedService(services => services.GetRequiredService<LibraryScanQueue>());
 builder.Services.AddHostedService<MetadataSuggestionWorker>();
 builder.Services.AddHostedService<ReaderProfileDetectionWorker>();
@@ -139,6 +155,7 @@ api.MapMetadataQueue();
 api.MapMaintenance();
 api.MapVersions();
 api.MapFileAssociations();
+api.MapUpdates();
 
 api.MapDelete("/session", async (HttpContext context, IAntiforgery antiforgery) =>
 {
