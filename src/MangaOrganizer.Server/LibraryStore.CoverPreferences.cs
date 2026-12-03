@@ -66,17 +66,23 @@ internal sealed partial class LibraryStore
         var metadata = ReadMetadata(command);
         var provider = metadata?.ProviderDetails;
         var candidates = CoverCandidates(published);
+        var series = (string)command.Parameters["$series"].Value!;
+        var ranked = FindManagedArchiveCover(database, transaction, root, series);
+        command.Parameters.AddWithValue("$rankedCover", (object?)ranked?.Sha256 ?? DBNull.Value);
         command.CommandText = candidates + """
-             SELECT lower(hex(cover.sha256)), c.label
-             FROM library_series_cover cover LEFT JOIN candidates c ON c.image_sha = cover.sha256
-             WHERE cover.root_id = $root AND cover.series_key = $series;
+             SELECT lower(hex(c.image_sha)), c.label, cover.sha256 IS NOT NULL OR c.image_sha IS NOT NULL
+             FROM (SELECT 1)
+             LEFT JOIN library_series_cover cover ON cover.root_id = $root AND cover.series_key = $series
+             LEFT JOIN candidates c ON c.image_sha = COALESCE(
+                 (SELECT image_sha FROM candidates WHERE image_sha = $rankedCover), cover.sha256);
             """;
         bool hasLocalCover;
         SeriesCoverCandidate? guessedCover;
         using (var row = command.ExecuteReader())
         {
-            hasLocalCover = row.Read();
-            guessedCover = hasLocalCover && !row.IsDBNull(1) ? new(row.GetString(0), row.GetString(1)) : null;
+            row.Read();
+            hasLocalCover = row.GetBoolean(2);
+            guessedCover = !row.IsDBNull(1) ? new(row.GetString(0), row.GetString(1)) : null;
         }
 
         string? preferredCandidateId = null;
@@ -108,11 +114,13 @@ internal sealed partial class LibraryStore
         command.CommandText = candidates + " SELECT COUNT(*) FROM candidates;";
         var total = (long)command.ExecuteScalar()!;
         command.CommandText = candidates + """
-             SELECT lower(hex(image_sha)), label FROM candidates ORDER BY label COLLATE NOCASE, image_sha
+             SELECT lower(hex(image_sha)), label FROM candidates
+             ORDER BY image_sha = $automaticCover DESC, label COLLATE NOCASE, image_sha
              LIMIT $limit OFFSET $offset;
             """;
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
+        command.Parameters.AddWithValue("$automaticCover", guessedCover is null ? DBNull.Value : Convert.FromHexString(guessedCover.Id));
         var items = new List<SeriesCoverCandidate>(limit);
         using var rows = command.ExecuteReader();
         while (rows.Read()) items.Add(new(rows.GetString(0), rows.GetString(1)));

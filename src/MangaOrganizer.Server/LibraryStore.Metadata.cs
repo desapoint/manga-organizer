@@ -338,7 +338,7 @@ internal sealed partial class LibraryStore
     public SeriesMetadata? SaveMetadata(Guid root, string seriesKey, SeriesMetadata metadata, bool published, bool useProviderTags, bool linkOnly,
         bool removeAniListLink, int? expectedAniListId, SeriesFileReview[]? reviewFiles, PreparedSeriesCover? cover)
     {
-        using var database = cover?.CandidateId is null ? OpenDatabase() : OpenCoverDatabase();
+        using var database = cover is null ? OpenDatabase() : OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, seriesKey, published);
         if (!GroupExists(command, published) || GroupHasActiveIntakeTransfer(command)) return null;

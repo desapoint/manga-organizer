@@ -147,7 +147,7 @@ internal readonly record struct ArchiveCoverOrder(decimal? Volume, decimal? Chap
         if (inferred.Length > 0)
             return new(CoverOrder.Parse(inferredVolume) ?? volume, inferred.Select(CoverOrder.Parse).Min(), true);
         var chapter = CoverOrder.Parse(chapterHint ?? filename.Chapter ??
-            (title is null ? null : SeriesSuggestions.ChapterForSelectedTitle(path, title)));
+            (volume.HasValue || title is null ? null : SeriesSuggestions.ChapterForSelectedTitle(path, title)));
         return new(volume, chapter, volume.HasValue && chapter is null);
     }
 

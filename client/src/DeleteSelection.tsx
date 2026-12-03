@@ -14,11 +14,12 @@ type DeleteProps = {
   onSignedOut: () => void; onChanged: (allRemoved: boolean) => void;
 };
 
-export function DeleteSelectionAction({ disabled, ...props }: DeleteProps & { disabled?: boolean }) {
+export function DeleteSelectionAction({ disabled, iconOnly, ...props }: DeleteProps & { disabled?: boolean; iconOnly?: boolean }) {
   const [selected, setSelected] = useState<Selection>();
   return <>
-    <Button variant="secondary" icon={Trash2} className="text-danger"
-      disabled={disabled || props.selection.ids.length === 0} onClick={() => setSelected(props.selection)}>{props.title}</Button>
+    <Button variant={iconOnly ? 'ghost' : 'secondary'} icon={Trash2} size={iconOnly ? 'icon' : 'regular'} className="text-danger"
+      aria-label={iconOnly ? props.title : undefined} title={iconOnly ? props.title : undefined}
+      disabled={disabled || props.selection.ids.length === 0} onClick={() => setSelected(props.selection)}>{!iconOnly && props.title}</Button>
     {selected && <DeleteSelectionDialog {...props} selection={selected} onClose={() => setSelected(undefined)} />}
   </>;
 }

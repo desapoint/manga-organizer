@@ -1,4 +1,4 @@
-import { ExternalLink, Eye, EyeOff, Link2, Search, Save, Undo2, Unlink2 } from 'lucide-react';
+import { ExternalLink, Eye, EyeOff, Link2, Pencil, Search, Save, Undo2, Unlink2 } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { AniListCandidateReview } from './AniListCandidateReview';
@@ -391,13 +391,17 @@ function useCoverReview({ coverDraft, onCoverDraftChange }: CoverDraftProps) {
   return onCoverDraftChange ? { coverDraft, onCoverDraftChange } : { coverDraft: draft, onCoverDraftChange: setDraft };
 }
 
-export function MetadataDialogAction({ actionLabel = 'Edit metadata', ...props }: EditorProps & {
-  actionLabel?: string; suggestion?: Metadata;
+export function MetadataDialogAction({ actionLabel = 'Edit metadata', iconOnly, ...props }: EditorProps & {
+  actionLabel?: string; suggestion?: Metadata; iconOnly?: boolean;
 }) {
   const [draft, setDraft] = useState<typeof props | null>(null);
   const cover = useCoverReview(props);
   return <>
-    <Button variant="secondary" className="justify-self-start" onClick={() => { if (!props.onCoverDraftChange) cover.onCoverDraftChange(undefined); setDraft(props); }}>{actionLabel}</Button>
+    <Button variant={iconOnly ? 'ghost' : 'secondary'} icon={iconOnly ? Pencil : undefined} size={iconOnly ? 'icon' : 'regular'}
+      aria-label={iconOnly ? actionLabel : undefined} title={iconOnly ? actionLabel : undefined}
+      className="justify-self-start" onClick={() => { if (!props.onCoverDraftChange) cover.onCoverDraftChange(undefined); setDraft(props); }}>
+      {!iconOnly && actionLabel}
+    </Button>
     {draft && <MetadataDraftDialog {...draft} {...cover} onClose={() => setDraft(null)} />}
   </>;
 }
@@ -428,15 +432,15 @@ export function MetadataDraftDialog({ onClose, suggestion, linkSuggestion, ...pr
 
 type AniListSearchProps = Omit<EditorProps, 'metadata'>;
 
-export function AniListSearchAction({ iconOnly, disabled, onAssigningChange, ...props }: AniListSearchProps & {
-  iconOnly?: boolean; disabled?: boolean; onAssigningChange?: (assigning: boolean) => void;
+export function AniListSearchAction({ iconOnly, compact, disabled, onAssigningChange, ...props }: AniListSearchProps & {
+  iconOnly?: boolean; compact?: boolean; disabled?: boolean; onAssigningChange?: (assigning: boolean) => void;
 }) {
   const [search, setSearch] = useState<AniListSearchProps | null>(null);
   const [assigning, setAssigning] = useState(false);
 
   return <>
     <Button variant="ghost" icon={Search} aria-label="Find on AniList" title="Find on AniList" disabled={disabled || assigning}
-      className={iconOnly ? 'size-11 px-0 py-0' : undefined}
+      size={compact ? 'icon' : 'regular'} className={iconOnly && !compact ? 'size-11 px-0 py-0' : undefined}
       onClick={() => setSearch(props)}>{!iconOnly && 'Find on AniList'}</Button>
     {search && <AniListSearchDialog {...search} coverDraft={props.coverDraft} onCoverDraftChange={props.onCoverDraftChange}
       onAssigningChange={value => { setAssigning(value); onAssigningChange?.(value); }} onClose={() => setSearch(null)} />}

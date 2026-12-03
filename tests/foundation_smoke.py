@@ -988,11 +988,17 @@ def verify_lowest_owned_cover(owner, root_id, path):
             owner.request(refresh, 204, method="POST", token=owner.csrf())
             options = json.loads(owner.request(group_url + "/cover-options", 200))
             assert " v00000001 " in options["guessedCover"]["label"]
-            owner.request(group_url + "/metadata", 200, method="PUT", token=owner.csrf(), body={"title": name, "kind": "manga"})
+            assert options["items"][0] == options["guessedCover"]
+            metadata = {"title": name, "kind": "manga", "cover": {"kind": "automatic"}}
+            owner.request(group_url + "/metadata", 200, method="PUT", token=owner.csrf(), body=metadata)
             chapter = next(candidate for candidate in options["items"] if " 026 " in candidate["label"])
-            owner.request(group_url + "/cover-preference", 204, method="PUT", token=owner.csrf(), body={"candidateId": chapter["id"]})
+            preference = group_url + "/cover-preference"
+            owner.request(preference, 204, method="PUT", token=owner.csrf(), body={"candidateId": chapter["id"]})
             assert webp_dimensions(owner.request(series_url, 200)) == (23, 38)
-            owner.request(group_url + "/cover-preference", 204, method="DELETE", token=owner.csrf())
+            owner.request(group_url + "/metadata", 200, method="PUT", token=owner.csrf(), body=metadata)
+            assert webp_dimensions(owner.request(series_url, 200)) == (19, 33)
+            owner.request(preference, 204, method="PUT", token=owner.csrf(), body={"candidateId": chapter["id"]})
+            owner.request(preference, 204, method="DELETE", token=owner.csrf())
             assert webp_dimensions(owner.request(series_url, 200)) == (19, 33)
         if name == "Mapped volume opening":
             assert next(file for file in files if "/Chapter" in file["relativePath"])["chapter"] == "10"
@@ -4324,7 +4330,7 @@ def verify_metadata_queue(executable, fixture):
                 assert pending["fileCount"] == 2 and not pending["hasMetadata"] and pending["aniList"]["revision"] == match["revision"]
                 assert browser.series(root, f"?view=all&seriesKey={gamma_key}")["total"] == 0
                 browser.request(f"{queue}/{root}/{beta_key}", 200, method="POST", token=token,
-                                body={**match, "reviewFiles": pending["reviewFiles"]})
+                                body={**match, "reviewFiles": pending["reviewFiles"], "cover": {"kind": "automatic"}})
                 linked = browser.files(root, f"?view=library&seriesKey={beta_key}")["items"]
                 assert {file["relativePath"] for file in linked} == {"Beta Shelf Vol.01.pdf", "Gamma Shelf Vol.01.pdf"}
         finally:

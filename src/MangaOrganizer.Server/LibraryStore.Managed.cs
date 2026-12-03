@@ -208,6 +208,12 @@ internal sealed partial class LibraryStore
 
     private static void RefreshManagedArchiveCover(SqliteConnection database, SqliteTransaction transaction, Guid root, string series)
     {
+        if (FindManagedArchiveCover(database, transaction, root, series) is { } cover)
+            UpsertManagedCover(database, transaction, root, series, cover);
+    }
+
+    private static CoverSource? FindManagedArchiveCover(SqliteConnection database, SqliteTransaction transaction, Guid root, string series)
+    {
         using var query = database.CreateCommand();
         query.Transaction = transaction;
         query.CommandText = $$"""
@@ -232,7 +238,7 @@ internal sealed partial class LibraryStore
                     ReadArchiveCoverOrder(rows, 6, path, ReadText(rows, 3))));
             }
         }
-        if (ArchiveCoverOrder.First(covers) is { } cover) UpsertManagedCover(database, transaction, root, series, cover);
+        return ArchiveCoverOrder.First(covers);
     }
 
     private static void UpsertManagedCover(SqliteConnection database, SqliteTransaction transaction, Guid root, string series, CoverSource cover)
