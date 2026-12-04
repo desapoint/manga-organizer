@@ -97,9 +97,10 @@ internal sealed partial class LibraryStore
     private static void RefreshChapterEquivalences(SqliteCommand command)
     {
         command.CommandText = """
-            DELETE FROM chapter_automatic_mapping WHERE source_id IN (
-                SELECT c.id FROM canonical_chapter c JOIN catalog_work_alias w ON w.work_key = c.work_key
-                WHERE w.work_id IN (SELECT id FROM identity_scope));
+            CREATE TEMP TABLE IF NOT EXISTS desired_chapter_mapping (
+                source_id TEXT PRIMARY KEY, target_id TEXT NOT NULL, basis TEXT NOT NULL
+            ) WITHOUT ROWID;
+            DELETE FROM desired_chapter_mapping;
             WITH scoped AS MATERIALIZED (
                 SELECT c.*, w.work_id, c.rowid AS sequence,
                     EXISTS(SELECT 1 FROM canonical_chapter_mapping m WHERE m.target_id = c.id) AS reviewed_target,
@@ -147,12 +148,20 @@ internal sealed partial class LibraryStore
                                 AND EXISTS(SELECT 1 FROM json_each(e.chapters) WHERE value = ref.label)))
                 )
             )
-            INSERT INTO chapter_automatic_mapping(source_id, target_id, basis)
+            INSERT INTO desired_chapter_mapping(source_id, target_id, basis)
                 SELECT id, target, 'absolute numbering' FROM automatic
                 UNION ALL
                 SELECT a.id, COALESCE(automatic.target, a.anchor), 'legacy alias' FROM aliases a
                 LEFT JOIN automatic ON automatic.id = a.anchor
                 WHERE a.id <> a.anchor AND NOT a.reviewed_target AND a.id NOT IN (SELECT id FROM automatic);
+            DELETE FROM chapter_automatic_mapping WHERE source_id IN (
+                SELECT c.id FROM canonical_chapter c JOIN catalog_work_alias w ON w.work_key = c.work_key
+                WHERE w.work_id IN (SELECT id FROM identity_scope))
+                AND source_id NOT IN (SELECT source_id FROM desired_chapter_mapping);
+            INSERT INTO chapter_automatic_mapping(source_id, target_id, basis)
+                SELECT source_id, target_id, basis FROM desired_chapter_mapping WHERE 1
+                ON CONFLICT(source_id) DO UPDATE SET target_id = excluded.target_id, basis = excluded.basis
+                WHERE (chapter_automatic_mapping.target_id, chapter_automatic_mapping.basis) IS NOT (excluded.target_id, excluded.basis);
             """;
         command.ExecuteNonQuery();
     }

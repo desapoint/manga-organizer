@@ -6,7 +6,7 @@ namespace MangaOrganizer.Server;
 internal sealed record MetadataChange(int? ProviderId, string? Title, string? Kind, string? AlternateTitle, string? Summary,
     string? Status, int? TotalChapters, int? TotalVolumes, bool UseEditedFields = false, SeriesTag?[]? Tags = null, bool UseProviderTags = false,
     bool RemoveAniListLink = false, int? ExpectedAniListId = null, SeriesFileReview[]? ReviewFiles = null, string?[]? AlternateTitles = null,
-    string? SummaryMarkup = null, ReviewedCoverChoice? Cover = null);
+    string? SummaryMarkup = null, ReviewedCoverChoice? Cover = null, string? Author = null, string? Artist = null);
 internal sealed record CoverageChange(string? ContentId, string? Volume, string[]? Chapters, bool WholeVolume = false);
 internal sealed record FileCoverageChange(string? FileId, string? ContentId, string? SeriesKey, string? Revision, string? Volume, string[]? Chapters);
 internal sealed record FileCoverageBatch(FileCoverageChange?[]? Changes);
@@ -113,7 +113,9 @@ internal static class MetadataEndpoints
                 var title = change.Title?.Trim();
                 if (string.IsNullOrEmpty(title) || title.Length > 300 || change.AlternateTitle is { Length: > 300 } ||
                     change.Summary is { Length: > 6000 } || change.SummaryMarkup is { Length: > 24000 } || change.Status is { Length: > 40 } ||
-                    change.TotalChapters is < 1 or > 100_000 || change.TotalVolumes is < 1 or > 100_000)
+                    change.TotalChapters is < 1 or > 100_000 || change.TotalVolumes is < 1 or > 100_000 ||
+                    change.Author is { Length: > 300 } || change.Artist is { Length: > 300 } ||
+                    change.Author?.Any(char.IsControl) == true || change.Artist?.Any(char.IsControl) == true)
                 {
                     return Results.BadRequest(new { message = "Enter a title and valid totals before saving metadata." });
                 }
@@ -129,6 +131,8 @@ internal static class MetadataEndpoints
                 {
                     AlternateTitles = distinct,
                     SummaryMarkup = EmptyAsNull(change.SummaryMarkup),
+                    ManualAuthor = change.Author?.Trim(),
+                    ManualArtist = change.Artist?.Trim(),
                 };
             }
 

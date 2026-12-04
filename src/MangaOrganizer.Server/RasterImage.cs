@@ -9,6 +9,7 @@ internal sealed record RasterImage(byte[] Bytes, string MediaType, int Width, in
     public const int MaxSourceCoverBytes = MaxSourceCoverMiB * 1024 * 1024;
     private const int MaxDimension = 16000;
     private const int MaxPixels = 48_000_000;
+    private const int PageHeaderLimit = 64 * 1024;
 
     public static bool IsPageName(string path) => Path.GetExtension(path).ToLowerInvariant() is
         ".jpg" or ".jpeg" or ".jpe" or ".jfif" or ".png" or ".webp" or ".jxl" or ".gif" or ".bmp";
@@ -36,13 +37,57 @@ internal sealed record RasterImage(byte[] Bytes, string MediaType, int Width, in
         var dimensions = IsJpegXl(image)
             ? JpegXl.Dimensions(image)
             : image.Length >= 24 ? Png(image) ?? Jpeg(image) ?? WebP(image) ?? BitmapFormat(bytes) : null;
-        if (dimensions is not { } result || result.Width is < 1 or > MaxDimension || result.Height is < 1 or > MaxDimension ||
-            (long)result.Width * result.Height > MaxPixels)
+        if (dimensions is not { } result || !IsSupportedSize(result.Width, result.Height))
         {
             return null;
         }
 
         return new(bytes, result.MediaType, result.Width, result.Height);
+    }
+
+    internal static (int Width, int Height)? ReadPageSize(Stream stream, int length)
+    {
+        var header = new byte[Math.Min(length, 256)];
+        stream.ReadExactly(header);
+        while (true)
+        {
+            if (header.Length == length)
+                return stream.ReadByte() == -1 && Inspect(header) is { } image ? (image.Width, image.Height) : null;
+
+            if (PageHeaderDimensions(header, length) is { } result)
+                return IsSupportedSize(result.Width, result.Height) ? (result.Width, result.Height) : null;
+            if (!MayHaveLongPageHeader(header))
+                return null;
+            if (header.Length >= PageHeaderLimit)
+            {
+                var consumed = header.Length;
+                Array.Resize(ref header, length);
+                stream.ReadExactly(header.AsSpan(consumed));
+                return stream.ReadByte() == -1 && Inspect(header) is { } image ? (image.Width, image.Height) : null;
+            }
+
+            // JPEG metadata and boxed JPEG XL can place the dimensions beyond the first block.
+            var used = header.Length;
+            Array.Resize(ref header, Math.Min(length, Math.Min(PageHeaderLimit, used * 4)));
+            stream.ReadExactly(header.AsSpan(used));
+        }
+    }
+
+    private static bool MayHaveLongPageHeader(ReadOnlySpan<byte> image) =>
+        IsJpegXl(image) || image.StartsWith<byte>([0xFF, 0xD8]) || image.StartsWith("BM"u8) ||
+        image.StartsWith("GIF87a"u8) || image.StartsWith("GIF89a"u8);
+
+    private static bool IsSupportedSize(int width, int height) =>
+        width is >= 1 and <= MaxDimension && height is >= 1 and <= MaxDimension && (long)width * height <= MaxPixels;
+
+    private static (string MediaType, int Width, int Height)? PageHeaderDimensions(byte[] header, int length)
+    {
+        ReadOnlySpan<byte> bytes = header;
+        if (IsJpegXl(bytes)) return JpegXl.Dimensions(bytes);
+        if (length >= 45 && bytes.StartsWith<byte>([137, 80, 78, 71, 13, 10, 26, 10]) &&
+            BinaryPrimitives.ReadUInt32BigEndian(bytes[8..]) == 13 && bytes[12..16].SequenceEqual("IHDR"u8))
+            return ("image/png", BinaryPrimitives.ReadInt32BigEndian(bytes[16..]), BinaryPrimitives.ReadInt32BigEndian(bytes[20..]));
+        return Jpeg(bytes, headerOnly: true) ?? WebP(bytes, length) ?? BitmapFormat(header);
     }
 
     private static bool IsJpegXl(ReadOnlySpan<byte> image) =>
@@ -79,9 +124,9 @@ internal sealed record RasterImage(byte[] Bytes, string MediaType, int Width, in
         return codec is null ? null : (mediaType, codec.Info.Width, codec.Info.Height);
     }
 
-    private static (string MediaType, int Width, int Height)? Jpeg(ReadOnlySpan<byte> image)
+    private static (string MediaType, int Width, int Height)? Jpeg(ReadOnlySpan<byte> image, bool headerOnly = false)
     {
-        if (image[0] != 0xFF || image[1] != 0xD8 || image[^2] != 0xFF || image[^1] != 0xD9)
+        if (image[0] != 0xFF || image[1] != 0xD8 || !headerOnly && (image[^2] != 0xFF || image[^1] != 0xD9))
         {
             return null;
         }
@@ -112,31 +157,32 @@ internal sealed record RasterImage(byte[] Bytes, string MediaType, int Width, in
         return null;
     }
 
-    private static (string MediaType, int Width, int Height)? WebP(ReadOnlySpan<byte> image)
+    private static (string MediaType, int Width, int Height)? WebP(ReadOnlySpan<byte> image, int? length = null)
     {
+        var imageLength = length ?? image.Length;
         if (image.Length < 30 || !image[..4].SequenceEqual("RIFF"u8) || !image.Slice(8, 4).SequenceEqual("WEBP"u8) ||
-            BinaryPrimitives.ReadUInt32LittleEndian(image[4..]) != image.Length - 8)
+            BinaryPrimitives.ReadUInt32LittleEndian(image[4..]) != imageLength - 8)
         {
             return null;
         }
 
         var firstChunk = image.Slice(12, 4);
-        var length = BinaryPrimitives.ReadUInt32LittleEndian(image[16..]);
-        if (length > image.Length - 20)
+        var chunkLength = BinaryPrimitives.ReadUInt32LittleEndian(image[16..]);
+        if (chunkLength > imageLength - 20)
         {
             return null;
         }
 
-        if (firstChunk.SequenceEqual("VP8X"u8) && length >= 10)
+        if (firstChunk.SequenceEqual("VP8X"u8) && chunkLength >= 10)
         {
             return ("image/webp", 1 + ReadUInt24(image[24..]), 1 + ReadUInt24(image[27..]));
         }
-        if (firstChunk.SequenceEqual("VP8L"u8) && length >= 5 && image[20] == 0x2F)
+        if (firstChunk.SequenceEqual("VP8L"u8) && chunkLength >= 5 && image[20] == 0x2F)
         {
             var packed = BinaryPrimitives.ReadUInt32LittleEndian(image[21..]);
             return ("image/webp", 1 + (int)(packed & 0x3FFF), 1 + (int)((packed >> 14) & 0x3FFF));
         }
-        if (firstChunk.SequenceEqual("VP8 "u8) && length >= 10 && image[23] == 0x9D && image[24] == 0x01 && image[25] == 0x2A)
+        if (firstChunk.SequenceEqual("VP8 "u8) && chunkLength >= 10 && image[23] == 0x9D && image[24] == 0x01 && image[25] == 0x2A)
         {
             return ("image/webp", BinaryPrimitives.ReadUInt16LittleEndian(image[26..]) & 0x3FFF,
                 BinaryPrimitives.ReadUInt16LittleEndian(image[28..]) & 0x3FFF);

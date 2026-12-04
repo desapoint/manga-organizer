@@ -71,7 +71,7 @@ internal sealed class ReaderProfileDetector(LibraryStore store)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var entry = interior[index * interior.Length / sampleCount];
-                    if (ArchivePages.Read(entry, SamplePageBytes) is not { } image) continue;
+                    if (ArchivePages.ReadPageSize(entry, SamplePageBytes) is not { } image) continue;
                     count++;
                     if (image.Height * 2 >= image.Width * 5) tall++;
                 }

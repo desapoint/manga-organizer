@@ -137,12 +137,9 @@ internal static class ReaderEndpoints
         reader.MapGet("/{contentId}/pages/{index:int}", (string contentId, int index, HttpContext context, BookReader books,
             CancellationToken cancellationToken) =>
         {
-            if (!TryContentId(contentId, out var content)) return Results.NotFound();
-            if (books.Open(content, cancellationToken) is not { } book) return Unavailable();
-            if (index < 0 || index >= book.Pages.Count) return Results.NotFound();
-            if (books.Page(content, book.Pages[index], cancellationToken) is not { } page) return Unavailable();
-
-            return PageResult(context, page);
+            if (!TryContentId(contentId, out var content) || index < 0) return Results.NotFound();
+            var page = books.Page(content, index, cancellationToken, out var pageCount);
+            return page is not null ? PageResult(context, page) : index >= pageCount ? Results.NotFound() : Unavailable();
         });
 
         reader.MapPut("/{contentId}/progress", async (string contentId, ReadingChange change, HttpContext context, IAntiforgery antiforgery,
@@ -153,12 +150,13 @@ internal static class ReaderEndpoints
             if (!TryContentId(contentId, out var content)) return Results.NotFound();
             if (change.UpdateId == Guid.Empty || change.BaseRevision < 0 || change.PageIndex < 0 || change.ScrollOffset is < 0 or > 1000)
                 return Results.BadRequest();
-            if (books.Open(content, cancellationToken) is not { } book) return Unavailable();
-            if (change.PageIndex >= book.Pages.Count) return Results.BadRequest();
-            if (change.FinishBoundary && (change.Completed != true || change.PageIndex != book.Pages.Count - 1)) return Results.BadRequest();
-            if (books.Page(content, book.Pages[change.PageIndex], cancellationToken) is null) return Unavailable();
+            var page = books.Page(content, change.PageIndex, cancellationToken, out var pageCount);
+            if (pageCount is not { } count) return Unavailable();
+            if (change.PageIndex >= count || change.FinishBoundary && (change.Completed != true || change.PageIndex != count - 1))
+                return Results.BadRequest();
+            if (page is null) return Unavailable();
 
-            var result = store.SaveProgress(owner, content, change, book.Pages.Count);
+            var result = store.SaveProgress(owner, content, change, count);
             return result.Conflict ? Results.Conflict(result.Progress) : Results.Ok(result.Progress);
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
     }
@@ -193,9 +191,7 @@ internal static class ReaderEndpoints
     {
         context.Response.Headers.CacheControl = "no-store";
         context.Response.Headers.XContentTypeOptions = "nosniff";
-        if (page.MediaType != JpegXl.MediaType) return Results.File(page.Bytes, page.MediaType);
-        var jpeg = JpegXl.ToJpeg(page);
-        return jpeg is null ? Results.NotFound() : Results.File(jpeg, "image/jpeg");
+        return Results.File(page.Bytes, page.MediaType);
     }
 
     internal static bool TryContentId(string value, out string content)

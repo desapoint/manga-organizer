@@ -101,7 +101,7 @@ internal sealed partial class LibraryStore
         if (reading is null) return "";
         command.Parameters.AddWithValue("$readingOwner", owner ?? throw new ArgumentNullException(nameof(owner)));
         command.Parameters.AddWithValue("$started", reading != "not-started");
-        return " AND " + SeriesStarted + " = $started";
+        return " AND COALESCE(reading.status <> 'unstarted', " + SeriesStarted + ") = $started";
     }
 
     private static string SeriesStarted => """

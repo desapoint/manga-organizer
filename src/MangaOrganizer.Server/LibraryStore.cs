@@ -119,6 +119,8 @@ internal sealed partial class LibraryStore
         includeCoverage |= suggestCoverage;
         using var database = OpenCoverDatabase();
         RegisterTitleSearch(database);
+        var readingCache = relatedSeries is not null && advanced?.Reading is not null && owner is { } reader
+            ? new CoverReadingCache(database, reader) : null;
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = database.CreateCommand();
         command.Transaction = transaction;
@@ -150,8 +152,9 @@ internal sealed partial class LibraryStore
             if (!command.Parameters.Contains("$seriesKey")) command.Parameters.AddWithValue("$seriesKey", DBNull.Value);
             var candidate = SeriesFilterCandidates(advanced);
             var query = SeriesQuery("library") + SeriesCoverageFilter(advanced);
-            var filter = " FROM " + candidate + " candidate WHERE " + SeriesTagFilter + BindAdvancedFilter(command, advanced, owner);
-            if (BindCoverReadingFilter(command, query, filter, advanced?.Reading, owner) is not null) filter += CoverReadingFilter;
+            var filter = " FROM " + candidate + " candidate" + (readingCache is null ? "" : CoverReadingJoin)
+                + " WHERE " + SeriesTagFilter + BindAdvancedFilter(command, advanced, owner);
+            if (readingCache is not null) filter = readingCache.BindStatusFilter(command, query, filter, advanced?.Reading);
             var filters = query + ", filtered_series AS (SELECT candidate.root_id, candidate.series_key" + filter + ") ";
             volumeCoverage = filters + (volumeCoverage.Length == 0 ? "" : ", " + volumeCoverage["WITH ".Length..]);
             scope += """
@@ -258,6 +261,8 @@ internal sealed partial class LibraryStore
                 view == "library" ? null : DoujinFilename.Parse(Path.GetFileNameWithoutExtension(path)), intakePath, lookupTitle, coverage,
                 destinationColumn < 0 || rows.IsDBNull(destinationColumn) ? null : rows.GetGuid(destinationColumn), ReadInt(rows, pageCountColumn)));
         }
+        rows.Close();
+        readingCache?.Save(transaction);
         return new(total, items);
     }
 

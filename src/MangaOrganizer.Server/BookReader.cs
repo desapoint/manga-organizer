@@ -1,15 +1,18 @@
-using System.Security.Cryptography;
 using Microsoft.Extensions.Caching.Memory;
+using SharpCompress.Crypto;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record ArchivePage(string Name, int Width, int Height, byte[] Hash);
+internal sealed record ArchivePage(string Name, int Width, int Height, long Length, uint? Checksum);
 internal sealed record ReaderBook(string Title, IReadOnlyList<ArchivePage> Pages, ReaderSource Source);
 
 internal sealed class BookReader(LibraryStore store) : IDisposable
 {
     private const long MaxDecodedArchiveBytes = 2L * 1024 * 1024 * 1024;
+    private const int MaxCachedPageBytes = 12 * 1024 * 1024;
     private readonly MemoryCache manifests = new(new MemoryCacheOptions { SizeLimit = 24_000 });
+    private readonly MemoryCache verifiedStamps = new(new MemoryCacheOptions { SizeLimit = 256 });
+    private readonly MemoryCache pageImages = new(new MemoryCacheOptions { SizeLimit = 64 * 1024 * 1024 });
 
     public ReaderBook? Open(string contentId, CancellationToken cancellationToken, string? preferredFile = null, Guid? root = null,
         string? series = null, Guid? publishedRoot = null)
@@ -20,65 +23,94 @@ internal sealed class BookReader(LibraryStore store) : IDisposable
         foreach (var source in sources)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var file = FindCurrentFile(source);
+            var file = MediaFiles.Resolve(source.RootPath, source.RelativePath);
             if (file is null) continue;
-
-            if (!manifests.TryGetValue<IReadOnlyList<ArchivePage>>(contentId, out var pages) || pages is null)
-            {
-                pages = ReadArchive(file, source, stream => BuildManifest(stream, source.Hash, cancellationToken));
-                if (pages is null) continue;
-                manifests.Set(contentId, pages, new MemoryCacheEntryOptions { Size = pages.Count, SlidingExpiration = TimeSpan.FromMinutes(12) });
-            }
-
+            var pages = ReadVerified(file, source, contentId, cancellationToken, stream =>
+                CachedManifest(contentId) ?? BuildManifest(stream, cancellationToken));
+            if (pages is null) continue;
+            manifests.Set(contentId, pages, new MemoryCacheEntryOptions { Size = pages.Count, SlidingExpiration = TimeSpan.FromMinutes(12) });
             return new(file.Name, pages, source);
         }
         return null;
     }
 
-    public RasterImage? Page(string contentId, ArchivePage expected, CancellationToken cancellationToken, Guid? publishedRoot = null)
+    public RasterImage? Page(string contentId, int index, CancellationToken cancellationToken, out int? pageCount, Guid? publishedRoot = null)
     {
+        var manifest = CachedManifest(contentId);
+        if (manifest is null || index < 0 || index >= manifest.Count)
+            manifest = Open(contentId, cancellationToken, publishedRoot: publishedRoot)?.Pages;
+        pageCount = manifest?.Count;
+        return manifest is not null && index >= 0 && index < manifest.Count
+            ? Page(contentId, manifest[index], cancellationToken, publishedRoot) : null;
+    }
+
+    private RasterImage? Page(string contentId, ArchivePage expected, CancellationToken cancellationToken, Guid? publishedRoot)
+    {
+        var key = (contentId, expected.Name);
         foreach (var source in store.ReadSources(contentId, publishedRoot))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var file = FindCurrentFile(source);
+            var file = MediaFiles.Resolve(source.RootPath, source.RelativePath);
             if (file is null) continue;
-
-            var page = ReadArchive(file, source, stream =>
-            {
-                using var archive = ArchivePages.Open(stream);
-                if (archive is null) return null;
-                var entry = ArchivePages.Entries(archive).FirstOrDefault(entry => entry.FullName == expected.Name);
-                return entry is null ? null : ArchivePages.Read(entry, ArchivePages.MaxPageBytes);
-            });
-            if (page is not null && SHA256.HashData(page.Bytes).AsSpan().SequenceEqual(expected.Hash))
-            {
-                return page;
-            }
+            var page = ReadVerified(file, source, contentId, cancellationToken,
+                stream => pageImages.TryGetValue<RasterImage>(key, out var cached) ? cached : ReadImage(stream, expected, checkChecksum: false),
+                expected.Checksum.HasValue ? stream => ReadImage(stream, expected, checkChecksum: true) : null);
+            if (page is null || page.Width != expected.Width || page.Height != expected.Height) continue;
+            if (page.Bytes.Length <= MaxCachedPageBytes)
+                pageImages.Set(key, page, new MemoryCacheEntryOptions { Size = page.Bytes.Length, SlidingExpiration = TimeSpan.FromMinutes(2) });
+            return page;
         }
         return null;
     }
 
-    public void Dispose() => manifests.Dispose();
-
-    private static FileInfo? FindCurrentFile(ReaderSource source)
+    public void Dispose()
     {
-        try
-        {
-            var file = MediaFiles.Resolve(source.RootPath, source.RelativePath);
-            return file is { Exists: true } && file.Length == source.Size && file.LastWriteTimeUtc == source.ModifiedAt.UtcDateTime
-                ? file : null;
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            return null;
-        }
+        manifests.Dispose();
+        verifiedStamps.Dispose();
+        pageImages.Dispose();
     }
 
-    private static T? ReadArchive<T>(FileInfo file, ReaderSource source, Func<FileStream, T?> read) where T : class
+    private IReadOnlyList<ArchivePage>? CachedManifest(string contentId) =>
+        manifests.TryGetValue<IReadOnlyList<ArchivePage>>(contentId, out var pages) ? pages : null;
+
+    private static RasterImage? ReadImage(Stream stream, ArchivePage expected, bool checkChecksum)
+    {
+        using var archive = ArchivePages.Open(stream);
+        if (archive is null) return null;
+        // The manifest already checked name uniqueness and natural order.
+        var entry = archive.Entries.FirstOrDefault(entry => entry.FullName == expected.Name);
+        if (entry is null || entry.Length != expected.Length || checkChecksum && entry.Checksum != expected.Checksum) return null;
+        var page = ArchivePages.Read(entry, ArchivePages.MaxPageBytes);
+        if (page is null || checkChecksum && Crc32Stream.Compute(page.Bytes) != expected.Checksum) return null;
+        if (page.MediaType != JpegXl.MediaType) return page;
+        return JpegXl.ToJpeg(page) is { } jpeg ? page with { Bytes = jpeg, MediaType = "image/jpeg" } : null;
+    }
+
+    private T? ReadVerified<T>(FileInfo file, ReaderSource source, string contentId, CancellationToken cancellationToken,
+        Func<FileStream, T?> read, Func<FileStream, T?>? verifyPage = null) where T : class
     {
         try
         {
-            return MediaFiles.Read(file, source.Size, source.ModifiedAt, read);
+            string? verifiedStamp = null;
+            var result = RegularFile.Read(file, source.Size, source.ModifiedAt.UtcDateTime, handle =>
+            {
+                var stamp = RegularFile.ScanStamp(handle);
+                using var stream = new FileStream(handle, FileAccess.Read);
+                if (stream.Length != source.Size) return null;
+                if (stamp is not null && (stamp == source.ScanStamp || verifiedStamps.TryGetValue((contentId, stamp), out _)))
+                    return read(stream);
+                // On shares without a reliable stamp, verify the requested page against the indexed archive's checksum.
+                if (stamp is null && verifyPage is not null) return verifyPage(stream);
+
+                // Legacy records and filesystems without a reliable change stamp still need a content check.
+                if (!MediaFiles.Hash(stream, cancellationToken).AsSpan().SequenceEqual(source.Hash)) return null;
+                stream.Position = 0;
+                verifiedStamp = stamp;
+                return read(stream);
+            });
+            if (result is not null && verifiedStamp is not null)
+                verifiedStamps.Set((contentId, verifiedStamp), true, new MemoryCacheEntryOptions { Size = 1, SlidingExpiration = TimeSpan.FromMinutes(12) });
+            return result;
         }
         catch (Exception error) when (ArchivePages.IsUnreadable(error))
         {
@@ -86,13 +118,10 @@ internal sealed class BookReader(LibraryStore store) : IDisposable
         }
     }
 
-    private static IReadOnlyList<ArchivePage>? BuildManifest(Stream stream, byte[] expectedHash, CancellationToken cancellationToken)
+    private static IReadOnlyList<ArchivePage>? BuildManifest(Stream stream, CancellationToken cancellationToken)
     {
-        if (!MediaFiles.Hash(stream, cancellationToken).AsSpan().SequenceEqual(expectedHash)) return null;
-        stream.Position = 0;
         using var archive = ArchivePages.Open(stream);
         if (archive is null) return null;
-
         var entries = ArchivePages.Entries(archive).ToArray();
         var coverCandidates = CoverArt.ArchiveCoverCandidates(archive, entries)
             .Distinct().Select((entry, rank) => (entry.FullName, Rank: rank))
@@ -100,22 +129,20 @@ internal sealed class BookReader(LibraryStore store) : IDisposable
         var pages = new List<ArchivePage>();
         var coverIndex = 0;
         var coverRank = int.MaxValue;
-        long readBytes = 0;
+        long totalBytes = 0;
         foreach (var entry in entries)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (entry.Length > ArchivePages.MaxPageBytes) continue;
-            readBytes += entry.Length;
-            if (readBytes > MaxDecodedArchiveBytes) return null;
-            if (ArchivePages.Read(entry, ArchivePages.MaxPageBytes) is { } page)
+            totalBytes += entry.Length;
+            if (totalBytes > MaxDecodedArchiveBytes) return null;
+            if (ArchivePages.ReadPageSize(entry, ArchivePages.MaxPageBytes) is not { } size) continue;
+            if (coverCandidates.TryGetValue(entry.FullName, out var rank) && rank < coverRank)
             {
-                if (coverCandidates.TryGetValue(entry.FullName, out var rank) && rank < coverRank)
-                {
-                    coverIndex = pages.Count;
-                    coverRank = rank;
-                }
-                pages.Add(new(entry.FullName, page.Width, page.Height, SHA256.HashData(page.Bytes)));
+                coverIndex = pages.Count;
+                coverRank = rank;
             }
+            pages.Add(new(entry.FullName, size.Width, size.Height, entry.Length, entry.Checksum));
         }
 
         if (coverIndex > 0)

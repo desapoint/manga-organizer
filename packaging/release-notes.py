@@ -9,7 +9,7 @@ import sys
 
 MERGE = re.compile(r"^Merge pull request #(\d+)\b")
 SQUASH = re.compile(r"\(#(\d+)\)$")
-SECTIONS = ("New features", "Changes", "Fixes")
+SECTIONS = ("New features", "Changes", "Fixes", "Breaking changes")
 SECTION_NAMES = {name.lower(): name for name in SECTIONS}
 HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$")
 FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
@@ -52,6 +52,8 @@ def category(title, pull=None):
     for label in (pull or {}).get("labels") or []:
         name = re.sub(r"^(?:type|kind)[\s:/-]+", "", label["name"].lower())
         names.add(name)
+    if names & {"breaking", "breaking change", "breaking changes"} or "!" in title.partition(":")[0] and ":" in title:
+        return "Breaking changes"
     if names & {"bug", "fix", "bugfix", "regression", "stability"}:
         return "Fixes"
     if names & {"feature", "new feature", "new features"}:
@@ -97,9 +99,9 @@ def describe_commits(commit, repository_url):
             yield "\n".join(f"  {line}" for line in body.strip().splitlines())
 
 
-def notes(commit, previous, repository, repository_url, release_pr=None):
+def notes(commit, previous, repository, repository_url, release_pr=None, paths=()):
     revision = f"{previous}..{commit}" if previous else commit
-    history = git("log", "--first-parent", "--reverse", "--format=%H%x1f%s", revision)
+    history = git("log", "--first-parent", "--reverse", "--format=%H%x1f%s", revision, "--", *paths)
     if previous:
         yield f"[Compare with {previous}]({repository_url}/compare/{previous}...{commit})"
     entries = {name: [] for name in SECTIONS}
@@ -127,6 +129,8 @@ def notes(commit, previous, repository, repository_url, release_pr=None):
             entries[category(subject)].append(nest_headings("\n".join(describe_commits(sha, repository_url))))
 
     for section, details in entries.items():
+        if section == "Breaking changes" and not details:
+            continue
         yield f"## {section}"
         yield from details or ["No entries in this release."]
 
@@ -138,5 +142,6 @@ if __name__ == "__main__":
     parser.add_argument("--repo", required=True)
     parser.add_argument("--url", required=True)
     parser.add_argument("--pr", default="")
+    parser.add_argument("--path", action="append", default=[])
     args = parser.parse_args()
-    print("\n\n".join(notes(args.commit, args.previous, args.repo, args.url, args.pr)))
+    print("\n\n".join(notes(args.commit, args.previous, args.repo, args.url, args.pr, args.path)))

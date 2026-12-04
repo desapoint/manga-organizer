@@ -5,23 +5,26 @@ import type { ReadingDirection } from './ReaderPagination';
 export type ReaderFit = 'page' | 'width' | 'height' | 'original';
 type PageSize = { width: number; height: number };
 
-export function ReaderCanvas({ viewport, canvas, url, first, last, count, direction, fit, zoom, onSettled }: {
+export function ReaderCanvas({ viewport, canvas, url, first, last, pageSizes, direction, fit, zoom, onSettled }: {
   viewport: RefObject<HTMLDivElement | null>; canvas: Ref<HTMLDivElement>;
-  url: string; first: number; last: number; count: number; direction: ReadingDirection;
+  url: string; first: number; last: number; pageSizes: PageSize[]; direction: ReadingDirection;
   fit: ReaderFit; zoom: number; onSettled: (readable: boolean) => void;
 }) {
-  const [sizes, setSizes] = useState<Partial<Record<number, PageSize | null>>>({});
+  const [loaded, setLoaded] = useState<Partial<Record<number, PageSize | null>>>({});
   const notified = useRef(false);
   const pages = first === last ? [first] : [first, last];
-  const settled = pages.every(page => sizes[page] !== undefined);
-  const readable = settled && pages.every(page => sizes[page] !== null);
+  const settled = pages.every(page => loaded[page] !== undefined);
+  const readable = settled && pages.every(page => loaded[page] !== null);
+  const displayedSize = (page: number) => loaded[page] ?? pageSizes[page]!;
+  const width = pages.reduce((sum, page) => sum + displayedSize(page).width, 0);
+  const height = Math.max(...pages.map(page => displayedSize(page).height));
 
   useLayoutEffect(() => {
     const port = viewport.current;
-    if (!settled || !port) return;
+    if (!port) return;
     // The scrollport stays LTR to keep its native vertical scrollbar on the right.
     port.scrollLeft = direction === 'rtl' ? port.scrollWidth - port.clientWidth : 0;
-  }, [settled, direction, viewport]);
+  }, [direction, viewport, width, height]);
 
   useEffect(() => {
     if (!settled || notified.current) return;
@@ -29,30 +32,29 @@ export function ReaderCanvas({ viewport, canvas, url, first, last, count, direct
     onSettled(readable);
   }, [settled, readable, onSettled]);
 
-  const width = pages.reduce((sum, page) => sum + (sizes[page]?.width ?? 0), 0);
-  const height = Math.max(...pages.map(page => sizes[page]?.height ?? 0));
-  const aspect = height ? width / height : 0;
+  const aspect = width / height;
   const frameSize = `${Math.max(100, zoom)}%`;
   const canvasSize = `${Math.min(100, zoom)}%`;
   const widthBase = fit === 'original' ? `${width}px` : `min(100cqw, ${aspect * 100}cqh)`;
   const frameStyle = fit === 'width' ? { width: frameSize } : fit === 'height' ? { height: frameSize } : undefined;
-  const canvasStyle = !settled || !aspect ? undefined
-    : fit === 'width' ? { width: canvasSize }
+  const canvasStyle = fit === 'width' ? { width: canvasSize }
     : fit === 'height' ? { height: canvasSize, aspectRatio: `${width} / ${height}` }
     : { width: `calc(${widthBase} * ${zoom / 100})` };
 
   return <div className="flex min-h-full min-w-full w-max items-center justify-center" style={frameStyle}>
     <div ref={canvas} className={`flex shrink-0 items-center ${direction === 'rtl' ? 'flex-row-reverse' : ''}`} style={canvasStyle}>
       {pages.map(page => {
-        const size = sizes[page];
-        return <img key={page} src={url + '/pages/' + page} alt={`Page ${page + 1} of ${count}`}
+        const size = displayedSize(page);
+        return <img key={page} src={url + '/pages/' + page} alt={`Page ${page + 1} of ${pageSizes.length}`}
+          width={size.width} height={size.height} fetchPriority={page === first ? 'high' : 'auto'}
           draggable={false} className="block h-auto max-w-none shrink-0 select-none"
-          style={settled && size ? { width: `${100 * size.width / width}%` } : { display: 'none' }}
+          style={{ width: `${100 * size.width / width}%` }}
           onLoad={event => {
             const { naturalWidth, naturalHeight } = event.currentTarget;
-            setSizes(previous => ({ ...previous, [page]: naturalWidth && naturalHeight ? { width: naturalWidth, height: naturalHeight } : null }));
+            setLoaded(previous => ({ ...previous, [page]: naturalWidth && naturalHeight
+              ? { width: naturalWidth, height: naturalHeight } : null }));
           }}
-          onError={() => setSizes(previous => ({ ...previous, [page]: null }))} />;
+          onError={() => setLoaded(previous => ({ ...previous, [page]: null }))} />;
       })}
     </div>
   </div>;

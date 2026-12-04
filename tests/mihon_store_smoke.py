@@ -20,11 +20,11 @@ class ExtensionStoreTest(unittest.TestCase):
     def test_selects_the_latest_public_extension_across_release_pages(self):
         releases = [[
             {"draft": False, "tag_name": "v9.9.9"},
-            {"draft": False, "tag_name": "mihon-1.6.10"},
+            {"draft": False, "tag_name": "mihon-1.6.10-20261204155000"},
             {"draft": True, "tag_name": "mihon-1.7.1"},
         ], [{"draft": False, "tag_name": "mihon-1.6.9"}]]
         with patch.object(store, "output", return_value=json.dumps(releases)):
-            self.assertEqual(store.current_release(REPO), "mihon-1.6.10")
+            self.assertEqual(store.current_release(REPO), "mihon-1.6.10-20261204155000")
 
     def test_catalogue_lists_the_signed_apk_with_mihon_metadata(self):
         catalogue = store.build_store(REPO, SITE, 1, "1.6.1", SIGNER)
@@ -60,8 +60,9 @@ class ExtensionStoreTest(unittest.TestCase):
             self.assertTrue((args.directory / "yomifold.png").is_file())
             self.assertFalse((args.directory / store.STORE_FILENAME).exists())
             args.directory = Path(temp) / "published"
-            release = store.build_store(REPO, SITE, 1, "1.6.1", SIGNER)
-            with patch.object(store, "current_release", return_value="mihon-1.6.1"), \
+            tag = "mihon-1.6.2-20261204155000"
+            release = store.build_store(REPO, SITE, 2, "1.6.2", SIGNER, tag)
+            with patch.object(store, "current_release", return_value=tag), \
                     patch.object(store, "published_store", return_value=release):
                 store.stage_site(args)
             self.assertEqual(json.loads((args.directory / store.STORE_FILENAME).read_text()), release)

@@ -29,6 +29,10 @@ export type Metadata = {
   alternateTitles: string[];
   summary: string | null;
   summaryMarkup?: string | null;
+  manualAuthor?: string | null;
+  manualArtist?: string | null;
+  author?: string | null;
+  artist?: string | null;
   status: string | null;
   totalChapters: number | null;
   totalVolumes: number | null;
@@ -157,6 +161,8 @@ function metadataFields(metadata: Metadata | null, title: string) {
     title: metadata?.title ?? title,
     kind,
     alternateTitles: alternateTitles(metadata),
+    author: metadata?.manualAuthor ?? '',
+    artist: metadata?.manualArtist ?? '',
     totalChapters: metadata?.totalChapters?.toString() ?? '',
     totalVolumes: metadata?.totalVolumes?.toString() ?? '',
     status: metadata?.status ?? '',
@@ -237,6 +243,8 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
           kind: hasKind ? current.kind : incoming.kind,
           alternateTitles: [...current.alternateTitles, ...incoming.alternateTitles
             .filter(value => !existingTitles.has(value.toLowerCase()))].slice(0, 32),
+          author: current.author || incoming.author,
+          artist: current.artist || incoming.artist,
           totalChapters: current.totalChapters || incoming.totalChapters,
           totalVolumes: current.totalVolumes || incoming.totalVolumes,
           status: current.status.trim() ? current.status : incoming.status,
@@ -314,6 +322,14 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
       </div>
       <MultiValueField label="Alternate titles" itemLabel="alternate title" values={fields.alternateTitles} limit={32} maxLength={300}
         onChange={value => update('alternateTitles', value)} disabled={busy} />
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="grid gap-1">Author<input name="author" maxLength={300}
+          placeholder={(match ?? metadata)?.author ?? undefined}
+          value={fields.author} onChange={event => update('author', event.target.value)} /></label>
+        <label className="grid gap-1">Artist<input name="artist" maxLength={300}
+          placeholder={(match ?? metadata)?.artist ?? undefined}
+          value={fields.artist} onChange={event => update('artist', event.target.value)} /></label>
+      </div>
       <div className="grid items-end gap-3 sm:grid-cols-3">
         {novelLink ? <div className="grid gap-1">
           <span>Publication type</span><span className="rounded-lg border border-line bg-inset p-3 text-sm">Light novel</span>

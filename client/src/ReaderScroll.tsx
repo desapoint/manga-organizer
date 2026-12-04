@@ -257,6 +257,7 @@ export function ReaderScroll({ canvas, url, pages, settings, zoom, target, onPos
           { height: `calc(var(--reader-height, 100cqh) * ${zoom / 100})` }),
       }}>
         {nearby.has(page) && <img src={`${url}/pages/${page}`} data-page={page} alt={`Page ${page + 1} of ${pages.length}`}
+          fetchPriority={page === target.page ? 'high' : 'auto'}
           draggable={false} decoding="async" className="absolute inset-0 size-full select-none object-contain"
           hidden={unavailable.has(page)} />}
         {unavailable.has(page) && nearby.has(page) && <p className="absolute inset-x-0 top-0 m-0 bg-sidebar p-3 text-center text-danger">
