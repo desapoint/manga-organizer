@@ -50,6 +50,7 @@ def drop_work_crosswalk_schema(database):
         DROP TABLE chapter_mapping_history;
         DROP TABLE chapter_mapping_exclusion;
         DROP TABLE chapter_automatic_mapping;
+        DROP INDEX canonical_chapter_mapping_target;
         DROP TABLE catalog_work_redirect;
         DROP TABLE catalog_work_alias;
         DROP TABLE catalog_work;
