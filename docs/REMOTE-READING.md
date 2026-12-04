@@ -2,6 +2,8 @@
 
 The owner requires one primary server for the main library and its reading progress. The primary can run on Windows or on a qualified Linux deployment, including Unraid/Docker. Android, Windows and Linux devices connect as clients. Optional subscriptions let a client browse and read libraries on additional servers. [Approved baseline](IMPLEMENTATION-DECISIONS.md)
 
+The server stores each reader's Library card status and chapter or volume totals as a derived SQLite summary for that folder and series. Affected summaries are invalidated in the same transaction as changes to reading marks, file coverage, publication metadata or work identities. The next Library request calculates missing summaries from the existing progress and catalog records. The series list and reading-status filters reuse valid summaries across requests and server restarts.
+
 ## Server and client responsibilities
 
 - The primary serves the main library from its configured storage. It owns the canonical catalog and validates reading-progress updates for that library. Reading on the server machine uses the same client and server contract as remote reading.
@@ -17,7 +19,11 @@ Use the source’s search to find a series by title or alternate title. **Latest
 
 The authenticated `/api/yomi/v1` catalog lists published Library series and serves their archive pages through the same image validation and conversion as the WebUI. Mihon models reading units as chapters with an ordered page list. The Android source maps one distinct archive to each readable entry, labels numbered chapters and volumes, and keeps the pages of whole volumes together. It uses documented chapter coverage where available to sort the entries. The native reader saves chapter status and resume positions on the device. Android never writes reading progress to the server or sends it to trackers.
 
-The catalog serves the same selected series cover as the Library. Cover URLs change when the artwork changes so a source refresh can replace cached images in Android.
+The catalog serves the same selected series cover as the Library. Cover URLs change when the artwork changes so a source refresh can replace cached images in Android. Series details include the description and author and artist credits. Manual credits in Edit metadata take precedence over matching AniList roles.
+
+The web reader and Android page API open the archive index and read image headers for page order and layout. The server decompresses, validates and sends individual pages when requested. A spread can begin displaying while its other page loads. When the filesystem can confirm the same file version as the library scan, reader startup reuses that verification. For older entries and storage without reliable change stamps, opening verifies the compressed file and later page requests validate against the verified archive's page checksums when available.
+
+Both readers share the server's two-minute cache of validated pages, including JPEG conversions. The server checks the archive location before serving a page and bounds the cache to 64 MiB.
 
 | Stage | Included formats | Acceptance |
 |---|---|---|

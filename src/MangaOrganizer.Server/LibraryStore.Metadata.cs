@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
@@ -12,10 +13,23 @@ internal sealed record SeriesMetadata(string Title, string Kind, string? Alterna
     public string[] AlternateTitles { get; init; } = AlternateTitle is null ? [] : [AlternateTitle];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? SummaryMarkup { get; init; }
+    public string? ManualAuthor { get; init; }
+    public string? ManualArtist { get; init; }
+    public string? Author => ManualAuthor ?? CreatorNames(@"story|writer|author|original (?:story|creator)");
+    public string? Artist => ManualArtist ?? CreatorNames(@"art|artist|illustration|illustrator");
     public SeriesTag[] Tags => ManualTags ?? ProviderDetails?.Tags ?? [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool HasManualTags => ManualTags is not null;
     public string? ProviderUrl => ProviderId is { } id ? MetadataAgent.ListingUrl(id) : null;
+
+    private string? CreatorNames(string roles)
+    {
+        var names = (ProviderDetails?.Credits ?? [])
+            .Where(credit => credit.Role is { } role &&
+                Regex.IsMatch(role, $@"(?:^|&|/|\+|\band\b)\s*(?:{roles})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            .Select(credit => credit.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return names.Length == 0 ? null : string.Join(", ", names);
+    }
 }
 internal sealed record SeriesChapter(string? Volume, string Chapter,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Source = null);
@@ -420,7 +434,12 @@ internal sealed partial class LibraryStore
         if (metadata.SummaryMarkup is null && metadata.Summary is { } summary && summary == existing?.Summary)
             metadata = metadata with { SummaryMarkup = existing.SummaryMarkup };
         var previousTags = removeAniListLink ? existing?.Tags : existing?.ManualTags;
-        metadata = metadata with { ManualTags = useProviderTags ? null : metadata.ManualTags ?? previousTags };
+        metadata = metadata with
+        {
+            ManualTags = useProviderTags ? null : metadata.ManualTags ?? previousTags,
+            ManualAuthor = metadata.ManualAuthor is { } author ? author.Length == 0 ? null : author : existing?.ManualAuthor,
+            ManualArtist = metadata.ManualArtist is { } artist ? artist.Length == 0 ? null : artist : existing?.ManualArtist,
+        };
 
         var id = previousId ?? Guid.NewGuid().ToString("N");
         command.Parameters.AddWithValue("$id", id);
@@ -438,16 +457,20 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$providerDetails", (object?)providerDetails ?? DBNull.Value);
         var manualTags = metadata.ManualTags is { } tags ? JsonSerializer.Serialize(tags) : null;
         command.Parameters.AddWithValue("$manualTags", (object?)manualTags ?? DBNull.Value);
+        command.Parameters.AddWithValue("$author", (object?)metadata.ManualAuthor ?? DBNull.Value);
+        command.Parameters.AddWithValue("$artist", (object?)metadata.ManualArtist ?? DBNull.Value);
         command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow);
         command.CommandText = """
             INSERT INTO series_metadata(id, series_key, title, alternate_title, kind, summary, status, total_chapters, total_volumes,
-                provider_id, provider_details, manual_tags, updated_at, alternate_titles, summary_markup)
-                VALUES ($id, $series, $title, $alternate, $kind, $summary, $status, $chapters, $volumes, $provider, $providerDetails, $manualTags, $now, $alternates, $markup)
+                provider_id, provider_details, manual_tags, updated_at, alternate_titles, summary_markup, manual_author, manual_artist)
+                VALUES ($id, $series, $title, $alternate, $kind, $summary, $status, $chapters, $volumes, $provider, $providerDetails, $manualTags, $now,
+                    $alternates, $markup, $author, $artist)
             ON CONFLICT(id) DO UPDATE SET title = excluded.title, kind = excluded.kind, alternate_title = excluded.alternate_title,
                 summary = excluded.summary, status = excluded.status, total_chapters = excluded.total_chapters,
                 total_volumes = excluded.total_volumes, provider_id = excluded.provider_id,
                 provider_details = excluded.provider_details, manual_tags = excluded.manual_tags, updated_at = excluded.updated_at,
-                alternate_titles = excluded.alternate_titles, summary_markup = excluded.summary_markup;
+                alternate_titles = excluded.alternate_titles, summary_markup = excluded.summary_markup,
+                manual_author = excluded.manual_author, manual_artist = excluded.manual_artist;
             """;
         command.ExecuteNonQuery();
         if (existing?.ProviderId is { } previousProvider && previousProvider != metadata.ProviderId)
@@ -505,7 +528,7 @@ internal sealed partial class LibraryStore
 
     private const string MetadataColumns = """
         m.title, m.kind, m.alternate_title, m.summary, m.status, m.total_chapters, m.total_volumes,
-        m.provider_id, m.provider_details, m.manual_tags, m.alternate_titles, m.summary_markup
+        m.provider_id, m.provider_details, m.manual_tags, m.alternate_titles, m.summary_markup, m.manual_author, m.manual_artist
         """;
 
     public SeriesMetadata? ReadLinkedProviderMetadata(int provider)
@@ -548,6 +571,8 @@ internal sealed partial class LibraryStore
         {
             AlternateTitles = ReadAlternateTitles(rows, 10),
             SummaryMarkup = summaryMarkup,
+            ManualAuthor = ReadText(rows, 12),
+            ManualArtist = ReadText(rows, 13),
         };
     }
 

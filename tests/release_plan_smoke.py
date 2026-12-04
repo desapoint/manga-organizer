@@ -130,6 +130,15 @@ esac
     assert "Test report." not in changelog
     assert "Release fixture" not in changelog
 
+    gh.write_text("""#!/bin/sh
+printf '%s\\n' '{"title":"Update the API","body":"## Breaking changes\\n\\nUpdate old clients before using the new API."}'
+""")
+    breaking = subprocess.check_output([
+        sys.executable, NOTES, "--commit", "HEAD", "--previous", "v0.1.0",
+        "--repo", "desapoint/yomifold-server", "--url", "https://github.com/desapoint/yomifold-server",
+    ], cwd=repo, env=env, text=True)
+    assert "\n## Breaking changes\n" in breaking and "Update old clients" in breaking
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as repo:

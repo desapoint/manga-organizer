@@ -152,6 +152,9 @@ class YomiServer : HttpSource(), ConfigurableSource {
     private fun manga(server: Server, path: String, row: JSONObject, initialized: Boolean = false) = SManga.create().apply {
         url = "/${server.id}/$path"
         title = row.getString("title")
+        author = row.optString("author").takeIf { !row.isNull("author") && it.isNotBlank() }
+        artist = row.optString("artist").takeIf { !row.isNull("artist") && it.isNotBlank() }
+        description = row.optString("description").takeIf { !row.isNull("description") && it.isNotBlank() }
         this.initialized = initialized
         if (row.getBoolean("hasCover")) {
             val cover = server.url("$path/cover").newBuilder()

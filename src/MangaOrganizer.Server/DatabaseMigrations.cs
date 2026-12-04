@@ -70,6 +70,8 @@ internal static class DatabaseMigrations
         new("0056-server-appearance"),
         new("0057-series-cover-revision"),
         new("0058-yomi-reader-token"),
+        new("0059-library-reading-summary", (_, command, _) => CreateReadingSummaryTriggers(command)),
+        new("0060-series-creator-credits"),
     ];
 
     public static int Apply(string dataDirectory)
@@ -165,5 +167,77 @@ internal static class DatabaseMigrations
 
         command.CommandText = "CREATE INDEX IF NOT EXISTS library_file_content ON library_file(content_id, root_id);";
         command.ExecuteNonQuery();
+    }
+
+    private static void CreateReadingSummaryTriggers(SqliteCommand command)
+    {
+        const string local = "lower({row}.root_id) || '/' || {row}.series_key";
+        const string content = "FROM cover_reading_content_work WHERE content_id = {row}.content_id";
+        const string contentWork = "SELECT work_key, NULL " + content;
+        const string work = "SELECT {row}.work_key, NULL";
+        const string ownerWork = "SELECT {row}.work_key, {row}.owner_id";
+
+        void Add(string table, string keys, string? columns = null, string? changed = null, string? activity = null)
+        {
+            string For(string row) => keys.Replace("{row}", row, StringComparison.Ordinal);
+            foreach (var action in new[] { "INSERT", "UPDATE", "DELETE" })
+            {
+                var condition = action == "UPDATE"
+                    ? changed ?? (columns is null ? null : string.Join(" OR ", columns.Split(", ")
+                        .Select(column => $"OLD.{column} IS NOT NEW.{column}")))
+                    : activity?.Replace("{row}", action == "INSERT" ? "NEW" : "OLD", StringComparison.Ordinal);
+                var clause = condition is null ? "" : " WHEN " + condition;
+                var updateColumns = action == "UPDATE" && columns is not null ? " OF " + columns : "";
+                var keysForChange = action switch
+                {
+                    "INSERT" => For("NEW"),
+                    "DELETE" => For("OLD"),
+                    _ => For("OLD") + " UNION " + For("NEW"),
+                };
+                command.CommandText = $"""
+                    CREATE TRIGGER cover_reading_{table}_{action.ToLowerInvariant()} AFTER {action}{updateColumns} ON {table}{clause}
+                    BEGIN
+                        INSERT INTO cover_reading_invalidate {keysForChange};
+                    END;
+                    """;
+                command.ExecuteNonQuery();
+            }
+        }
+
+        // A page turn after a file is started does not change Library card counts.
+        const string active = "({row}.completed OR {row}.page_index > 0 OR ({row}.page_count > 1 AND {row}.revision > 1))";
+        Add("reading_progress", "SELECT work_key, {row}.owner_id " + content,
+            "owner_id, content_id, completed, page_index, page_count, revision",
+            "OLD.owner_id IS NOT NEW.owner_id OR OLD.content_id IS NOT NEW.content_id OR OLD.completed IS NOT NEW.completed OR "
+            + active.Replace("{row}", "OLD", StringComparison.Ordinal) + " IS NOT " + active.Replace("{row}", "NEW", StringComparison.Ordinal),
+            active);
+        Add("chapter_completion", ownerWork, "owner_id, work_key, volume, chapter, completed");
+        Add("volume_completion", ownerWork, "owner_id, work_key, volume, completed");
+        Add("canonical_chapter_state", "SELECT work_key, {row}.owner_id FROM canonical_chapter WHERE id = {row}.chapter_id",
+            "chapter_id, owner_id, completed, completion_members");
+
+        Add("library_file", "SELECT " + local + ", NULL"
+            + " UNION SELECT metadata_id, NULL FROM content_metadata WHERE content_id = {row}.content_id"
+            + " UNION SELECT metadata_id, NULL FROM series_metadata_binding WHERE root_id = {row}.root_id AND series_key = {row}.series_key",
+            "id, root_id, series_key, content_id, extension, volume_hint, chapter_hint");
+        Add("library_content", "SELECT work_key, NULL FROM cover_reading_content_work WHERE content_id = {row}.id", "id, manual_volume");
+        Add("content_chapter", contentWork, "content_id, volume, chapter");
+        Add("inferred_volume_chapters", contentWork, "content_id, volume, chapters");
+        Add("chapter_volume_link", "SELECT " + local + ", NULL", "root_id, series_key, chapter, volume");
+
+        Add("series_metadata", "SELECT {row}.id, NULL", "id, series_key, provider_id, status, total_chapters, total_volumes");
+        Add("series_metadata_binding", "SELECT " + local + ", NULL UNION SELECT {row}.metadata_id, NULL", "root_id, series_key, metadata_id");
+        Add("content_metadata", contentWork + " UNION SELECT {row}.metadata_id, NULL", "content_id, metadata_id, reviewed_locations_only");
+        Add("file_association_review", contentWork, "file_id, content_id");
+        Add("series_identity_alias", "SELECT {row}.previous_id, NULL UNION SELECT {row}.series_id, NULL", "previous_id, series_id");
+        Add("catalog_work_alias", work + " UNION SELECT work_key, NULL FROM catalog_work_alias WHERE work_id = {row}.work_id", "work_key, work_id");
+
+        Add("canonical_chapter", work, "id, work_key, source, volume, label");
+        const string mapping = "SELECT work_key, NULL FROM canonical_chapter WHERE id IN ({row}.source_id, {row}.target_id)";
+        Add("canonical_chapter_mapping", mapping, "source_id, target_id");
+        Add("chapter_automatic_mapping", mapping, "source_id, target_id, basis");
+        Add("chapter_mapping_exclusion", "SELECT work_key, NULL FROM canonical_chapter WHERE id = {row}.reference_id", "reference_id");
+        Add("edition_volume_manifest", work, "id, work_key, edition, volume, chapters, absolute_numbering");
+        Add("edition_volume_release", "SELECT work_key, NULL FROM edition_volume_manifest WHERE id = {row}.manifest_id", "manifest_id, content_id");
     }
 }

@@ -167,10 +167,13 @@ internal sealed partial class LibraryStore
         using var database = view is "cover" or "attention" ? OpenCoverDatabase() : OpenDatabase();
         RegisterTitleSearch(database);
         RegisterTagMatch(database);
+        var published = view == "library";
+        includeReading = includeReading && published && owner.HasValue;
+        var readingCache = owner is { } reader && (includeReading || advanced?.Reading is not null)
+            ? new CoverReadingCache(database, reader) : null;
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = database.CreateCommand();
         command.Transaction = transaction;
-        var published = view == "library";
         static string TitleMatch(string alias) => $"""
             ($search = '' OR title_contains({alias}.title, $search) OR title_contains({alias}.path_title, $search)
                 OR {AlternateTitleSearch(alias)})
@@ -179,7 +182,8 @@ internal sealed partial class LibraryStore
             ($collection IS NULL OR EXISTS (SELECT 1 FROM series_collection_item i
                 WHERE i.collection_id = $collection AND i.root_id = candidate.root_id AND i.series_key = candidate.series_key))
             """;
-        var filter = " FROM " + SeriesFilterCandidates(advanced) + " candidate WHERE " + SeriesTagFilter +
+        var filter = " FROM " + SeriesFilterCandidates(advanced) + " candidate" + (readingCache is null ? "" : CoverReadingJoin)
+            + " WHERE " + SeriesTagFilter +
             BindAdvancedFilter(command, advanced, owner) + (published ? """
                  AND ($search = '' OR EXISTS(SELECT 1 FROM published_members candidate_member
                     WHERE candidate_member.root_id = candidate.root_id AND candidate_member.library_key = candidate.series_key AND
@@ -196,8 +200,11 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$search", filters.Search);
         BindTagFilter(command, filters);
         command.Parameters.AddWithValue("$collection", (object?)manualCollection ?? DBNull.Value);
-        var matchingProgress = BindCoverReadingFilter(command, query, filter, advanced?.Reading, owner);
-        if (matchingProgress is not null) filter += CoverReadingFilter;
+        if (readingCache is not null)
+        {
+            if (!command.Parameters.Contains("$readingOwner")) command.Parameters.AddWithValue("$readingOwner", owner!.Value);
+            filter = readingCache.BindStatusFilter(command, query, filter, advanced?.Reading);
+        }
         command.CommandText = query + " SELECT COUNT(*)" + filter;
         var total = (long)command.ExecuteScalar()!;
         var lookupQueued = false;
@@ -228,24 +235,21 @@ internal sealed partial class LibraryStore
                 COALESCE((SELECT queued FROM metadata_suggestion s WHERE s.series_key = candidate.series_key), 0), can_confirm_match, manual_tags, review_files,
                 alternate_titles, summary_markup, has_local_cover, local_cover_id
             """;
-        includeReading = includeReading && published && owner.HasValue;
-        var readingFields = includeReading ? ", " + CoverReadingFields : "";
+        var readingFields = includeReading ? ", " + CoverReadingResultFields : "";
         includeCoverRevision = includeCoverRevision && published;
         var coverRevision = includeCoverRevision ? """
             , COALESCE((SELECT revision FROM series_cover_preference WHERE series_id = candidate.work_key),
                 (SELECT lower(hex(sha256)) FROM library_series_cover
                  WHERE root_id = candidate.root_id AND series_key = candidate.cover_key))
             """ : "";
-        if (includeReading && !command.Parameters.Contains("$readingOwner"))
-            command.Parameters.AddWithValue("$readingOwner", owner!.Value);
-        command.CommandText = query + " SELECT root_id, series_key, title, file_count, suggested, has_cover, has_metadata"
+        command.CommandText = query + " SELECT candidate.root_id, candidate.series_key, title, file_count, suggested, has_cover, has_metadata"
             + (includeMatches ? matchFields : ", cover_key") + readingFields + coverRevision + filter +
             " ORDER BY " + order + "title COLLATE NOCASE" + (sort == "title-desc" ? " DESC" : "") +
-            ", series_key, root_id LIMIT $limit OFFSET $offset;";
+            ", candidate.series_key, candidate.root_id LIMIT $limit OFFSET $offset;";
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
         var items = new List<CatalogSeries>(limit);
-        var coverGroups = new List<CoverReadingGroup>();
+        var missingProgress = new List<(int Index, CoverReadingGroup Group)>();
         using var rows = command.ExecuteReader();
         while (rows.Read())
         {
@@ -260,27 +264,21 @@ internal sealed partial class LibraryStore
                     : DoujinFilename.Parse(Path.GetFileNameWithoutExtension(title))?.Title ?? "";
             }
             var displayTitle = lookupTitle switch { null => title, "" => "Unidentified series", _ => lookupTitle };
+            var progress = includeReading ? ReadCoverReadingSummary(rows, 8) : null;
+            if (includeReading && progress is null) missingProgress.Add((items.Count, ReadCoverReadingGroup(rows, 12)));
             items.Add(new(rows.GetGuid(0), rows.GetString(1), displayTitle, rows.GetInt64(3), suggested, rows.GetBoolean(5),
                 hasMetadata, matched, includeMatches && rows.GetBoolean(18) && rows.GetBoolean(17),
                 published ? ReadText(rows, 7) : null, lookupTitle,
                 includeMatches ? JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(20)) ?? [] : null,
                 includeMatches && rows.GetBoolean(23), includeMatches ? ReadText(rows, 24) : null,
-                CoverRevision: includeCoverRevision ? ReadText(rows, rows.FieldCount - 1) : null));
-            if (includeReading) coverGroups.Add(ReadCoverReadingGroup(rows, 8));
+                ReadingProgress: progress, CoverRevision: includeCoverRevision ? ReadText(rows, rows.FieldCount - 1) : null));
         }
         rows.Close();
 
-        for (var index = 0; index < coverGroups.Count; index++)
-        {
-            var item = items[index];
-            var group = coverGroups[index];
-            items[index] = item with
-            {
-                ReadingProgress = matchingProgress is not null ? matchingProgress[(item.RootId, item.Key)]
-                    : ReadCoverProgress(command, group, owner!.Value),
-            };
-        }
+        foreach (var (index, group) in missingProgress)
+            items[index] = items[index] with { ReadingProgress = readingCache!.Get(command, group) };
 
+        readingCache?.Save(transaction);
         return new(total, items, lookupQueued);
     }
 

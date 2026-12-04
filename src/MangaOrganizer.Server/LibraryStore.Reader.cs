@@ -5,7 +5,7 @@ using System.Text.Json.Serialization;
 namespace MangaOrganizer.Server;
 
 internal sealed record ReaderSource(string FileId, Guid RootId, string SeriesKey, string RootPath, string RelativePath, long Size,
-    DateTimeOffset ModifiedAt, byte[] Hash);
+    DateTimeOffset ModifiedAt, byte[] Hash, string? ScanStamp);
 internal sealed record ReaderSeries(string? Title, string? ReleaseTitle, string? Volume, string[] Chapters, SeriesMetadata? Metadata, bool VolumeArchive);
 internal sealed record ReaderReleaseChoice(string ContentId, string FileId, string RelativePath, string Format, int? PageCount,
     bool HasCover, string? CoverSeriesKey, ReleaseTags Tags);
@@ -33,7 +33,7 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
         command.CommandText = """
-            SELECT f.id, r.id, f.series_key, folder.path, f.relative_path, f.size, f.modified_at, c.sha256
+            SELECT f.id, r.id, f.series_key, folder.path, f.relative_path, f.size, f.modified_at, c.sha256, f.scan_stamp
             FROM library_file f JOIN library_content c ON c.id = f.content_id
             JOIN library_folder folder ON folder.root_id = f.root_id JOIN library_root r ON r.id = f.root_id
             WHERE c.id = $id AND f.extension IN ('cbz', 'zip', 'cbr', 'rar')
@@ -46,7 +46,7 @@ internal sealed partial class LibraryStore
         while (rows.Read())
         {
             sources.Add(new(rows.GetString(0), rows.GetGuid(1), rows.GetString(2), rows.GetString(3), rows.GetString(4), rows.GetInt64(5),
-                rows.GetDateTimeOffset(6), rows.GetFieldValue<byte[]>(7)));
+                rows.GetDateTimeOffset(6), rows.GetFieldValue<byte[]>(7), ReadText(rows, 8)));
         }
         return sources;
     }

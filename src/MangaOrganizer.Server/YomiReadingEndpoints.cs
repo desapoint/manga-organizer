@@ -45,7 +45,12 @@ internal static class YomiReadingEndpoints
             if (ReadPublishedSeries(store, root, key, includeCoverRevision: true) is not { } series) return Results.NotFound();
             var chapters = ReadItems(store, root, series.Key, cancellation)
                 .Select(item => new { item.ContentId, item.Title, item.Chapter });
-            return Results.Ok(new { series.Title, series.HasCover, series.CoverRevision, Chapters = chapters });
+            var metadata = store.ReadPublishedMetadata(root, series.Key);
+            return Results.Ok(new
+            {
+                series.Title, series.HasCover, series.CoverRevision, Chapters = chapters,
+                Author = metadata?.Author, Artist = metadata?.Artist, Description = metadata?.Summary,
+            });
         });
 
         reading.MapGet("/series/{root:guid}/{key}/cover", async (Guid root, string key, LibraryStore store, MetadataAgent agent,
@@ -71,10 +76,9 @@ internal static class YomiReadingEndpoints
             BookReader books, HttpContext context, CancellationToken cancellation) =>
         {
             if (!ReaderEndpoints.TryContentId(contentId, out var content) || index < 0) return Results.NotFound();
-            if (books.Open(content, cancellation, publishedRoot: root) is not { } book) return ReaderEndpoints.Unavailable();
-            if (index >= book.Pages.Count) return Results.NotFound();
-            return books.Page(content, book.Pages[index], cancellation, publishedRoot: root) is { } page
-                ? ReaderEndpoints.PageResult(context, page) : ReaderEndpoints.Unavailable();
+            var page = books.Page(content, index, cancellation, out var pageCount, publishedRoot: root);
+            return page is not null ? ReaderEndpoints.PageResult(context, page)
+                : index >= pageCount ? Results.NotFound() : ReaderEndpoints.Unavailable();
         });
     }
 

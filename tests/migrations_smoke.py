@@ -12,7 +12,7 @@ import subprocess
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from foundation_smoke import start_app, wait_for_server
+from foundation_smoke import drop_reading_summary_schema, start_app, wait_for_server
 
 
 MIGRATIONS = Path(__file__).resolve().parents[1] / "src" / "MangaOrganizer.Server" / "Migrations"
@@ -43,7 +43,10 @@ def verified_snapshot(data, source_schema, target_schema):
 
 
 def drop_work_crosswalk_schema(database):
+    drop_reading_summary_schema(database)
     database.executescript("""
+        ALTER TABLE series_metadata DROP COLUMN manual_author;
+        ALTER TABLE series_metadata DROP COLUMN manual_artist;
         DROP VIEW chapter_edition_member;
         DROP VIEW chapter_reference;
         DROP TABLE canonical_chapter_state;

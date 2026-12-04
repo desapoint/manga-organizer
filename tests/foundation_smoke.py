@@ -92,6 +92,20 @@ class Browser:
             time.sleep(0.25)
 
 
+def drop_reading_summary_schema(database):
+    triggers = database.execute("""
+        SELECT name FROM sqlite_schema WHERE type = 'trigger' AND name GLOB 'cover_reading_*'
+        """).fetchall()
+    for (trigger,) in triggers:
+        database.execute(f'DROP TRIGGER "{trigger}"')
+    database.executescript("""
+        DROP VIEW cover_reading_invalidate;
+        DROP VIEW cover_reading_content_work;
+        DROP TABLE cover_reading_dependency;
+        DROP TABLE cover_reading_summary;
+        """)
+
+
 @contextmanager
 def start_app(executable, data_dir, media, password, *, expect_setup=False, metadata_service=None):
     with socket.socket() as listener:
@@ -215,6 +229,7 @@ def verify_web_setup(executable, fixture, media):
 
     # Restore the schema used before content identities were added, keeping the previous inventory.
     with closing(sqlite3.connect(appdata / "organizer.sqlite")) as database:
+        drop_reading_summary_schema(database)
         database.executescript("""
             DROP TABLE schema_migration;
             DROP VIEW chapter_edition_member;
@@ -375,7 +390,7 @@ def verify_folder_settings(owner, media, data_directory):
     assert owner.files(shared["id"])["items"] == [incoming]
     verify_series_groups(owner, shared["id"], media / "intake")
     verify_cover_art(owner, shared["id"], media / "intake")
-    verify_lowest_owned_cover(owner, shared["id"], media / "intake", data_directory)
+    verify_lowest_owned_cover(owner, shared["id"], media / "intake")
     verify_live_scan(owner, shared["id"], media / "intake")
     verify_series_metadata(owner, shared["id"], media / "intake")
     verify_coverage_suggestions(owner, shared["id"], media / "intake")
@@ -951,7 +966,7 @@ def stored_rar(entries, *, rar5=False):
     return data + block(bytes((5, 0, 0)))
 
 
-def verify_lowest_owned_cover(owner, root_id, path, data_directory):
+def verify_lowest_owned_cover(owner, root_id, path):
     early, late, page = synthetic_png(14, 90, 180, 19, 33), synthetic_png(80, 120, 20, 23, 38), synthetic_png(10, 12, 65)
 
     def book(relative, image):
@@ -1015,12 +1030,6 @@ def verify_lowest_owned_cover(owner, root_id, path, data_directory):
             group_url = series_url.removesuffix("/cover")
             refresh = group_url + "/refresh-automatic-cover"
             owner.request(refresh, 400, method="POST")
-            if data_directory is not None:
-                # Simulate a chapter hint persisted by an older scan of the volume.
-                with closing(sqlite3.connect(data_directory / "organizer.sqlite")) as database, database:
-                    database.execute("UPDATE library_file SET chapter_hint = '99' WHERE id = ?", (volume["id"],))
-                stale_options = json.loads(owner.request(group_url + "/cover-options", 200))
-                assert stale_options["guessedCover"]["label"] == volume["relativePath"]
             owner.request(refresh, 204, method="POST", token=owner.csrf())
             assert webp_dimensions(owner.request(series_url, 200)) == (19, 33)
             owner.scan(root_id)
@@ -1463,6 +1472,7 @@ def verify_external_metadata(executable, fixture):
                 saved = json.loads(browser.request(endpoint, 200, method="PUT", token=browser.csrf(),
                     body={"providerId": 123, "cover": {"kind": "anilist", "providerId": 123}}))
                 assert saved == result and json.loads(browser.request(f"{url}/details", 200))["metadata"] == result
+                assert saved["author"] == saved["artist"] == "Fixture Author"
                 assert json.loads(browser.request(url + "/cover-options", 200))["hasCachedAniListCover"]
                 cached_cover = browser.request(url + "/cover", 200)
                 assert cached_cover.startswith(b"RIFF") and cached_cover[8:12] == b"WEBP"
@@ -1766,13 +1776,21 @@ def verify_yomi_reading(owner, root_id, path):
     owner.request(f"{chapter_url}/pages/0", 422)
     url = f"{LIBRARY_ROOTS}/{root_id}/series/{series['key']}"
     owner.request(f"{url}/metadata", 200, method="PUT", token=owner.csrf(),
-                  body={"title": reader_name, "kind": "manga"})
+                  body={"title": reader_name, "kind": "manga", "author": "Fixture Writer", "artist": "Fixture Artist",
+                        "summary": "Native reader metadata fixture."})
     owner.request(f"{url}/coverage", 204, method="PUT", token=owner.csrf(),
                   body={"contentId": archive["contentId"], "volume": "1", "chapters": ["1", "2"]})
     listing = json.loads(owner.request(f"{api}/series{query}", 200))
     assert listing["total"] == 1 and listing["items"][0]["rootId"] == root_id
     assert json.loads(owner.request(f"{api}/series{query}&offset=1", 200)) == {"total": 1, "items": []}
     details = json.loads(owner.request(series_url, 200))
+    assert (details["author"], details["artist"], details["description"]) == (
+        "Fixture Writer", "Fixture Artist", "Native reader metadata fixture.")
+    unchanged = {"title": reader_name, "kind": "manga", "summary": details["description"]}
+    owner.request(f"{url}/metadata?published=true", 200, method="PUT", token=owner.csrf(), body=unchanged)
+    assert json.loads(owner.request(series_url, 200))["author"] == "Fixture Writer"
+    owner.request(f"{url}/metadata?published=true", 200, method="PUT", token=owner.csrf(), body={**unchanged, "author": ""})
+    assert json.loads(owner.request(series_url, 200))["author"] is None
     assert [entry["chapter"] for entry in details["chapters"]] == ["10", "2", None]
     assert details["chapters"][-1]["title"].startswith("Volume 1")
     assert details["hasCover"]
@@ -1820,8 +1838,50 @@ def verify_yomi_reading(owner, root_id, path):
     for index, data in enumerate(pages):
         web = owner.request(f"/api/reader/{archive['contentId']}/pages/{index}", 200)
         assert anonymous.request(f"{chapter_url}/pages/{index}", 200, bearer=bearer) == web == data
+    verify_reader_loads_pages_on_demand(owner, anonymous, root_id, path, bearer)
     owner.request(token_url, 204, method="DELETE", token=owner.csrf())
     anonymous.request(api, 401, bearer=bearer)
+
+
+def verify_reader_loads_pages_on_demand(owner, reader, root_id, path, bearer):
+    name = "Reader On Demand"
+    release = path / (name + " Ch.01.cbz")
+    first = synthetic_png(91, 42, 12, 40, 63)
+    # This page has a readable PNG header and a damaged body. Opening the reader can reserve its space.
+    damaged = synthetic_png(12, 42, 91, 42, 77)[:-12] + b"x" * 1024
+
+    def write_archive(cover):
+        with ZipFile(release, "w") as archive:
+            archive.writestr("001.png", cover)
+            archive.writestr("002.png", damaged)
+
+    write_archive(first)
+    try:
+        owner.scan(root_id)
+        query = "?" + urlencode({"search": name})
+        (series,) = owner.series(root_id, query)["items"]
+        owner.request(f"{LIBRARY_ROOTS}/{root_id}/series/{series['key']}/metadata",
+                      200, method="PUT", token=owner.csrf(), body={"title": name, "kind": "manga"})
+        (file,) = owner.files(root_id, query)["items"]
+        book_url = f"/api/reader/{file['contentId']}"
+        yomi_url = f"/api/yomi/v1/chapters/{root_id}/{file['contentId']}"
+        book = json.loads(owner.request(book_url, 200))
+        assert book["pageSizes"] == [{"width": 40, "height": 63}, {"width": 42, "height": 77}]
+        assert json.loads(reader.request(yomi_url, 200, bearer=bearer)) == {"pageCount": 2}
+        assert owner.request(book_url + "/pages/0", 200) == first
+        assert reader.request(yomi_url + "/pages/0", 200, bearer=bearer) == first
+        owner.request(book_url + "/pages/1", 422)
+        reader.request(yomi_url + "/pages/1", 422, bearer=bearer)
+
+        before = release.stat()
+        write_archive(first[:-1] + bytes([first[-1] ^ 1]))
+        os.utime(release, ns=(before.st_atime_ns, before.st_mtime_ns))
+        assert release.stat().st_size == before.st_size
+        owner.request(book_url + "/pages/0", 422)
+        reader.request(yomi_url + "/pages/0", 422, bearer=bearer)
+    finally:
+        release.unlink()
+        owner.scan(root_id)
 
 
 def verify_reader(owner, peer, root_id, path):
@@ -2583,6 +2643,18 @@ def verify_series_inventory_defaults(owner, root, path):
     check_progress("waiting", 3, 3, unit="volumes", title="Willow Shelf", files_count=5)
     owner.request(marks, 204, method="PUT", token=owner.csrf(), body={"chapter": "7", "completed": False})
     check_progress("reading", 3, 3, unit="volumes", title="Willow Shelf", files_count=5)
+
+    # The cached card must pick up newly published coverage and a missing file after a scan.
+    new_chapter = folder / "Maple Shelf Ch.01.cbz"
+    with ZipFile(new_chapter, "w") as archive:
+        archive.writestr("01.png", synthetic_png(50, 60, 70))
+    owner.scan(root)
+    details("Maple Shelf", 8, status="RELEASING")
+    check_progress("reading", 0, 8, title="Maple Shelf", files_count=2)
+    new_chapter.unlink()
+    owner.scan(root)
+    check_progress("waiting", 1, 1, unit=None, title="Maple Shelf")
+
     for file in folder.iterdir():
         file.unlink()
     folder.rmdir()

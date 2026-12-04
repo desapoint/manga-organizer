@@ -504,7 +504,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
             else if (!showControls && (!paged || zoom === 100 && fit === 'page') && pageStatus !== 'error') toggleControls();
           }}>
           {paged ? atEnding ? <ReaderFinishFrame className="h-full">{finishTile}</ReaderFinishFrame> :
-            <ReaderCanvas viewport={viewport} canvas={canvas} url={url} first={first} last={last} count={book.pageCount} direction={direction}
+            <ReaderCanvas viewport={viewport} canvas={canvas} url={url} first={first} last={last} pageSizes={book.pageSizes} direction={direction}
             fit={fit} zoom={zoom} onSettled={readable => {
               setSettled({ view, readable });
               if (readable && forward) recordRead(first, { pageIndex: last });
@@ -519,6 +519,9 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
             ending={atEnding ? finishTile : undefined}
             onFinish={enterEnding} onLeaveEnding={() => { if (enteredEnding.current) leaveEnding(); }} />}
         </div>
+        {!atEnding && pageStatus === 'loading' && <p role="status" className="pointer-events-none absolute inset-x-0 bottom-0 m-0 bg-sidebar/90 p-2 text-center text-sm text-muted">
+          Loading {paged && first !== last ? 'spread' : 'page'}…
+        </p>}
         {paged && pageStatus === 'error' && <p role="alert" className="pointer-events-none absolute inset-x-0 bottom-0 m-0 bg-sidebar p-3 text-center text-danger">
           A page changed or could not be read. Return to the folder and rescan.
         </p>}

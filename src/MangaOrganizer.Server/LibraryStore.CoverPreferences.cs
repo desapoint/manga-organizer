@@ -66,15 +66,11 @@ internal sealed partial class LibraryStore
         var metadata = ReadMetadata(command);
         var provider = metadata?.ProviderDetails;
         var candidates = CoverCandidates(published);
-        var series = (string)command.Parameters["$series"].Value!;
-        var ranked = FindManagedArchiveCover(database, transaction, root, series);
-        command.Parameters.AddWithValue("$rankedCover", (object?)ranked?.Sha256 ?? DBNull.Value);
         command.CommandText = candidates + """
-             SELECT lower(hex(c.image_sha)), c.label, cover.sha256 IS NOT NULL OR c.image_sha IS NOT NULL
+             SELECT lower(hex(c.image_sha)), c.label, cover.sha256 IS NOT NULL
              FROM (SELECT 1)
              LEFT JOIN library_series_cover cover ON cover.root_id = $root AND cover.series_key = $series
-             LEFT JOIN candidates c ON c.image_sha = COALESCE(
-                 (SELECT image_sha FROM candidates WHERE image_sha = $rankedCover), cover.sha256);
+             LEFT JOIN candidates c ON c.image_sha = cover.sha256;
             """;
         bool hasLocalCover;
         SeriesCoverCandidate? guessedCover;

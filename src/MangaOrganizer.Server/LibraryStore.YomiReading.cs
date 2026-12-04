@@ -4,6 +4,14 @@ namespace MangaOrganizer.Server;
 
 internal sealed partial class LibraryStore
 {
+    public SeriesMetadata? ReadPublishedMetadata(Guid root, string seriesKey)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, seriesKey, published: true);
+        return GroupExists(command, published: true) ? ReadMetadata(command) : null;
+    }
+
     public bool HasYomiReaderToken() => ReadYomiReaderTokenDigest() is not null;
 
     public string? CreateYomiReaderToken()

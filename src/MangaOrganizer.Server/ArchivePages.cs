@@ -7,7 +7,7 @@ using SharpCompress.Readers;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record ComicEntry(string FullName, long Length, Func<Stream> Open)
+internal sealed record ComicEntry(string FullName, long Length, Func<Stream> Open, uint? Checksum)
 {
     public string Name => Path.GetFileName(FullName);
 }
@@ -46,7 +46,7 @@ internal static class ArchivePages
                 var rar = RarArchive.Open(stream, new ReaderOptions { LeaveStreamOpen = true });
                 backend = rar;
                 entries = rar.Entries.Where(entry => !entry.IsDirectory && entry.IsComplete && !entry.IsEncrypted && entry.Key is not null)
-                    .Select(entry => new ComicEntry(entry.Key!.Replace('\\', '/'), entry.Size, entry.OpenEntryStream));
+                    .Select(entry => new ComicEntry(entry.Key!.Replace('\\', '/'), entry.Size, entry.OpenEntryStream, RarChecksum(entry)));
             }
             else
             {
@@ -54,7 +54,7 @@ internal static class ArchivePages
                 if (zip is null) return null;
                 backend = zip;
                 entries = zip.Entries.Where(entry => ((entry.ExternalAttributes >> 16) & 0xF000) is 0 or 0x8000)
-                    .Select(entry => new ComicEntry(entry.FullName.Replace('\\', '/'), entry.Length, entry.Open));
+                    .Select(entry => new ComicEntry(entry.FullName.Replace('\\', '/'), entry.Length, entry.Open, entry.Crc32));
             }
             var result = new ComicArchive(backend, entries.Where(entry => IsSafeName(entry.FullName)).ToArray());
             backend = null;
@@ -67,6 +67,18 @@ internal static class ArchivePages
         finally
         {
             backend?.Dispose();
+        }
+    }
+
+    private static uint? RarChecksum(RarArchiveEntry entry)
+    {
+        try
+        {
+            return (uint)entry.Crc;
+        }
+        catch (Exception error) when (error is ArgumentException or InvalidOperationException)
+        {
+            return null;
         }
     }
 
@@ -122,6 +134,20 @@ internal static class ArchivePages
         {
             using var stream = entry.Open();
             return RasterImage.Read(stream, entry.Length, maxBytes);
+        }
+        catch (Exception error) when (IsUnreadable(error))
+        {
+            return null;
+        }
+    }
+
+    public static (int Width, int Height)? ReadPageSize(ComicEntry entry, int maxBytes)
+    {
+        if (entry.Length is < 2 || entry.Length > maxBytes) return null;
+        try
+        {
+            using var stream = entry.Open();
+            return RasterImage.ReadPageSize(stream, (int)entry.Length);
         }
         catch (Exception error) when (IsUnreadable(error))
         {
