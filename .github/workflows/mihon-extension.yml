@@ -22,7 +22,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.3'
-      - run: sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0'
+      - name: Verify the preinstalled Android SDK
+        run: |
+          test -f "$ANDROID_HOME/platforms/android-37.2/android.jar"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner"
       - name: Build and lint the test APK
         run: gradle -p extensions/mihon assembleDebug lintRelease
       - name: Build the signed extension
