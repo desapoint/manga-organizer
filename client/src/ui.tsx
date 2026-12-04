@@ -157,7 +157,7 @@ export function Modal({ title, onClose, children, className = '', headerClassNam
     }}
     className={`m-auto ${wide ? 'w-[min(64rem,calc(100%-2rem))]' : 'w-[min(36rem,calc(100%-2rem))]'}
       max-h-[calc(100dvh-2rem)] grid-rows-[auto_minmax(0,1fr)_auto] overflow-clip rounded-xl
-      border border-line bg-panel p-0 text-ink backdrop:bg-black/70 open:grid ${className}`}>
+      border border-line bg-panel p-0 text-ink backdrop:bg-scrim/70 open:grid ${className}`}>
     <header className="min-w-0 px-4 pt-4 pb-2 sm:px-5 sm:pt-5">
       <div className={`flex items-center justify-between gap-3 wrap-anywhere ${headerClassName}`}>
         <SectionHeader id={id} title={title} />

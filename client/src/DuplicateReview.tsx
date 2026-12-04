@@ -20,7 +20,7 @@ type ReviewProps = {
 const percentage = new Intl.NumberFormat(undefined, { style: 'percent', maximumFractionDigits: 1 });
 const display = {
   matching: { track: 'bg-positive', text: 'text-positive' },
-  multiple: { track: 'bg-violet', text: 'text-accent-readable' },
+  multiple: { track: 'bg-accent', text: 'text-accent-readable' },
   single: { track: 'bg-control', text: 'text-ink' },
   missing: { track: 'bg-danger/65', text: 'text-danger' },
 };
@@ -164,8 +164,8 @@ export function DuplicateReview({ rootId, seriesKey, version, onSignedOut, onCha
             </>}
           </div>
           {cells.length > 0 && <div role="group" aria-label="File band styles" className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
-            <span className="inline-flex items-baseline gap-1.5"><CoverageMark pattern="solid" color="var(--color-control)" />Volume or bundle</span>
-            <span className="inline-flex items-baseline gap-1.5"><CoverageMark pattern="striped" color="var(--color-control)" />Standalone chapter</span>
+            <span className="inline-flex items-baseline gap-1.5"><CoverageMark pattern="solid" color="var(--palette-control)" />Volume or bundle</span>
+            <span className="inline-flex items-baseline gap-1.5"><CoverageMark pattern="striped" color="var(--palette-control)" />Standalone chapter</span>
           </div>}
           {visible.length ? <CoverageMap cells={visible} kind={kind} colors={colors} selected={selectedCell} highlighted={highlighted}
             onSelect={key => {

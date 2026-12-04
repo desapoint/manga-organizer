@@ -4,7 +4,9 @@ Yomifold Server uses an editorial, dark-first interface. The `INK//SHELF` direct
 
 ## Theme and shell
 
-Tailwind holds the theme tokens. Ink uses `#101015` canvas, `#141319` sidebar, `#1B1A22` surfaces, `#24222C` overlays, `#302D39` borders, `#F6F3FA` primary text and `#A6A2B6` secondary text. Violet `#BDA5FA` is the default accent. Mint `#96E2C5` and coral `#FFA5A2` are alternatives. Warning uses `#F4C478` and danger uses `#FF7D92`. Paper uses warm surfaces and charcoal text with darker semantic accents for legibility. Store appearance preferences in the current browser.
+The default Yomi theme follows the device's light or dark preference and shares the Android palette. It pairs midnight navy `#101827` with snow white `#F8FAFC`, using logo teal `#2DD4BF` in dark mode and deeper teal `#0F766E` in light mode. Ink and Paper retain their violet accents and dark and warm light surfaces, respectively. Mint and Coral are available in every theme. The reader uses the selected theme's dark palette. Store appearance preferences in the current browser.
+
+Define color values and map Tailwind's semantic color utilities in [palette.css](../client/src/palette.css). Use those roles for surfaces, text, controls and statuses. Coverage map colors identify separate files and use a dedicated data palette.
 
 Use a persistent 232px desktop sidebar with an icon-only compact mode and accessible labels. Put management modules in an expandable Tools submenu in the sidebar, including in compact mode. On phones, use bottom navigation for Overview, Library and Import intake. More contains the Tools submenu, Collections, Settings and sign-out. Respect safe areas and maintain 44px touch targets for primary actions. Keep destinations, status labels and outline focus consistent on both layouts.
 

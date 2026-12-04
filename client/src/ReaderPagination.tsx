@@ -26,7 +26,7 @@ export function ReaderPagination({ first, last, count, direction, spread, onPage
   </Button>;
 
   return <nav aria-label={rtl ? 'Right-to-left reading controls' : 'Left-to-right reading controls'}
-    className="grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 border-t border-line bg-reader-panel px-3 py-2 sm:gap-x-4">
+    className="grid shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2 border-t border-line bg-sidebar px-3 py-2 sm:gap-x-4">
     {rtl ? next : previous}
     <RangeSlider aria-label="Reading page" aria-valuetext={`Page ${preview ?? first} of ${count}`}
       dir={direction} min={1} max={count} value={preview ?? first} disabled={count <= 1} className="w-full"
@@ -65,11 +65,11 @@ export function ReaderPagination({ first, last, count, direction, spread, onPage
         const value = Number(target);
         if (Number.isInteger(value) && value >= 1 && value <= count) setTarget(String(onPage(value)));
       }}>
-        <label className="flex items-center gap-2 text-sm text-reader-muted">Page
+        <label className="flex items-center gap-2 text-sm text-muted">Page
           <input name="page" type="number" inputMode="numeric" min={1} max={count} step={1} required
             className="w-[5.25rem] tabular-nums" value={target} onChange={event => setTarget(event.currentTarget.value)} />
         </label>
-        <span aria-hidden="true" className="text-sm text-reader-muted tabular-nums">of {count}</span>
+        <span aria-hidden="true" className="text-sm text-muted tabular-nums">of {count}</span>
         <Button type="submit" variant="secondary" aria-label="Go to page">Go</Button>
       </form>
       {children}
