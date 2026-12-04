@@ -17,6 +17,7 @@ internal static class LibraryEndpoints
     {
         var library = api.MapGroup("/library/roots").RequireAuthorization();
         library.MapSeriesMetadata();
+        library.MapMetadataRefresh();
         library.MapFileCoverage();
         library.MapIntakeNaming();
         library.MapSeriesCovers();
@@ -274,6 +275,15 @@ internal static class LibraryEndpoints
         if (result.Numbering is { } numbering) return Results.Ok(numbering);
         if (result.QueuedId is { } action) return Results.Accepted(value: new { id = action });
         return Results.NoContent();
+    }
+
+    internal static bool TrySeriesKeys(string?[]? submitted, out string[] keys)
+    {
+        keys = [];
+        if (submitted is not { Length: >= 1 and <= 5000 } || submitted.Any(key => key is null || !IsSeriesKey(key)))
+            return false;
+        keys = submitted.Select(key => key!.ToLowerInvariant()).Distinct(StringComparer.Ordinal).ToArray();
+        return keys.Length == submitted.Length;
     }
 
     internal static IResult CoverResult(HttpContext context, byte[]? cover)

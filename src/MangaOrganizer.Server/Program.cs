@@ -97,11 +97,13 @@ builder.Services.AddSingleton<BookReader>();
 builder.Services.AddSingleton<ReaderProfileDetector>();
 builder.Services.AddSingleton(services => new ManagedFileOperations(services.GetRequiredService<LibraryStore>(), dataDirectory));
 builder.Services.AddSingleton(_ => new MetadataAgent(builder.Configuration["MANGA_ORGANIZER_METADATA_SERVICE_URL"]));
+builder.Services.AddSingleton<LibraryMetadataRefresh>();
 builder.Services.AddSingleton<AniListProgressSync>();
 builder.Services.AddSingleton<GitHubReleaseFeed>();
 builder.Services.AddSingleton(services => new ServerUpdater(services.GetRequiredService<GitHubReleaseFeed>(), installation, dataDirectory, args));
 builder.Services.AddHostedService(services => services.GetRequiredService<LibraryScanQueue>());
 builder.Services.AddHostedService<MetadataSuggestionWorker>();
+builder.Services.AddHostedService(services => services.GetRequiredService<LibraryMetadataRefresh>());
 builder.Services.AddHostedService<ReaderProfileDetectionWorker>();
 
 builder.Services.AddDataProtection()

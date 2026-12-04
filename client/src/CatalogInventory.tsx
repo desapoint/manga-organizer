@@ -1,7 +1,7 @@
 import {
   ArrowDown, ArrowDownAZ, ArrowDownWideNarrow, ArrowDownZA, ArrowLeft, ArrowUp, ArrowUpNarrowWide, BookOpen, ChevronLeft,
   ChevronRight, ChevronsLeft, ChevronsRight, Copy, FileCheck, FilePenLine, FolderInput, Folders, Group, ImagePlus, Info, Library, Link2, ListMinus,
-  ListOrdered, ListPlus, ListTree, Pencil, RefreshCw, Search, Settings2, Split, Trash2, X,
+  ListChecks, ListOrdered, ListPlus, ListTree, Pencil, RefreshCw, Search, Settings2, Split, Trash2, X,
 } from 'lucide-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
@@ -23,6 +23,7 @@ import { useToast } from './Toast';
 import { usePageOffset, usePageSize } from './PageSize';
 import { CoverDensity, CoverReadingBadge, defaultCoverColumns, LibraryCoverFrame, readingBadges } from './LibraryCoverSettings';
 import type { CoverReading } from './LibraryCoverSettings';
+import { LibrarySeriesActions } from './LibrarySeriesActions';
 import type { IntakeAniListMatch, IntakeCoverSource } from './IntakeSeriesMatch';
 import { EditReleaseTags, ReleaseSelectionActions } from './ReleaseTagsEditor';
 import { InventorySelectionControls, SelectionCheckbox, useInventorySelection } from './InventorySelection';
@@ -128,8 +129,9 @@ type SeriesSort = typeof librarySortOptions[number]['value'];
 type FileSort = typeof fileSortOptions[number]['value'];
 type IntakeFileSort = typeof intakeFileSortOptions[number]['value'];
 
-export function useInventoryPage<T>(url: string, version: string, onSignedOut: () => void, query?: Record<string, string> | URLSearchParams) {
-  const { offset, setOffset, pageSize } = usePageOffset();
+export function useInventoryPage<T>(url: string, version: string, onSignedOut: () => void,
+  query?: Record<string, string> | URLSearchParams, pageScope?: string) {
+  const { offset, setOffset, pageSize } = usePageOffset(pageScope);
   const [stored, setStored] = useState<{ url: string; page: Page<T> } | null>(null);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
@@ -625,10 +627,12 @@ export function FileInventory({ rootId, seriesKey, volume, version, onSignedOut,
   );
 }
 
+type SeriesSelection = { checked: boolean; disabled?: boolean; toggle: () => void };
+
 function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, actionsDisabled, initiallyOpen, coverDraft, onCoverDraftChange,
   selectedMatch = series.aniList?.metadata, onSelectMatch, ...inventory }: InventoryActions & CoverDraftProps & {
   series: Series; onInspect?: Inspect; coverVersion: string; catalogView: CatalogView;
-  selection?: { checked: boolean; disabled: boolean; toggle: () => void };
+  selection?: SeriesSelection;
   actionsDisabled?: boolean;
   initiallyOpen?: boolean;
   selectedMatch?: Metadata;
@@ -685,6 +689,20 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
     </div>
   </li>;
 
+  if (selection) return <li>
+    <SelectionCheckbox label={`Select ${series.title}`} checked={selection.checked} onChange={selection.toggle}
+      className="surface grid min-w-0 grid-cols-[auto_auto_minmax(0,1fr)] items-center gap-3 p-3
+        hover:bg-nav-hover sm:px-4 [&:has(:checked)]:border-accent [&:has(:checked)]:bg-nav-active">
+      {series.hasCover ? <SeriesCover rootId={inventory.rootId} seriesKey={series.coverSeriesKey ?? series.key}
+        available revision={coverVersion} className="h-14 w-10 rounded-md" />
+        : <span className="grid size-8 place-items-center rounded-lg bg-nav-active text-nav-icon"><Library className="size-4" aria-hidden="true" /></span>}
+      <span className="min-w-0 wrap-anywhere">
+        <span className="block font-semibold">{series.title}</span>
+        <span className="block text-sm text-muted">{series.fileCount.toLocaleString()} {series.fileCount === 1 ? 'file' : 'files'}</span>
+      </span>
+    </SelectionCheckbox>
+  </li>;
+
   return (
     <li className="surface relative grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-2
       p-3 hover:bg-nav-hover sm:gap-3 sm:px-4">
@@ -707,27 +725,33 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
   );
 }
 
-export function CoverGrid({ series, coverVersion, coverColumns = defaultCoverColumns }: {
+export function CoverGrid({ series, coverVersion, coverColumns = defaultCoverColumns, selection }: {
   series: Series[]; coverVersion: string; coverColumns?: number;
+  selection?: (item: Series) => SeriesSelection;
 }) {
   const gridTemplateColumns = coverColumns === defaultCoverColumns ? undefined :
     `repeat(auto-fill, minmax(min(100%, max(5.5rem, calc((100% + var(--cover-gap)) / ${coverColumns} - var(--cover-gap) - .01px))), 1fr))`;
   return (
     <ul className="m-0 grid list-none grid-cols-[repeat(auto-fill,minmax(min(100%,8rem),1fr))] gap-(--cover-gap) p-0
       [--cover-gap:1rem] sm:[--cover-gap:1.25rem]" role="list" aria-label="Series covers" style={{ gridTemplateColumns }}>
-      {series.map(item => (
-        <li key={item.rootId + item.key} className="min-w-0">
-          <WebLink href={seriesHref(item.rootId, item.key)} className="grid h-full content-start gap-1 rounded-xl border border-transparent
-            p-1 text-ink no-underline hover:border-line hover:bg-panel">
-            <LibraryCoverFrame reading={item.readingProgress}>
-              <SeriesCover rootId={item.rootId} seriesKey={item.coverSeriesKey ?? item.key} available={item.hasCover}
-                revision={coverVersion} gridThumbnail className="aspect-[2/3]" />
-            </LibraryCoverFrame>
-            <span className="line-clamp-2 min-h-10 px-1 pt-1 text-sm font-semibold wrap-anywhere" title={item.title}>{item.title}</span>
-            <span className="px-1 pb-1 text-xs text-muted">{item.fileCount.toLocaleString()} {item.fileCount === 1 ? 'file' : 'files'}</span>
-          </WebLink>
-        </li>
-      ))}
+      {series.map(item => {
+        const selected = selection?.(item);
+        const style = 'relative grid h-full content-start gap-1 rounded-xl border border-transparent p-1 text-ink no-underline hover:border-line hover:bg-panel';
+        const contents = <>
+          <LibraryCoverFrame reading={item.readingProgress}>
+            <SeriesCover rootId={item.rootId} seriesKey={item.coverSeriesKey ?? item.key} available={item.hasCover}
+              revision={coverVersion} gridThumbnail className="aspect-[2/3]" />
+          </LibraryCoverFrame>
+          <span className="line-clamp-2 min-h-10 px-1 pt-1 text-sm font-semibold wrap-anywhere" title={item.title}>{item.title}</span>
+          <span className="px-1 pb-1 text-xs text-muted">{item.fileCount.toLocaleString()} {item.fileCount === 1 ? 'file' : 'files'}</span>
+        </>;
+        return <li key={item.rootId + item.key} className="min-w-0">
+          {selected ? <SelectionCheckbox label={`Select ${item.title}`} checked={selected.checked} onChange={selected.toggle}
+            className={style + ' isolate [&:has(:checked)]:border-accent [&:has(:checked)]:bg-nav-active'}
+            indicatorClassName="absolute start-3 top-3 z-10 ring-4 ring-panel">{contents}</SelectionCheckbox>
+            : <WebLink href={seriesHref(item.rootId, item.key)} className={style}>{contents}</WebLink>}
+        </li>;
+      })}
     </ul>
   );
 }
@@ -913,9 +937,11 @@ function readIntakeReview<T extends object>(storageKey: string): T | undefined {
 }
 
 function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, coverColumns, search, sort, filters, catalogView, focusSeriesKey, reading = 'all',
+  librarySelection,
   ...inventory }: InventoryActions & {
   scanComplete: boolean; onInspect?: Inspect; coverVersion: string; coverGrid: boolean; coverColumns?: number; search: string; sort: SeriesSort | IntakeSort;
   filters: CatalogFilterValues; catalogView: CatalogView; focusSeriesKey?: string; reading?: ReadingStatus;
+  librarySelection?: ReturnType<typeof useInventorySelection>;
 }) {
   const { rootId, version, onSignedOut } = inventory;
   const matchStorageKey = 'manga-organizer-intake-matches:' + rootId;
@@ -929,10 +955,11 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
   params.set('search', search);
   params.set('sort', sort);
   params.set('view', catalogView);
+  const pageScope = params.toString();
   if (coverGrid && catalogView === 'library') params.set('includeReading', 'true');
   if (focusSeriesKey) params.set('seriesKey', focusSeriesKey);
   const { page, offset, setOffset, error, retry } = useInventoryPage<Series>(`${ROOTS_URL}/${rootId}/series`,
-    `${version}:${lookupRevision}`, onSignedOut, params);
+    `${version}:${lookupRevision}`, onSignedOut, params, pageScope);
   const queued = Boolean(onInspect && (page?.lookupQueued || page?.items.some(item => item.lookupQueued)));
   useEffect(() => {
     if (!queued) return;
@@ -949,7 +976,7 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
     }
   }, [matchStorageKey, matchChoices, coverStorageKey, coverDrafts, onInspect]);
   const canSelect = !!onInspect && !focusSeriesKey;
-  const pageKeys = canSelect ? page?.items.map(item => item.key) ?? [] : [];
+  const pageKeys = canSelect || librarySelection ? page?.items.map(item => item.key) ?? [] : [];
   const selection = useInventorySelection(String(offset), pageKeys, canSelect);
   const selected = (page?.items ?? []).filter(item => selection.selected.has(item.key)).map(item => {
     const chosen = selectedMatch(item);
@@ -959,6 +986,10 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
   const allSuggestionsSelected = suggestionKeys.length > 0 && suggestionKeys.every(key => selection.selected.has(key));
   const suggestionLabel = allSuggestionsSelected ? 'Deselect suggestions' : 'Select suggestions';
   const batchBusy = batchAction !== null;
+  const libraryItemSelection = librarySelection?.enabled ? (item: Series): SeriesSelection => ({
+    checked: librarySelection.selected.has(item.key), toggle: () => librarySelection.toggle([item.key]),
+  }) : undefined;
+  const pageSelected = pageKeys.filter(key => librarySelection?.selected.has(key)).length;
 
   function selectedMatch(item: Series) {
     const choice = matchChoices[item.key];
@@ -987,6 +1018,8 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
     <>
       {error && <InventoryError retry={retry}>Could not load the inventory.</InventoryError>}
       {!page && !error && <p role="status">Loading inventory…</p>}
+      {librarySelection && <LibrarySeriesActions rootId={rootId} selection={librarySelection} pageKeys={pageKeys}
+        allowDeletion={inventory.allowDeletion} onSignedOut={onSignedOut} onChanged={inventory.onDataChanged} />}
       {canSelect && pageKeys.length > 0 && <StickyActionBar label="Import series actions"
         trailing={<InventorySelectionControls selection={selection} pageIds={pageKeys} disabled={batchBusy}>
           <Button icon={allSuggestionsSelected ? ListMinus : ListPlus} variant="ghost" className={selectionIconClass}
@@ -1018,7 +1051,10 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
             catalogView === 'pending' ? 'No files awaiting import.' : 'No series match this view.'}</p>))}
       {page && page.total > 0 && (
         <>
-          {coverGrid ? <CoverGrid series={page.items} coverVersion={coverVersion} coverColumns={coverColumns} /> : (
+          {coverGrid ? <CoverGrid series={page.items} coverVersion={coverVersion} coverColumns={coverColumns} selection={libraryItemSelection} /> : <>
+            {librarySelection?.enabled && pageKeys.length > 0 && <SelectionCheckbox label="Select all visible series" showLabel
+              checked={pageSelected === pageKeys.length ? true : pageSelected > 0 ? 'mixed' : false}
+              onChange={() => librarySelection.toggle(pageKeys)} className="flex min-h-11 w-fit items-center gap-3 ps-3 text-sm text-muted sm:ps-4" />}
             <ul className={`m-0 grid min-w-0 list-none gap-2 p-0 ${onInspect ? 'intake-series-list' : ''}`} role="list" aria-label="Series groups">
               {page.items.map(series => <SeriesRow key={series.key} series={series} catalogView={catalogView} initiallyOpen={!!focusSeriesKey}
                 selectedMatch={selectedMatch(series)} onSelectMatch={candidate => selectMatch(series, candidate)}
@@ -1027,9 +1063,9 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
                   checked: selection.selected.has(series.key),
                   disabled: batchBusy,
                   toggle: () => selection.toggle([series.key]),
-                } : undefined} />)}
+                } : libraryItemSelection?.(series)} />)}
             </ul>
-          )}
+          </>}
           <PageControls label="Series pages" offset={offset} count={page.items.length} total={page.total} onChange={setOffset} />
         </>
       )}
@@ -1117,6 +1153,7 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
   const { tags } = useTagNames(saveFilters ? `${ROOTS_URL}/${inventory.rootId}/tags` : '', inventory.version, inventory.onSignedOut);
   const activeFilters = filterCounts(filters);
   const [catalogRevision, setCatalogRevision] = useState(0);
+  const librarySelection = useInventorySelection(inventory.rootId, [], false, true);
   const notify = useToast();
   const catalog = { ...inventory, version: `${inventory.version}:${catalogRevision}`, managedFolders, intakeDestinations, allowDeletion,
     intakeRootPath: intake ? rootPath : undefined, onQuickScan,
@@ -1162,7 +1199,9 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
     <section className="grid min-w-0 gap-3" aria-labelledby="inventory-heading">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <SectionHeader id="inventory-heading" title={intake ? 'Incoming inventory' : 'Inventory'} />
-        <div className="ms-auto flex max-w-full items-center gap-2">
+        <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-2">
+          {!intake && view !== 'files' && !librarySelection.enabled && <Button variant="secondary" icon={ListChecks}
+            onClick={librarySelection.start}>Select series</Button>}
           {coverView && <CoverDensity columns={coverColumns} visible={view === 'covers'}
             onChange={setCoverColumns} onSignedOut={inventory.onSignedOut} />}
           <div className="shrink-0">
@@ -1200,9 +1239,10 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
       {view === 'files' ? <FileInventory key={JSON.stringify([catalogView, query, fileOrder, reading, intake ? null : filters])} {...catalog} onInspect={onInspect}
         management={intake ? catalog : undefined} search={query} catalogView={catalogView} sort={fileOrder} filters={intake ? undefined : filters}
         reading={reading} onCoverageChanged={intake ? undefined : catalog.onDataChanged} /> :
-        <GroupedInventory key={JSON.stringify([inventory.rootId, view, catalogView, query, groupSort, reading, filters])}
+        <GroupedInventory key={intake ? JSON.stringify([inventory.rootId, view, catalogView, query, groupSort, filters]) : inventory.rootId}
           {...catalog} scanComplete={scanComplete} onInspect={onInspect} catalogView={catalogView}
-          coverVersion={coverVersion} coverGrid={view === 'covers'} coverColumns={coverColumns} search={query} sort={groupSort} filters={filters} reading={intake ? undefined : reading} />}
+          coverVersion={coverVersion} coverGrid={view === 'covers'} coverColumns={coverColumns} search={query} sort={groupSort} filters={filters}
+          librarySelection={intake ? undefined : librarySelection} reading={intake ? undefined : reading} />}
       {intakeDetails}
     </section>
   );

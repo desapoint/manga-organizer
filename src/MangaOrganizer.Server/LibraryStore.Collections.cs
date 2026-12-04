@@ -77,18 +77,28 @@ internal sealed partial class LibraryStore
         return command.ExecuteNonQuery() == 1;
     }
 
-    public bool SetCollectionMembership(Guid id, Guid root, string series, bool included)
+    public bool SetCollectionMembership(Guid id, Guid root, string series, bool included) =>
+        SetCollectionMembership(id, root, [series], included);
+
+    public bool SetCollectionMembership(Guid id, Guid root, string[] keys, bool included, bool requirePublished = false)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
-        using var command = GroupCommand(database, transaction, root, series, published: true);
+        using var command = database.CreateCommand();
+        command.Transaction = transaction;
         command.Parameters.AddWithValue("$id", id);
         command.CommandText = "SELECT 1 FROM series_collection WHERE id = $id AND filters IS NULL;";
-        if (command.ExecuteScalar() is null || included && !GroupExists(command)) return false;
-        command.CommandText = included
-            ? "INSERT OR IGNORE INTO series_collection_item VALUES ($id, $root, $series);"
-            : "DELETE FROM series_collection_item WHERE collection_id = $id AND root_id = $root AND series_key IN (SELECT value FROM json_each($seriesKeys));";
-        command.ExecuteNonQuery();
+        if (command.ExecuteScalar() is null) return false;
+        foreach (var key in keys)
+        {
+            using var member = GroupCommand(database, transaction, root, key, published: true);
+            if (included && !GroupExists(member, requirePublished)) return false;
+            member.Parameters.AddWithValue("$id", id);
+            member.CommandText = included
+                ? "INSERT OR IGNORE INTO series_collection_item VALUES ($id, $root, $series);"
+                : "DELETE FROM series_collection_item WHERE collection_id = $id AND root_id = $root AND series_key IN (SELECT value FROM json_each($seriesKeys));";
+            member.ExecuteNonQuery();
+        }
         transaction.Commit();
         return true;
     }

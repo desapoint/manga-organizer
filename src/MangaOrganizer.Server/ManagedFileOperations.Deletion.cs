@@ -6,7 +6,8 @@ namespace MangaOrganizer.Server;
 
 internal sealed record DeletionItem(string Path, long Size, bool Cover);
 internal sealed record DeletionPreview(string Revision, string RootPath, DeletionItem[] Items,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DeletionExclusion[]? Exclusions);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] DeletionExclusion[]? Exclusions,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Series);
 internal sealed record DeletionResult(string Path, bool Removed, string? Error);
 
 internal sealed partial class ManagedFileOperations
@@ -16,7 +17,8 @@ internal sealed partial class ManagedFileOperations
         var selection = InspectDeletion(root, scope, ids);
         return new(DeletionRevision(selection, scope, ids), selection.RootPath,
             selection.Media.Select(file => new DeletionItem(file.RelativePath, file.Size, false))
-                .Concat(selection.Covers.Select(file => new DeletionItem(file.RelativePath, file.Size, true))).ToArray(), selection.Exclusions);
+                .Concat(selection.Covers.Select(file => new DeletionItem(file.RelativePath, file.Size, true))).ToArray(),
+            selection.Exclusions, selection.Series);
     }
 
     public async Task<IReadOnlyList<DeletionResult>> Delete(Guid root, string scope, string[] ids, string revision, CancellationToken cancellationToken)

@@ -66,16 +66,18 @@ export function usePageSize() {
   return useContext(PageSizeContext).pageSize;
 }
 
-export function usePageOffset() {
+export function usePageOffset(scope = '') {
   const pageSize = usePageSize();
-  const [position, setPosition] = useState({ pageSize, offset: 0 });
-  const offset = position.pageSize === pageSize ? position.offset : 0;
-  if (position.pageSize !== pageSize) setPosition({ pageSize, offset: 0 });
+  const [position, setPosition] = useState({ pageSize, scope, offset: 0 });
+  const matches = position.pageSize === pageSize && position.scope === scope;
+  const offset = matches ? position.offset : 0;
+  if (!matches) setPosition({ pageSize, scope, offset: 0 });
   const setOffset = useCallback((next: number | ((offset: number) => number)) => {
     setPosition(current => {
-      const offset = typeof next === 'number' ? next : next(current.pageSize === pageSize ? current.offset : 0);
-      return current.offset === offset && current.pageSize === pageSize ? current : { pageSize, offset };
+      const matches = current.pageSize === pageSize && current.scope === scope;
+      const offset = typeof next === 'number' ? next : next(matches ? current.offset : 0);
+      return matches && current.offset === offset ? current : { pageSize, scope, offset };
     });
-  }, [pageSize]);
+  }, [pageSize, scope]);
   return { offset, setOffset, pageSize };
 }

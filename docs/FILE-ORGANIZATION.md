@@ -44,6 +44,10 @@ Folders start read-only. Enable **Allow reviewed file moves and renames** separa
 
 **Allow reviewed deletion** is a separate folder permission. It defaults to off for existing and newly added folders. When editing a folder and changing its location, choose the deletion permission for the new path.
 
+In the Library, choose **Select series** to open the action bar. Click a cover or anywhere on a series row to select or deselect it. Selections stay active as you change pages, filters or layouts in the same folder. The toolbar can add selected series to a manual collection, preview metadata updates and, where permitted, review deletion.
+
+**Update metadata** checks each series’ linked provider. **Fill in missing** preserves existing fields. **Refresh all** previews existing values that the provider would replace and flags manual values. Series without a linked provider are skipped. Applying writes the reviewed changes, and a series edited after the preview has to be reviewed again.
+
 On a Library series page, **More options → Delete series** previews the indexed files in the series in the current library folder. In Import, **Delete selected series** previews the files in checked series and **Delete selected files** previews the checked file paths. Series deletion includes indexed standalone covers when the selected files are the only media in the cover's folder and its subfolders. It clears unshared cached artwork and match suggestions when the corresponding files are gone. Confirm **Move to trash** to apply. Restore the files from **Tools → Organize → Managed trash**.
 
 The server revalidates the file digest and prepares a verified recovery copy before moving the source. It verifies a staged copy on the destination storage and publishes it without overwriting an existing path. The catalog updates the file location while preserving content identity, chapter coverage and reading progress. An archive cover can follow the file immediately, and existing folder artwork takes precedence. Recovery material uses additional storage in the server data directory and hidden recovery files on the media root.
