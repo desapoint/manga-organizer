@@ -6,9 +6,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 PLAN = Path(__file__).resolve().parents[1] / "packaging" / "release-plan.sh"
 NOTES = PLAN.with_name("release-notes.py")
+BUNDLE = PLAN.parent / "docker" / "bundle.py"
 
 
 def git(repo, *args):
@@ -35,7 +37,7 @@ def verify(repo):
     gh.chmod(0o755)
     env = {
         **os.environ, "PATH": f"{repo}:{os.environ['PATH']}",
-        "GITHUB_REPOSITORY": "desapoint/manga-organizer", "GITHUB_RUN_NUMBER": "77", "GITHUB_SHA": sha,
+        "GITHUB_REPOSITORY": "desapoint/yomifold-server", "GITHUB_RUN_NUMBER": "77", "GITHUB_SHA": sha,
     }
 
     def merged(number, timestamp):
@@ -47,6 +49,15 @@ def verify(repo):
     assert later["tag"] == "v0.1.0-snapshot.20261203010203.94"
     assert later["tag"] > earlier["tag"] and later["publish"] == later["prerelease"] == "true"
     assert later["pr"] == "94"
+    assert later["image"] == "ghcr.io/desapoint/manga-organizer"
+    project_url = "https://github.com/desapoint/yomifold-server"
+    image = f"{later['image']}:{later['tag']}"
+    bundle = Path(repo, "bundle")
+    subprocess.run([sys.executable, BUNDLE, bundle, image, image, project_url], check=True)
+    template = ElementTree.parse(bundle / "MangaOrganizer-unraid.xml")
+    assert template.findtext("Repository") == image
+    assert template.findtext("Registry") == f"{project_url}/pkgs/container/manga-organizer"
+    assert template.findtext("Icon") == f"{project_url}/raw/refs/heads/main/client/public/yomifold.png"
     assert plan(repo, env, "pull_request", "refs/pull/95/merge")["publish"] == "false"
     assert plan(repo, env, "push", "refs/tags/v0.1.0-prerelease.12") == {"build": "false"}
 
@@ -71,7 +82,7 @@ esac
 """)
     changelog = subprocess.check_output([
         sys.executable, NOTES, "--commit", "HEAD", "--previous", "v0.1.0",
-        "--repo", "desapoint/manga-organizer", "--url", "https://github.com/desapoint/manga-organizer",
+        "--repo", "desapoint/yomifold-server", "--url", "https://github.com/desapoint/yomifold-server",
     ], cwd=repo, env=env, text=True)
     assert "Apply the reviewed files after scanning." in changelog
     assert "Display the changelog before installing." in changelog

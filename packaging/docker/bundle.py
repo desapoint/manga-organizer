@@ -8,8 +8,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 def build(output, registry_image, archive_image, project_url):
     template_dir = Path(__file__).resolve().parent
-    project_owner, project_name = project_url.rsplit("/", 2)[-2:]
-    package_url = f"https://github.com/{project_owner}/{project_name}/pkgs/container/{project_name}"
+    package_name = registry_image.rsplit("/", 1)[-1].split("@", 1)[0].split(":", 1)[0]
+    package_url = f"{project_url}/pkgs/container/{package_name}"
     output.mkdir(parents=True, exist_ok=True)
     environment = (template_dir / ".env.example").read_text(encoding="utf-8")
     environment = environment.replace("__REGISTRY_IMAGE__", registry_image).replace("__ARCHIVE_IMAGE__", archive_image)

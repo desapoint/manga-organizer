@@ -1,6 +1,6 @@
-# Install Manga Organizer
+# Install Yomifold Server
 
-Each pull request merged into `main` produces a timestamped GitHub development prerelease. Tags such as `v0.1.0-snapshot.20261203142000.94` encode the merge time in UTC and the PR number. A pushed stable version tag such as `v0.1.0` publishes a full release. Release notes include the merged PR, its description when available, the commit, installation guidance and GitHub's change summary. Windows and Linux packages are self-contained. The Windows setup program is unsigned. Verify manually downloaded assets against `SHA256SUMS.txt`. [GitHub Releases](https://github.com/desapoint/manga-organizer/releases)
+Each pull request merged into `main` produces a timestamped GitHub development prerelease. Tags such as `v0.1.0-snapshot.20261203142000.94` encode the merge time in UTC and the PR number. A pushed stable version tag such as `v0.1.0` publishes a full release. Release notes include the merged PR, its description when available, the commit, installation guidance and GitHub's change summary. Windows and Linux packages are self-contained. The Windows setup program is unsigned. Verify manually downloaded assets against `SHA256SUMS.txt`. [GitHub Releases](https://github.com/desapoint/yomifold-server/releases)
 
 ## Database upgrades
 
@@ -21,19 +21,19 @@ Android, Windows and Linux clients use the server's WebUI. Use the Windows priva
 
 ## Windows x64
 
-Run the setup program to install for your Windows user. Open **Manga Organizer** from the Start menu or run `MangaOrganizer.exe` from the portable ZIP. It starts the server in the background and opens the WebUI, including the one-time setup page on first launch. Open **Manga Organizer** again to see the server status and choose **Open WebUI** or **Stop server**. After stopping it, choose **Start server** to run it again.
+Run the setup program to install for your Windows user. Open **Yomifold Server** from the Start menu or run `MangaOrganizer.exe` from the portable ZIP. It starts the server in the background and opens the WebUI, including the one-time setup page on first launch. Open **Yomifold Server** again to see the server status and choose **Open WebUI** or **Stop server**. After stopping it, choose **Start server** to run it again.
 
 Choose **Open server log** in the running server dialog to open the background server’s `server.log` in Notepad. The log is in the server data folder. Run `MangaOrganizer.Server.exe` directly when you need a terminal or want to pass server startup options.
 
 Choose and confirm an owner password of 12–256 characters. Use **Browse server** to choose an optional library folder, then finish setup and sign in. The server shows setup until an owner has been configured. On later launches it opens directly in server mode. The default data folder is `%LOCALAPPDATA%\MangaOrganizer`.
 
-The installer defaults to `http://127.0.0.1:8787`. Choose **Private local network** and a TCP port during setup to connect from another device on the same subnet at `http://<server-LAN-IP>:<port>`. Windows asks for administrator approval to create a firewall rule scoped to that executable, port, private network profile and local subnet. Finish the first-run owner setup on the server itself. Later, use **Modify** under Windows Installed Apps or **Modify Manga Organizer** in Start to change the port or network access. The installer keeps the library database and media. Portable installs can still configure the listener through `--urls` or `ASPNETCORE_URLS`.
+The installer defaults to `http://127.0.0.1:8787`. Choose **Private local network** and a TCP port during setup to connect from another device on the same subnet at `http://<server-LAN-IP>:<port>`. Windows asks for administrator approval to create a firewall rule scoped to that executable, port, private network profile and local subnet. Finish the first-run owner setup on the server itself. Later, use **Modify** under Windows Installed Apps or **Modify Yomifold Server** in Start to change the port or network access. The installer keeps the library database and media. Portable installs can still configure the listener through `--urls` or `ASPNETCORE_URLS`.
 
 In **Settings → Software updates**, select **Stable releases** or **Include prereleases**, then use **Check for updates** and **Review update**. The dialog shows the release changelog before you choose **Install and restart**. You can start the update from any browser signed in as the owner. Once the package is verified, the server shuts down gracefully and applies the update under its existing account. Installed Windows copies run Setup silently and reuse their registered port and firewall rule. Windows and Linux portable copies apply the verified archive. The running account needs write access to the installation directory.
 
 Release changelogs list **New features**, **Changes**, and **Fixes**, with details from the pull requests and commits included in the release. The WebUI also loads the full changelog when GitHub publishes it as a separate attachment.
 
-The updater keeps a copy of the previous binaries and restarts the server with its existing launch arguments. Startup backs up the database and runs pending migrations. Keep Settings open to see when the new version is ready. An installed copy running an older build that opens an interactive Setup wizard needs that wizard once to gain unattended updates. [GitHub Releases](https://github.com/desapoint/manga-organizer/releases)
+The updater keeps a copy of the previous binaries and restarts the server with its existing launch arguments. Startup backs up the database and runs pending migrations. Keep Settings open to see when the new version is ready. An installed copy running an older build that opens an interactive Setup wizard needs that wizard once to gain unattended updates. [GitHub Releases](https://github.com/desapoint/yomifold-server/releases)
 
 ## Linux x64 or ARM64
 
@@ -58,7 +58,7 @@ To install offline, run `docker load -i MangaOrganizer-docker-amd64.tar.gz` or u
 
 ## Unraid amd64
 
-1. Save `MangaOrganizer-unraid.xml` as `my-Manga-Organizer.xml` in `/boot/config/plugins/dockerMan/templates-user/` on the server. Open **Docker → Add Container** and select **Manga-Organizer** under user templates.
+1. Save `MangaOrganizer-unraid.xml` as `my-Yomifold-Server.xml` in `/boot/config/plugins/dockerMan/templates-user/` on the server. Open **Docker → Add Container** and select **Yomifold-Server** under user templates.
 2. Select a dedicated local appdata directory writable by UID and GID `1654`. For a new directory, an administrator can create it with `install -d -m 0700 -o 1654 -g 1654 /mnt/user/appdata/manga-organizer`. Pick an existing manga folder and enter the first-run password before applying the template.
 3. The template binds port `8787` to the Unraid host's loopback address. For a remote browser, forward it with `ssh -N -L 8787:127.0.0.1:8787 <user>@<unraid-host>` and open `http://127.0.0.1:8787` on your client. Clear the first-run password from the template after sign-in and apply the change.
 
@@ -66,8 +66,10 @@ For an offline Unraid install, load `MangaOrganizer-docker-amd64.tar.gz` on the 
 
 ## Upgrades and catalog setup
 
+Builds installed before the GitHub repository rename need one manual update from the new Releases page. On Windows, run the new installer over the existing installation. The installer reuses the existing program folder, server settings and library database. Docker Compose and Unraid continue to use the `ghcr.io/desapoint/manga-organizer` image. [GitHub Releases](https://github.com/desapoint/yomifold-server/releases)
+
 Container servers show an update notice when a new release is available. Use **View changelog** in **Settings → Software updates** to review the release before switching images. Copy the pinned image into **Repository** when editing the container in Unraid, then apply the change. In Docker Compose, set `MANGA_ORGANIZER_IMAGE` to that image in `.env` and run `docker compose up -d`. Keep the same `/config` volume and media mounts. When migrations are pending, the new server verifies a database and key backup and applies the migrations before serving the WebUI.
 
 Stop the running server before replacing binaries or changing the image. Back up its data directory or config volume and retain it across reinstalls. Open **Library settings** to add, edit or remove library and import folders. The server saves changes in SQLite. Existing first-launch paths and `MANGA_ORGANIZER_LIBRARY_ROOTS__0`, `MANGA_ORGANIZER_LIBRARY_ROOTS__1` and later values are used when seeding the database configuration. For Docker, bind-mount each folder before selecting it in the WebUI.
 
-For automation, merges to `main` publish development prereleases with versioned images and SHA-256 checksums. Pull requests and manual runs validate the same build without publishing. Physical Unraid, release signing and full platform qualification continue in the audit ledger. [Qualification matrix](https://github.com/desapoint/manga-organizer/blob/main/docs/source-audit/DEPLOYMENT-QUALIFICATION.md)
+For automation, merges to `main` publish development prereleases with versioned images and SHA-256 checksums. Pull requests and manual runs validate the same build without publishing. Physical Unraid, release signing and full platform qualification continue in the audit ledger. [Qualification matrix](https://github.com/desapoint/yomifold-server/blob/main/docs/source-audit/DEPLOYMENT-QUALIFICATION.md)

@@ -123,7 +123,7 @@ internal static class PortableUpdate
                 touched.Add(relative);
             }
             UpdateProcess.Restart(target, startupArguments);
-            Console.WriteLine($"Updated Manga Organizer. Previous portable binaries: {backup}");
+            Console.WriteLine($"Updated Yomifold Server. Previous portable binaries: {backup}");
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
         {

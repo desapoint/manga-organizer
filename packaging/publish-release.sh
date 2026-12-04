@@ -31,13 +31,13 @@ cp docs/INSTALL.md "$artifacts/INSTALL.md"
 
 notes=$(mktemp)
 trap 'rm -f "$notes"' EXIT
-title="Manga Organizer $TAG"
+title="Yomifold Server $TAG"
 flags=()
 repo_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
 if [[ "$RELEASE_PRERELEASE" == true ]]; then
   flags+=(--prerelease)
   when=$(date -u -d "$RELEASE_MERGED" '+%Y-%m-%d %H:%M:%S UTC')
-  title="Manga Organizer · $when · PR #$RELEASE_PR"
+  title="Yomifold Server · $when · PR #$RELEASE_PR"
   printf '**Development build** · merged %s\n\n' "$when" > "$notes"
   previous=$(git describe --first-parent --tags --match 'v[0-9]*' --exclude "$TAG" --abbrev=0 "$GITHUB_SHA" 2>/dev/null || true)
 else

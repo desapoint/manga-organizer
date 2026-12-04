@@ -135,7 +135,7 @@ internal static class DatabaseMigrations
         {
             if (applied >= Migrations.Length || rows.GetInt64(0) != applied + 1 || rows.GetString(1) != Migrations[applied].Name)
             {
-                throw new InvalidOperationException("The database migration history is incompatible with this version of Manga Organizer.");
+                throw new InvalidOperationException("The database migration history is incompatible with this version of Yomifold Server.");
             }
             applied++;
         }

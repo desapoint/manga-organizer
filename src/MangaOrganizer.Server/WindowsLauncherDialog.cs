@@ -23,7 +23,7 @@ internal static class WindowsLauncherDialog
                 Size = (uint)Marshal.SizeOf<DialogConfig>(),
                 Flags = 0x8, // Allow the window to close via Escape or the title bar.
                 CommonButtons = 0x20, // Close
-                WindowTitle = "Manga Organizer",
+                WindowTitle = "Yomifold Server",
                 MainInstruction = heading,
                 Content = message,
                 ButtonCount = (uint)choices.Length,
@@ -46,12 +46,12 @@ internal static class WindowsLauncherDialog
     {
         if (choices.Length == 0)
         {
-            MessageBoxW(IntPtr.Zero, message, "Manga Organizer", 0);
+            MessageBoxW(IntPtr.Zero, message, "Yomifold Server", 0);
             return Close;
         }
         var next = choices.Length > 2 ? "More actions" : choices.Length == 2 ? choices[1].Text : null;
         var details = next is null ? $"OK: {choices[0].Text}" : $"Yes: {choices[0].Text}\nNo: {next}";
-        var fallback = MessageBoxW(IntPtr.Zero, message + "\n\n" + details, "Manga Organizer", next is null ? 1u : 3u);
+        var fallback = MessageBoxW(IntPtr.Zero, message + "\n\n" + details, "Yomifold Server", next is null ? 1u : 3u);
         return fallback switch
         {
             1 or 6 => choices[0].Id,

@@ -272,7 +272,7 @@ internal static class LibraryEndpoints
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            return Results.BadRequest(new { message = "Choose an existing folder on this server that Manga Organizer can access." });
+            return Results.BadRequest(new { message = "Choose an existing folder on this server that Yomifold Server can access." });
         }
     }
 }

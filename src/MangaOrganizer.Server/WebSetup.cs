@@ -79,7 +79,7 @@ internal static class WebSetup
                     }
                     catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
                     {
-                        return Results.BadRequest(new { message = "Choose an existing folder on this server that Manga Organizer can access." });
+                        return Results.BadRequest(new { message = "Choose an existing folder on this server that Yomifold Server can access." });
                     }
                 }
 
@@ -98,7 +98,7 @@ internal static class WebSetup
         var setupUrl = $"{app.Urls.First().TrimEnd('/')}/setup#setup={token}";
         await using var control = OperatingSystem.IsWindows()
             ? new WindowsServerControl(WindowsServerControl.Name(AppContext.BaseDirectory), setupUrl, backgroundLogPath, app.Lifetime.StopApplication) : null;
-        Console.WriteLine($"Open this one-time link to set up Manga Organizer: {setupUrl}");
+        Console.WriteLine($"Open this one-time link to set up Yomifold Server: {setupUrl}");
         OpenBrowserOnWindows(setupUrl);
         await app.WaitForShutdownAsync();
         return completedIdentity;

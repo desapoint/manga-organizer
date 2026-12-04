@@ -6,6 +6,8 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <RuntimeIdentifiers>win-x64;linux-x64;linux-arm64</RuntimeIdentifiers>
     <ApplicationManifest Condition="'$(RuntimeIdentifier)' == 'win-x64'">WindowsApplication.manifest</ApplicationManifest>
+    <ApplicationIcon Condition="'$(OS)' == 'Windows_NT' Or '$(RuntimeIdentifier)' == 'win-x64'">../../packaging/windows/yomifold.ico</ApplicationIcon>
+    <Product>Yomifold Server</Product>
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Migrations/*.sql" />

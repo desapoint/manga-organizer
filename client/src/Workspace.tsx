@@ -208,7 +208,7 @@ export function Workspace({ location, serverId, signingOut, serverUnavailable, o
       <header className="border-b border-line bg-sidebar px-4 pt-[max(.75rem,env(safe-area-inset-top))] pb-3 desktop:hidden">
         <WebLink href="/" className="inline-flex rounded-xl no-underline"><Brand /></WebLink>
       </header>
-      <aside aria-label="Manga Organizer" className="sticky top-0 hidden h-svh flex-col gap-5 overflow-y-auto border-e border-line bg-sidebar
+      <aside aria-label="Yomifold Server" className="sticky top-0 hidden h-svh flex-col gap-5 overflow-y-auto border-e border-line bg-sidebar
         px-3.5 pt-5 pb-4 desktop:flex">
         <WebLink href="/" className="flex min-h-11 items-center rounded-xl no-underline"><Brand compact={compact} /></WebLink>
         <nav id="sidebar-navigation" className="grid gap-5" aria-label="Library views">

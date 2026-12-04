@@ -208,7 +208,7 @@ static FileStream? AcquireDataLease(string directory)
     }
     catch (Exception error) when (error is IOException or UnauthorizedAccessException)
     {
-        Console.Error.WriteLine("Could not lock the server data directory. Check its permissions and stop any other Manga Organizer process using it.");
+        Console.Error.WriteLine("Could not lock the server data directory. Check its permissions and stop any other Yomifold Server process using it.");
         Environment.ExitCode = 1;
         return null;
     }

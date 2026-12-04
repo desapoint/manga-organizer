@@ -1,6 +1,6 @@
 # INK//SHELF WebUI design
 
-Manga Organizer uses an editorial, dark-first interface. The `INK//SHELF` direction uses oversized page headings, close tracking, small section labels, readable technical paths, subtle borders and rounded surfaces. Artwork comes from the collection. Decorative motion respects the client's reduced-motion setting.
+Yomifold Server uses an editorial, dark-first interface. The `INK//SHELF` direction uses oversized page headings, close tracking, small section labels, readable technical paths, subtle borders and rounded surfaces. Artwork comes from the collection. Decorative motion respects the client's reduced-motion setting.
 
 ## Theme and shell
 
