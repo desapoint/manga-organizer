@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <uses-feature android:name="tachiyomi.extension" android:required="false" />
+    <application android:allowBackup="false" android:icon="@drawable/yomifold" android:label="Tachiyomi: Yomi Server">
+        <meta-data android:name="tachiyomi.extension.class" android:value=".YomiServer" />
+        <meta-data android:name="tachiyomix.name" android:value="Yomi Server" />
+        <meta-data android:name="tachiyomix.contentWarning" android:value="1" />
+    </application>
+</manifest>

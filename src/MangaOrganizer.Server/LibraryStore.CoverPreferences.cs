@@ -229,10 +229,10 @@ internal sealed partial class LibraryStore
         else
         {
             command.CommandText = """
-                INSERT INTO series_cover_preference(series_id, label, data, provider_url)
-                VALUES ($coverSeries, $label, $data, $url)
+                INSERT INTO series_cover_preference(series_id, label, data, provider_url, revision)
+                VALUES ($coverSeries, $label, $data, $url, lower(hex(randomblob(16))))
                 ON CONFLICT(series_id) DO UPDATE
-                    SET label = excluded.label, data = excluded.data, provider_url = excluded.provider_url;
+                    SET label = excluded.label, data = excluded.data, provider_url = excluded.provider_url, revision = excluded.revision;
                 """;
             command.Parameters.AddWithValue("$label", picture.Label!);
             command.Parameters.AddWithValue("$data", (object?)picture.Data ?? DBNull.Value);

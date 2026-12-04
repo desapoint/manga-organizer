@@ -1,4 +1,4 @@
-"""Exercise stable and timestamped GitHub release planning without contacting GitHub."""
+"""Exercise release triggers and version planning without contacting GitHub."""
 
 import json
 import os
@@ -17,12 +17,12 @@ def git(repo, *args):
     return subprocess.check_output(["git", "-C", repo, *args], text=True).strip()
 
 
-def plan(repo, env, event, ref, prs=()):
+def plan(repo, env, event, ref, prs=(), before=""):
     output = Path(repo, "plan.txt")
     output.unlink(missing_ok=True)
     subprocess.run(["bash", PLAN], cwd=repo, check=True, env={
         **env, "GITHUB_EVENT_NAME": event, "GITHUB_REF": ref, "GITHUB_REF_NAME": ref.rsplit("/", 1)[-1],
-        "GITHUB_OUTPUT": str(output), "FIXTURE_PRS": json.dumps([prs]),
+        "GITHUB_OUTPUT": str(output), "FIXTURE_PRS": json.dumps([prs]), "PUSH_BEFORE": before,
     })
     return dict(line.split("=", 1) for line in output.read_text().splitlines())
 
@@ -67,6 +67,39 @@ def verify(repo):
     snapshot = plan(repo, env, "push", "refs/heads/main", [merged(95, "2026-12-04T01:02:03Z")])
     assert snapshot["tag"] == "v0.1.1-snapshot.20261204010203.95"
 
+    before_changes = sha
+    for filename, build in (
+        ("docs/ROADMAP.md", False),
+        ("extensions/mihon/build.gradle.kts", False),
+        ("tests/foundation_smoke.py", False),
+        ("client/src/main.tsx", True),
+        ("src/MangaOrganizer.Server/Program.cs", True),
+        ("docs/INSTALL.md", True),
+        ("THIRD-PARTY-NOTICES.txt", True),
+        ("Dockerfile", True),
+        ("README.md", False),
+    ):
+        before = sha
+        target = Path(repo, filename)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("Changed release fixture\n")
+        git(repo, "add", "--", filename)
+        git(repo, "-c", "user.name=Release Test", "-c", "user.email=test@example.invalid",
+            "commit", "-qm", "Change " + filename)
+        sha = git(repo, "rev-parse", "HEAD")
+        event_env = {**env, "GITHUB_SHA": sha}
+        result = plan(repo, event_env, "push", "refs/heads/main", [merged(101, "2026-12-04T01:02:03Z")], before)
+        if build:
+            assert result["build"] == result["publish"] == "true", (filename, result)
+        else:
+            assert result == {"build": "false"}, (filename, result)
+
+    # A push can combine several commits and finish with a change that does not affect the server.
+    assert plan(repo, event_env, "push", "refs/heads/main", [merged(101, "2026-12-04T01:02:03Z")], before_changes)["build"] == "true"
+    assert plan(repo, event_env, "push", "refs/heads/main", [merged(101, "2026-12-04T01:02:03Z")], "a" * 40)["build"] == "true"
+    assert plan(repo, event_env, "push", "refs/tags/v0.1.1", before=sha)["publish"] == "true"
+    git(repo, "reset", "--hard", before_changes)
+
     for subject, body in (
         ("Add scan queue (#95)", "Keep the reviewed files in the queued request."),
         ("Add update review (#96)", "Display the changelog before installing."),
@@ -101,4 +134,4 @@ esac
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as repo:
         verify(repo)
-    print("Passed timestamped development versions, stable tags and release-channel planning.")
+    print("Passed server release input filtering, timestamped development versions, and stable tags.")

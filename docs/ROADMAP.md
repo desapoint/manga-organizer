@@ -58,12 +58,19 @@ The backlog defines dependencies, PR boundaries, tests and existing implementati
 
 Tools includes volume navigation, Duplicates, Versions, intake routing, and guarded maintenance. Import grouping and splitting can queue against reviewed files during a scan. The update review shows the release changelog before installation. The confirmed Library admission and reset rules are documented separately. [Tools and intake](TOOLS-AND-INTAKE.md)
 
+## Planned Mihon reader extension
+
+- [x] Build a local beta APK for stock Mihon using the authenticated `/api/yomi/v1` catalog and streaming interface. Include browse, Latest, search, covers, and chapter and whole-volume reading with local progress. [MO-022](EXPANDED-BACKLOG.md#implementation-backlog) · [Extension setup](../extensions/mihon/README.md)
+- [x] Add source connection settings and a revocable read-only server token. Keep library identities separate across server connections. Keep Yomifold Android on its built-in source when the extension is also installed.
+- [ ] Verify signed installation, trust, connection, and upgrade in an unmodified Mihon release on Android. Keep beta testing local. Review community distribution after qualification and owner approval. [Acceptance gate A40](EXPANDED-ACCEPTANCE.md#functional-and-failure-cases)
+
 ## Planned server operations
 
+- [ ] Let signed-in users save their own theme and accent when user accounts are supported. Use the server appearance for sign-in and as the default for accounts without an override.
 - [ ] Add opt-in scheduled updates for native servers using the selected stable or prerelease channel and an owner-defined maintenance window. Reuse the verified installer, graceful restart, and migration backup flow. Include a visible update history and defer installation during active file operations. Docker and Unraid updates are applied by their container manager.
 
 ## Decisions
 
-The remaining candidates, including scheduled acquisition, torrent and Usenet integrations, automated media cleanup outside managed trash, household accounts, offline reading and external reader or tracker integrations, are deferred. [Approved scope](IMPLEMENTATION-DECISIONS.md#owner-feature-selection) · [Feature selection](FEATURE-SELECTION.csv)
+The remaining candidates, including scheduled acquisition, torrent and Usenet integrations, automated media cleanup outside managed trash, household accounts, offline reading and external progress sync or tracker integrations, are deferred. [Approved scope](IMPLEMENTATION-DECISIONS.md#owner-feature-selection) · [Feature selection](FEATURE-SELECTION.csv)
 
 The import-to-reading MVP is the implementation baseline for this expansion. [MVP baseline](NEXT-MVP.md)

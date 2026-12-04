@@ -2,9 +2,39 @@ namespace MangaOrganizer.Server;
 
 internal sealed record LibraryPreferences(int CoverColumns, int PageSize);
 internal sealed record LibraryPreferenceChange(int? CoverColumns, int? PageSize);
+internal sealed record ServerAppearance(string Theme, string Accent)
+{
+    public static ServerAppearance Default { get; } = new("yomi", "default");
+}
+internal sealed record AppearanceChange(string? Theme, string? Accent);
 
 internal sealed partial class LibraryStore
 {
+    public ServerAppearance ReadAppearance()
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.CommandText = "SELECT theme, accent FROM library_settings WHERE singleton = 1;";
+        using var row = command.ExecuteReader();
+        row.Read();
+        return new(row.GetString(0), row.GetString(1));
+    }
+
+    public ServerAppearance SaveAppearance(AppearanceChange change)
+    {
+        using var database = OpenDatabase();
+        using var command = database.CreateCommand();
+        command.CommandText = """
+            UPDATE library_settings SET theme = COALESCE($theme, theme), accent = COALESCE($accent, accent)
+            WHERE singleton = 1 RETURNING theme, accent;
+            """;
+        command.Parameters.AddWithValue("$theme", (object?)change.Theme ?? DBNull.Value);
+        command.Parameters.AddWithValue("$accent", (object?)change.Accent ?? DBNull.Value);
+        using var row = command.ExecuteReader();
+        row.Read();
+        return new(row.GetString(0), row.GetString(1));
+    }
+
     internal string ReadUpdateChannel()
     {
         using var database = OpenDatabase();

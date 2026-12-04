@@ -50,7 +50,6 @@ async function changeSession(method: 'POST' | 'DELETE', password?: string) {
 
 function App() {
   const location = useWebLocation();
-  const { appearance, setAppearance } = useAppearance();
   const [connection, setConnection] = useState<Connection>('checking');
   const [serverUnavailable, setServerUnavailable] = useState<boolean>();
   const [connectionAttempt, setConnectionAttempt] = useState(0);
@@ -58,19 +57,19 @@ function App() {
   const [error, setError] = useState('');
   const notify = useToast();
   const returnToSignIn = useCallback(() => setConnection('signed-out'), []);
+  const { appearance, saving: appearanceSaving, refreshAppearance, saveAppearance } = useAppearance(returnToSignIn);
   usePersistentToast('server-connection', 'error', serverUnavailable === false ? null : serverUnavailable && 'Could not reach the server. Retrying…');
 
   const probeServer = useEffectEvent(async (signal: AbortSignal) => {
     if (connection === 'checking' || connection === 'unavailable') {
-      const next = await loadServer(signal);
-      if (signal.aborted || next === 'unavailable') return false;
+      const [next, reachable] = await Promise.all([loadServer(signal), refreshAppearance(signal)]);
+      if (signal.aborted || next === 'unavailable' || !reachable) return false;
       setConnection(next);
       return true;
     }
 
-    // An expired session still means the server is reachable. The active view handles sign-in.
-    const response = await fetch('/api/server', { cache: 'no-store', signal });
-    return response.status === 401 || (response.ok && typeof (await response.json() as Partial<Server> | null)?.id === 'string');
+    // Appearance is public, so this also checks reachability while signed out.
+    return refreshAppearance(signal);
   });
 
   useEffect(() => {
@@ -164,7 +163,8 @@ function App() {
     return <PageSizeProvider onSignedOut={returnToSignIn}>
       <ContainerUpdateNotice />
       <Workspace location={location} serverId={connection.id} signingOut={busy} serverUnavailable={serverUnavailable === true}
-        onSignOut={signOut} onSignedOut={returnToSignIn} appearance={appearance} onAppearanceChange={setAppearance} />
+        onSignOut={signOut} onSignedOut={returnToSignIn} appearance={appearance} appearanceSaving={appearanceSaving}
+        onAppearanceChange={saveAppearance} />
     </PageSizeProvider>;
   }
 

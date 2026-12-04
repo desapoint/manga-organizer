@@ -1,3 +1,6 @@
+using Microsoft.AspNetCore.Antiforgery;
+using System.Net.Http.Headers;
+
 namespace MangaOrganizer.Server;
 
 internal static class YomiReadingEndpoints
@@ -6,36 +9,55 @@ internal static class YomiReadingEndpoints
 
     public static void MapYomiReading(this RouteGroupBuilder api, Guid serverId)
     {
-        var reading = api.MapGroup("/yomi/v1").RequireAuthorization();
+        var token = api.MapGroup("/yomi/reader-token").RequireAuthorization();
+        token.MapGet("", (LibraryStore store) => Results.Ok(new { Configured = store.HasYomiReaderToken() }));
+        token.MapPost("", async (LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+            return store.CreateYomiReaderToken() is { } value ? Results.Ok(new { Token = value }) : Results.Conflict();
+        });
+        token.MapDelete("", async (LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+            store.RevokeYomiReaderToken();
+            return Results.NoContent();
+        });
+
+        var reading = api.MapGroup("/yomi/v1").AddEndpointFilter((invocation, next) =>
+        {
+            var context = invocation.HttpContext;
+            if (context.User.Identity?.IsAuthenticated != true && !IsReaderRequest(context))
+                return ValueTask.FromResult<object?>(Results.Unauthorized());
+            if (context.Request.Query.TryGetValue("server", out var expected) &&
+                (!Guid.TryParse(expected, out var requestedServer) || requestedServer != serverId))
+                return ValueTask.FromResult<object?>(Results.Conflict());
+            return next(invocation);
+        });
         reading.MapGet("", () => Results.Ok(new { id = serverId }));
 
         reading.MapGet("/series", (int? offset, int? limit, string? search, LibraryStore store) =>
-        {
-            var filters = SeriesFilters.FromInput(search, false, [], []);
-            if (filters is null || !LibraryEndpoints.IsValidPage(offset, limit)) return Results.BadRequest();
-            var page = store.ReadSeries(null, offset ?? 0, limit ?? 50, filters, view: "library");
-            return Results.Ok(new { page.Total, Items = page.Items.Select(item => new
-            {
-                item.RootId, item.Key, item.Title, item.HasCover,
-            }) });
-        });
+            ReadSeries(store, offset, limit, SeriesFilters.FromInput(search, false, [], [])));
+        reading.MapGet("/series/latest", (int? offset, int? limit, LibraryStore store) =>
+            ReadSeries(store, offset, limit, SeriesFilters.Empty, sort: "added"));
 
         reading.MapGet("/series/{root:guid}/{key}", (Guid root, string key, LibraryStore store, CancellationToken cancellation) =>
         {
-            if (!LibraryEndpoints.IsSeriesKey(key)) return Results.NotFound();
-            var series = store.ReadSeries(root, 0, 1, new("", false, [], []), seriesKey: key.ToLowerInvariant(),
-                view: "library").Items.FirstOrDefault();
-            if (series is null) return Results.NotFound();
+            if (ReadPublishedSeries(store, root, key, includeCoverRevision: true) is not { } series) return Results.NotFound();
             var chapters = ReadItems(store, root, series.Key, cancellation)
                 .Select(item => new { item.ContentId, item.Title, item.Chapter });
-            return Results.Ok(new { series.Title, series.HasCover, Chapters = chapters });
+            return Results.Ok(new { series.Title, series.HasCover, series.CoverRevision, Chapters = chapters });
         });
 
-        reading.MapGet("/series/{root:guid}/{key}/cover", (Guid root, string key, LibraryStore store, HttpContext context) =>
+        reading.MapGet("/series/{root:guid}/{key}/cover", async (Guid root, string key, LibraryStore store, MetadataAgent agent,
+            HttpContext context, CancellationToken cancellation) =>
         {
-            if (!LibraryEndpoints.IsSeriesKey(key) || store.FindPublishedSeries(root, key.ToLowerInvariant()) is not { } location)
+            if (ReadPublishedSeries(store, root, key) is not { CoverSeriesKey: { } coverKey } ||
+                store.ReadCover(root, coverKey) is not { } cover)
                 return Results.NotFound();
-            return LibraryEndpoints.CoverResult(context, store.ReadCover(location.RootId, location.SeriesKey, localOnly: true)?.Data);
+            var data = cover.Data;
+            if (data is null && cover.ProviderUrl is { } providerUrl)
+                data = await agent.DownloadCover(null, providerUrl, cancellation);
+            return LibraryEndpoints.CoverResult(context, data);
         });
 
         reading.MapGet("/chapters/{root:guid}/{contentId}", (Guid root, string contentId, BookReader books, CancellationToken cancellation) =>
@@ -55,6 +77,25 @@ internal static class YomiReadingEndpoints
                 ? ReaderEndpoints.PageResult(context, page) : ReaderEndpoints.Unavailable();
         });
     }
+
+    private static bool IsReaderRequest(HttpContext context) => HttpMethods.IsGet(context.Request.Method) &&
+        AuthenticationHeaderValue.TryParse(context.Request.Headers.Authorization, out var header) &&
+        header.Scheme.Equals("Bearer", StringComparison.OrdinalIgnoreCase) && header.Parameter is { } token &&
+        context.RequestServices.GetRequiredService<LibraryStore>().IsYomiReaderToken(token);
+
+    private static IResult ReadSeries(LibraryStore store, int? offset, int? limit, SeriesFilters? filters, string? sort = null)
+    {
+        if (filters is null || !LibraryEndpoints.IsValidPage(offset, limit)) return Results.BadRequest();
+        var page = store.ReadSeries(null, offset ?? 0, limit ?? 50, filters, sort, view: "library", includeCoverRevision: true);
+        return Results.Ok(new { page.Total, Items = page.Items.Select(item => new
+        {
+            item.RootId, item.Key, item.Title, item.HasCover, item.CoverRevision,
+        }) });
+    }
+
+    private static CatalogSeries? ReadPublishedSeries(LibraryStore store, Guid root, string key, bool includeCoverRevision = false) =>
+        LibraryEndpoints.IsSeriesKey(key) ? store.ReadSeries(root, 0, 1, SeriesFilters.Empty, seriesKey: key.ToLowerInvariant(),
+            view: "library", includeCoverRevision: includeCoverRevision).Items.FirstOrDefault() : null;
 
     private static IReadOnlyList<ReadingItem> ReadItems(LibraryStore store, Guid root, string key, CancellationToken cancellation)
     {

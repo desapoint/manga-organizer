@@ -4,7 +4,7 @@ Yomifold Server uses an editorial, dark-first interface. The `INK//SHELF` direct
 
 ## Theme and shell
 
-The default Yomi theme follows the device's light or dark preference and shares the Android palette. It pairs midnight navy `#101827` with snow white `#F8FAFC`, using logo teal `#2DD4BF` in dark mode and deeper teal `#0F766E` in light mode. Ink and Paper retain their violet accents and dark and warm light surfaces, respectively. Mint and Coral are available in every theme. The reader uses the selected theme's dark palette. Store appearance preferences in the current browser.
+The default Yomi theme follows the device's light or dark preference and shares the Android palette. It pairs midnight navy `#101827` with snow white `#F8FAFC`, using logo teal `#2DD4BF` in dark mode and deeper teal `#0F766E` in light mode. Ink and Paper retain their violet accents and dark and warm light surfaces, respectively. Mint and Coral are available in every theme. The reader uses the selected theme's dark palette. Settings saves one theme and accent for the whole server, including the sign-in screen. Per-user overrides are planned. [Roadmap](ROADMAP.md#planned-server-operations)
 
 Define color values and map Tailwind's semantic color utilities in [palette.css](../client/src/palette.css). Use those roles for surfaces, text, controls and statuses. Coverage map colors identify separate files and use a dedicated data palette.
 

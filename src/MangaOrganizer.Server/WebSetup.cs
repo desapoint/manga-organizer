@@ -33,6 +33,7 @@ internal static class WebSetup
         await using var app = builder.Build();
         app.UseWebUi();
         app.MapGet("/api/server", () => Results.Unauthorized());
+        app.MapGet("/api/appearance", () => Results.Ok(ServerAppearance.Default));
         app.MapGet("/api/setup", (HttpContext context) => IsLocal(context)
             ? Results.Ok(new { libraryConfigured = libraryRoots.Count > 0 })
             : Results.NotFound());

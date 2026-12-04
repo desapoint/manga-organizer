@@ -2,6 +2,8 @@
 
 User requirement: download through extensions made for Mihon/Tachiyomi and supported by Suwayomi. Reference [SW and MH](../REFERENCES.md); compare UC extension UI, MK optional Suwayomi and KK direct handoff. No specific third-party repository selected. Extension availability/compatibility varies; no promise that every APK works.
 
+For reading a Yomifold Server library from stock Mihon, see the [standalone Yomi Server source](REMOTE-READING.md#standalone-mihon-extension).
+
 ## Initial workflow
 
 Use a separately installed Suwayomi-Server instance accessed by a narrow adapter. The operator reviews extension repository trust and manages extension installation, updates and source settings in Suwayomi. Manga Organizer keeps one authoritative download queue and import path. [Approved acquisition scope](IMPLEMENTATION-DECISIONS.md#owner-feature-selection)
