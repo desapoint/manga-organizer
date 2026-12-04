@@ -11,7 +11,10 @@ dependencyResolutionManagement {
         google()
         mavenCentral()
         maven("https://jitpack.io") {
-            content { includeModule("com.github.keiyoushi", "extensions-lib") }
+            content {
+                includeModule("com.github.keiyoushi", "extensions-lib")
+                includeModule("com.github.mihonapp", "injekt")
+            }
         }
     }
 }
