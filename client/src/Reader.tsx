@@ -24,7 +24,7 @@ import { navigate } from './navigation';
 
 type ReadingPosition = { pageIndex: number; scrollOffset?: number };
 type Progress = ReadingPosition & { revision: number; completed: boolean };
-type Book = { title: string; pageCount: number; progress: Progress;
+type Book = { title: string; pageCount: number; pageRevision: number; progress: Progress;
   pageSizes: ReaderPageSize[];
   canSaveProfile: boolean;
   preferences: ReaderPreferences;
@@ -451,6 +451,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       tracked={!doNotTrack} completed={progress.completed} blocked={nextBlocked} rtl={forwardOnLeft}
       onNext={openNext} onMark={markFinished} onRetry={() => setEndingFailed(false)} />;
   const nextDisabled = atEnding ? !nextHref || nextBlocked || !!skipTile : atEnd && pageStatus !== 'ready';
+  const pageUrl = (page: number) => `${url}/pages/${page}?revision=${book?.pageRevision}`;
 
   return (
     <main className="reader-shell flex h-dvh flex-col overflow-hidden bg-reader-canvas text-ink
@@ -504,11 +505,11 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
             else if (!showControls && (!paged || zoom === 100 && fit === 'page') && pageStatus !== 'error') toggleControls();
           }}>
           {paged ? atEnding ? <ReaderFinishFrame className="h-full">{finishTile}</ReaderFinishFrame> :
-            <ReaderCanvas viewport={viewport} canvas={canvas} url={url} first={first} last={last} pageSizes={book.pageSizes} direction={direction}
+            <ReaderCanvas viewport={viewport} canvas={canvas} pageUrl={pageUrl} first={first} last={last} pageSizes={book.pageSizes} direction={direction}
             fit={fit} zoom={zoom} onSettled={readable => {
               setSettled({ view, readable });
               if (readable && forward) recordRead(first, { pageIndex: last });
-            }} /> : <ReaderScroll canvas={canvas} url={url} pages={book.pageSizes}
+            }} /> : <ReaderScroll canvas={canvas} pageUrl={pageUrl} pages={book.pageSizes}
             settings={readerSettings} zoom={zoom} target={scrollTarget} onPosition={(position, status) => {
               scrollPosition.current = position;
               setNavigation(current => current.page === position.page ? current : { page: position.page, forward: false });

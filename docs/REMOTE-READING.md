@@ -21,6 +21,8 @@ The authenticated `/api/yomi/v1` catalog lists published Library series and serv
 
 The catalog serves the same selected series cover as the Library. Cover URLs change when the artwork changes so a source refresh can replace cached images in Android. Series details include the description and author and artist credits. Manual credits in Edit metadata take precedence over matching AniList roles.
 
+Cover responses can be cached privately. When a client requests a cached URL again, it revalidates the image's ETag with the server. An unchanged cover returns HTTP 304 without image bytes. A changed cover is sent with a new ETag.
+
 The web reader and Android page API open the archive index and read image headers for page order and layout. The server decompresses, validates and sends individual pages when requested. A spread can begin displaying while its other page loads. When the filesystem can confirm the same file version as the library scan, reader startup reuses that verification. For older entries and storage without reliable change stamps, opening verifies the compressed file and later page requests validate against the verified archive's page checksums when available.
 
 Both readers share the server's two-minute cache of validated pages, including JPEG conversions. The server checks the archive location before serving a page and bounds the cache to 64 MiB.
@@ -32,6 +34,8 @@ Both readers share the server's two-minute cache of validated pages, including J
 | Later formats | CB7/7z, PDF and fixed-layout EPUB | Qualify each decoder on Windows and Docker and verify that its page anchors survive ordinary client handoffs. |
 
 JPEG XL pages are served as JPEG and JPEG XL covers are cached as JPEG. The server retains the original archive. The conversion uses the pixel format reported by the decoder to preserve colors and image width on Windows and Linux. Quick scan regenerates cached JPEG previews from the previous encoder. The reader shows the recognized archive cover as page 1 and counts it once. A readable ComicInfo `FrontCover` takes precedence. Otherwise, filenames such as `0.png`, `00.png`, `000.png`, `cover.png`, and `front-cover.png` can identify the cover. The rest of the pages retain natural order. ZIP entries with Windows path separators participate in the same safe page order.
+
+Web and mobile page manifests include the page processing revision. The archive content ID, page index, and revision identify a page URL that a device can reuse for one day. Older clients may omit the revision and revalidate on every request. When a client revalidates a served page, the server checks authorization and verifies the current archive before returning an empty `304 Not Modified`. This works after the shared two-minute image cache expires or the server restarts. The Android source and Mihon extension use the revision in their existing on-device cache keys.
 
 The reader shows the saved chapter or volume title when available, with the series title as the fallback. Show known volume and chapter numbers and the filename. Separate dialogs show series metadata and file details. The bottom slider and page-number field support direct navigation. The reader's direction setting applies to the slider, arrow keys, page buttons and tap zones. **Page turn zone width** sets each edge to 0–50% of the reading area. The zones are transparent while reading and show translucent diagonal stripes in Reader settings. You can save the width with the other reader settings. The header and footer sit outside the tap zones.
 

@@ -72,6 +72,7 @@ internal static class DatabaseMigrations
         new("0058-yomi-reader-token"),
         new("0059-library-reading-summary", (_, command, _) => CreateReadingSummaryTriggers(command)),
         new("0060-series-creator-credits"),
+        new("0061-reader-page-cache"),
     ];
 
     public static int Apply(string dataDirectory)

@@ -45,6 +45,7 @@ def verified_snapshot(data, source_schema, target_schema):
 def drop_work_crosswalk_schema(database):
     drop_reading_summary_schema(database)
     database.executescript("""
+        DROP TABLE reader_page_delivery;
         ALTER TABLE series_metadata DROP COLUMN manual_author;
         ALTER TABLE series_metadata DROP COLUMN manual_artist;
         DROP VIEW chapter_edition_member;

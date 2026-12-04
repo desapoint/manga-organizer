@@ -2,6 +2,7 @@ using System.Security.Claims;
 using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Net.Http.Headers;
 
 namespace MangaOrganizer.Server;
 
@@ -60,6 +61,7 @@ internal static class ReaderEndpoints
             {
                 book.Title,
                 PageCount = book.Pages.Count,
+                BookReader.PageRevision,
                 PageSizes = book.Pages.Select(page => new { page.Width, page.Height }),
                 Progress = store.ReadProgress(owner, content),
                 Series = store.ReadReaderSeries(book.Source, content),
@@ -134,13 +136,9 @@ internal static class ReaderEndpoints
                     ?.Source.FileId == candidate.FileId));
         });
 
-        reader.MapGet("/{contentId}/pages/{index:int}", (string contentId, int index, HttpContext context, BookReader books,
-            CancellationToken cancellationToken) =>
-        {
-            if (!TryContentId(contentId, out var content) || index < 0) return Results.NotFound();
-            var page = books.Page(content, index, cancellationToken, out var pageCount);
-            return page is not null ? PageResult(context, page) : index >= pageCount ? Results.NotFound() : Unavailable();
-        });
+        reader.MapGet("/{contentId}/pages/{index:int}", (string contentId, int index, string? revision, HttpContext context,
+            BookReader books, LibraryStore store, CancellationToken cancellationToken) =>
+            ReadPage(context, books, store, contentId, index, revision, cancellationToken));
 
         reader.MapPut("/{contentId}/progress", async (string contentId, ReadingChange change, HttpContext context, IAntiforgery antiforgery,
             LibraryStore store, BookReader books, CancellationToken cancellationToken) =>
@@ -187,11 +185,37 @@ internal static class ReaderEndpoints
     internal static bool TryOwner(HttpContext context, out Guid owner) =>
         Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out owner);
 
-    internal static IResult PageResult(HttpContext context, RasterImage page)
+    internal static IResult ReadPage(HttpContext context, BookReader books, LibraryStore store, string contentId,
+        int index, string? revision, CancellationToken cancellationToken, Guid? publishedRoot = null)
     {
         context.Response.Headers.CacheControl = "no-store";
+        if (!TryContentId(contentId, out var content) || index < 0) return Results.NotFound();
+
+        var currentRevision = BookReader.PageRevision;
+        var tag = new EntityTagHeaderValue($"\"{content}-{currentRevision}-{index}\"", isWeak: true);
+        var request = context.Request.GetTypedHeaders();
+        var delivered = store.WasReaderPageDelivered(content, currentRevision, index);
+        if (delivered && request.IfMatch.Count == 0
+            && request.IfNoneMatch.Any(candidate => candidate == EntityTagHeaderValue.Any || candidate.Compare(tag, useStrongComparison: false)))
+        {
+            if (!books.VerifyArchive(content, cancellationToken, publishedRoot)) return Unavailable();
+            SetPageCacheHeaders(context, revision, currentRevision);
+            context.Response.GetTypedHeaders().ETag = tag;
+            return Results.StatusCode(StatusCodes.Status304NotModified);
+        }
+
+        var page = books.Page(content, index, cancellationToken, out var pageCount, publishedRoot);
+        if (page is null) return index >= pageCount ? Results.NotFound() : Unavailable();
+        if (!delivered) store.RecordReaderPageDelivery(content, currentRevision, index);
+        SetPageCacheHeaders(context, revision, currentRevision);
+        return Results.File(page.Bytes, page.MediaType, entityTag: tag);
+    }
+
+    private static void SetPageCacheHeaders(HttpContext context, string? revision, int currentRevision)
+    {
+        context.Response.Headers.CacheControl = revision == currentRevision.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            ? "private, max-age=86400, immutable" : "private, no-cache";
         context.Response.Headers.XContentTypeOptions = "nosniff";
-        return Results.File(page.Bytes, page.MediaType);
     }
 
     internal static bool TryContentId(string value, out string content)
