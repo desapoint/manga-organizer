@@ -136,13 +136,13 @@ function SettingsDetails({ appearance, onAppearanceChange, serverId, onSignedOut
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span>Theme</span>
               <SegmentedControl label="Theme" value={appearance.theme}
-                options={[{ value: 'ink', label: 'Ink' }, { value: 'paper', label: 'Paper' }]}
+                options={[{ value: 'yomi', label: 'Yomi' }, { value: 'ink', label: 'Ink' }, { value: 'paper', label: 'Paper' }]}
                 onChange={theme => onAppearanceChange({ ...appearance, theme })} />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span>Accent</span>
               <SegmentedControl label="Accent" value={appearance.accent}
-                options={[{ value: 'violet', label: 'Violet' }, { value: 'mint', label: 'Mint' }, { value: 'coral', label: 'Coral' }]}
+                options={[{ value: 'default', label: 'Theme default' }, { value: 'mint', label: 'Mint' }, { value: 'coral', label: 'Coral' }]}
                 onChange={accent => onAppearanceChange({ ...appearance, accent })} />
             </div>
           </section>

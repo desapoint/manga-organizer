@@ -453,15 +453,15 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const nextDisabled = atEnding ? !nextHref || nextBlocked || !!skipTile : atEnd && pageStatus !== 'ready';
 
   return (
-    <main className="reader-shell flex h-dvh flex-col overflow-hidden bg-reader-canvas text-reader-ink
+    <main className="reader-shell flex h-dvh flex-col overflow-hidden bg-reader-canvas text-ink
       ps-[env(safe-area-inset-left)] pe-[env(safe-area-inset-right)] pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]">
       {(showControls || !book) && <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b border-line
-        bg-reader-panel px-3 py-2 lg:grid lg:grid-cols-[minmax(17.25rem,1fr)_minmax(0,2fr)_minmax(17.25rem,1fr)]">
+        bg-sidebar px-3 py-2 lg:grid lg:grid-cols-[minmax(17.25rem,1fr)_minmax(0,2fr)_minmax(17.25rem,1fr)]">
         <ActionLink variant="ghost" icon={ArrowLeft} href={back} className="justify-self-start">{backLabel}</ActionLink>
         <div className="order-last w-full min-w-0 text-center lg:order-0">
-          {doNotTrack && <p className="m-0 text-xs text-reader-muted">{intake ? 'Import preview' : 'Progress tracking off'}</p>}
+          {doNotTrack && <p className="m-0 text-xs text-muted">{intake ? 'Import preview' : 'Progress tracking off'}</p>}
           <h1 className="m-0 line-clamp-2 text-lg leading-tight font-semibold wrap-anywhere" title={heading}>{heading}</h1>
-          {book && <p className="m-0 truncate text-sm text-reader-muted" title={book.title}>{book.title}</p>}
+          {book && <p className="m-0 truncate text-sm text-muted" title={book.title}>{book.title}</p>}
         </div>
         {book && <div className="ms-auto flex gap-0.5 justify-self-end">
           <Button className={headerButton} variant="ghost" icon={Settings2} aria-label="Reader settings" title="Reader settings" onClick={() => setDialog('settings')} />
@@ -519,7 +519,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
             ending={atEnding ? finishTile : undefined}
             onFinish={enterEnding} onLeaveEnding={() => { if (enteredEnding.current) leaveEnding(); }} />}
         </div>
-        {paged && pageStatus === 'error' && <p role="alert" className="pointer-events-none absolute inset-x-0 bottom-0 m-0 bg-reader-panel p-3 text-center text-danger">
+        {paged && pageStatus === 'error' && <p role="alert" className="pointer-events-none absolute inset-x-0 bottom-0 m-0 bg-sidebar p-3 text-center text-danger">
           A page changed or could not be read. Return to the folder and rescan.
         </p>}
         {/* The scrollport handles pointer clicks so touch panning stays native. */}
@@ -553,7 +553,7 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
         className="fixed end-[max(.75rem,env(safe-area-inset-right))] bottom-[max(.75rem,env(safe-area-inset-bottom))] z-10"
         onClick={toggleControls} />}
       {dialog === 'settings' && <Modal title="Reader settings" wide onClose={() => setDialog(null)}
-        className="bg-reader-panel backdrop:bg-black/15!">
+        className="bg-sidebar backdrop:bg-scrim/15!">
         <div className="@container grid gap-5" aria-busy={selectingProfile || writingSettings}>
           <Select label="Reader profile" value={profileChoice} className="max-w-64"
             options={readerProfileChoices.filter(option => option.value !== 'custom' || profileChoice === 'custom')}

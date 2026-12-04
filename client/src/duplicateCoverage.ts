@@ -115,7 +115,7 @@ export function fileColors(files: CoverageFile[], kind: CoverageCell['kind']) {
         const index = nextStandalone.get(key) ?? 0;
         colors.set(file.fileId, coverageColor(index));
         nextStandalone.set(key, index + 1);
-      } else colors.set(file.fileId, 'var(--color-muted)');
+      } else colors.set(file.fileId, 'var(--palette-muted)');
       continue;
     }
     const keys = kind === 'volume' ? [...indexedVolumes(file)].map(volumeKey) : file.chapters.map(chapterKey);

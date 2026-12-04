@@ -114,7 +114,7 @@ export function LibraryCoverFrame({ children, reading }: { children: ReactNode; 
       <CoverReadingBadge status={reading?.status} />
       {showProgress && <div role="progressbar" aria-label="Reading progress"
         aria-valuemin={0} aria-valuemax={reading.total} aria-valuenow={reading.read} aria-valuetext={count}
-        className="absolute inset-x-0 bottom-0 h-(--cover-progress-height) bg-black/65"
+        className="absolute inset-x-0 bottom-0 h-(--cover-progress-height) bg-scrim/65"
         onPointerMove={event => {
           if (event.pointerType !== 'touch') setHoverX(event.clientX - event.currentTarget.getBoundingClientRect().left);
         }}

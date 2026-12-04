@@ -1,16 +1,16 @@
 import { useEffect, useState } from 'react';
 
-export type Appearance = { theme: 'ink' | 'paper'; accent: 'violet' | 'mint' | 'coral' };
+export type Appearance = { theme: 'yomi' | 'ink' | 'paper'; accent: 'default' | 'mint' | 'coral' };
 
-const defaults: Appearance = { theme: 'ink', accent: 'violet' };
+const defaults: Appearance = { theme: 'yomi', accent: 'default' };
 const storageKey = 'manga-organizer-appearance';
 
 function loadAppearance(): Appearance {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as Partial<Appearance> | null;
     return {
-      theme: saved?.theme === 'paper' ? 'paper' : 'ink',
-      accent: saved?.accent === 'mint' || saved?.accent === 'coral' ? saved.accent : 'violet',
+      theme: saved?.theme === 'ink' || saved?.theme === 'paper' ? saved.theme : defaults.theme,
+      accent: saved?.accent === 'mint' || saved?.accent === 'coral' ? saved.accent : defaults.accent,
     };
   } catch {
     return defaults;

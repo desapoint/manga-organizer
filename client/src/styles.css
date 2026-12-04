@@ -1,41 +1,11 @@
 @layer theme, base, components, utilities;
 @import "tailwindcss/theme.css" layer(theme);
+@import "./palette.css";
 @import "tailwindcss/utilities.css" layer(utilities) source(none);
 @source ".";
 
 @theme static {
   --breakpoint-desktop: 50rem;
-  --color-canvas: #101015;
-  --color-sidebar: #141319;
-  --color-panel: #1b1a22;
-  --color-elevated: #24222c;
-  --color-field: #15141b;
-  --color-inset: #17161e;
-  --color-line: #302d39;
-  --color-control: #756b86;
-  --color-ink: #f6f3fa;
-  --color-secondary: #e2dbee;
-  --color-label: #d9d3e3;
-  --color-muted: #a6a2b6;
-  --color-detail: #c7c1d3;
-  --color-violet: #bda5fa;
-  --color-mint: #96e2c5;
-  --color-coral: #ffa5a2;
-  --color-accent: var(--color-violet);
-  --color-accent-hover: color-mix(in srgb, var(--color-accent), white 20%);
-  --color-accent-readable: var(--color-accent);
-  --color-accent-ink: #231733;
-  --color-danger: #ff7d92;
-  --color-warning: #f4c478;
-  --color-positive: #96e2c5;
-  --color-nav-hover: var(--color-elevated);
-  --color-nav-active: color-mix(in srgb, var(--color-accent) 15%, var(--color-sidebar));
-  --color-nav-line: color-mix(in srgb, var(--color-accent) 43%, var(--color-sidebar));
-  --color-nav-icon: var(--color-accent-readable);
-  --color-reader-canvas: #09090d;
-  --color-reader-panel: #141319;
-  --color-reader-ink: #f6f3fa;
-  --color-reader-muted: #a6a2b6;
 }
 
 @layer base {
@@ -43,31 +13,6 @@
     @apply bg-canvas text-ink;
     font-family: system-ui, sans-serif;
     line-height: 1.5;
-    color-scheme: dark;
-  }
-
-  :root[data-accent='mint'] { --color-accent: var(--color-mint); }
-  :root[data-accent='coral'] { --color-accent: var(--color-coral); }
-
-  :root[data-theme='paper'] {
-    color-scheme: light;
-    --color-canvas: #f8f3ea;
-    --color-sidebar: #f0e8da;
-    --color-panel: #fffaf2;
-    --color-elevated: #eae1d4;
-    --color-field: #f6efe4;
-    --color-inset: #f7f0e6;
-    --color-line: #d7cbbf;
-    --color-control: #8d7e91;
-    --color-ink: #25212a;
-    --color-secondary: #432f49;
-    --color-label: #4e4355;
-    --color-muted: #655b6a;
-    --color-detail: #514757;
-    --color-accent-readable: color-mix(in srgb, var(--color-accent) 24%, #371f3f);
-    --color-danger: #a72b44;
-    --color-warning: #80540b;
-    --color-positive: #22674c;
   }
 
   * { box-sizing: border-box; }
@@ -98,7 +43,7 @@
 
 .range-slider {
   appearance: none;
-  background: linear-gradient(var(--range-direction, to right), var(--color-accent) var(--range-fill), var(--color-control) var(--range-fill))
+  background: linear-gradient(var(--range-direction, to right), var(--palette-accent) var(--range-fill), var(--palette-control) var(--range-fill))
     center / calc(100% - .875rem) .25rem no-repeat;
 }
 
@@ -109,20 +54,20 @@
   box-sizing: border-box;
   width: .875rem;
   height: .875rem;
-  border: 2px solid var(--color-field);
+  border: 2px solid var(--palette-field);
   border-radius: 50%;
-  background: var(--color-accent);
-  box-shadow: 0 0 0 1px var(--color-accent);
+  background: var(--palette-accent);
+  box-shadow: 0 0 0 1px var(--palette-accent);
 }
 
 .range-slider::-moz-range-thumb {
   box-sizing: border-box;
   width: .875rem;
   height: .875rem;
-  border: 2px solid var(--color-field);
+  border: 2px solid var(--palette-field);
   border-radius: 50%;
-  background: var(--color-accent);
-  box-shadow: 0 0 0 1px var(--color-accent);
+  background: var(--palette-accent);
+  box-shadow: 0 0 0 1px var(--palette-accent);
 }
 
 @media (forced-colors: active) {
@@ -137,7 +82,7 @@
 .select-viewport[data-radix-select-viewport] {
   max-height: calc(var(--select-list-height) - 2px);
   scrollbar-width: thin;
-  scrollbar-color: var(--color-control) var(--color-elevated);
+  scrollbar-color: var(--palette-control) var(--palette-elevated);
 }
 
 .select-viewport[data-radix-select-viewport]::-webkit-scrollbar {
@@ -145,8 +90,8 @@
   width: .55rem;
 }
 
-.select-viewport::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--color-control); }
-.select-viewport::-webkit-scrollbar-track { background: var(--color-elevated); }
+.select-viewport::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--palette-control); }
+.select-viewport::-webkit-scrollbar-track { background: var(--palette-elevated); }
 
 @layer components {
   .coverage-mark {
@@ -155,16 +100,16 @@
   }
 
   .coverage-mark[data-variant='band'] {
-    --coverage-fill: color-mix(in oklab, var(--coverage-color) 66%, var(--color-elevated));
+    --coverage-fill: color-mix(in oklab, var(--coverage-color) 66%, var(--palette-elevated));
   }
 
   .coverage-mark[data-pattern='striped'] {
     background-image: repeating-linear-gradient(135deg, transparent 0 2px,
-      color-mix(in oklch, var(--coverage-fill) 74%, black) 2px 4px);
+      color-mix(in oklch, var(--coverage-fill) 74%, var(--palette-scrim)) 2px 4px);
   }
 
   .coverage-label {
-    -webkit-text-stroke: 2px var(--color-elevated);
+    -webkit-text-stroke: 2px var(--palette-elevated);
     paint-order: stroke fill;
   }
 
@@ -176,18 +121,6 @@
     padding: 0;
   }
 
-  .reader-shell {
-    color-scheme: dark;
-    --color-ink: var(--color-reader-ink);
-    --color-muted: var(--color-reader-muted);
-    --color-secondary: #e2dbee;
-    --color-control: #756b86;
-    --color-line: #302d39;
-    --color-nav-hover: #24222c;
-    --color-accent-readable: var(--color-accent);
-    --color-danger: #ff7d92;
-    --color-warning: #f4c478;
-  }
   .surface { @apply min-w-0 rounded-xl border border-line bg-panel; }
   .auth-panel { @apply rounded-2xl; padding: clamp(1.25rem, 5vw, 2.25rem); }
   .error { @apply mt-4 text-danger; }
@@ -286,11 +219,12 @@
 
 @layer components {
   .progress-bar-striped, .reader-page-turn-preview {
-    --diagonal-stripes: repeating-linear-gradient(135deg, transparent 0 8px, var(--stripe-color, rgb(0 0 0 / 13%)) 8px 16px);
+    --diagonal-stripes: repeating-linear-gradient(135deg, transparent 0 8px,
+      var(--stripe-color, color-mix(in srgb, var(--palette-scrim) 13%, transparent)) 8px 16px);
   }
   .reader-page-turn-preview {
-    --stripe-color: rgb(0 0 0 / 22%);
-    background-color: color-mix(in srgb, var(--color-accent) 36%, transparent);
+    --stripe-color: color-mix(in srgb, var(--palette-scrim) 22%, transparent);
+    background-color: color-mix(in srgb, var(--palette-accent) 36%, transparent);
     background-image: var(--diagonal-stripes);
   }
   .progress-bar {
@@ -299,11 +233,11 @@
   .progress-bar::-webkit-progress-bar { background: transparent; }
   .progress-bar::-webkit-progress-value {
     border-radius: inherit;
-    background-color: var(--color-accent);
+    background-color: var(--palette-accent);
   }
   .progress-bar::-moz-progress-bar {
     border-radius: inherit;
-    background-color: var(--color-accent);
+    background-color: var(--palette-accent);
   }
   .progress-bar-striped::-webkit-progress-value {
     background-image: var(--diagonal-stripes);
@@ -312,7 +246,7 @@
     background-image: var(--diagonal-stripes);
   }
   .progress-bar-striped:indeterminate {
-    --stripe-color: var(--color-line);
+    --stripe-color: var(--palette-line);
     background-image: var(--diagonal-stripes);
   }
   @media (prefers-reduced-motion: no-preference) {

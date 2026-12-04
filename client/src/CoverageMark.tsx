@@ -9,6 +9,6 @@ export function CoverageMark({ pattern, color, fileId, variant = 'swatch', dimme
   pattern: 'solid' | 'striped'; color: string | undefined; fileId?: string; variant?: keyof typeof marks; dimmed?: boolean;
 }) {
   return <span aria-hidden="true" data-variant={variant} data-pattern={pattern} data-file={fileId}
-    style={{ '--coverage-color': color ?? 'var(--color-muted)' } as CSSProperties}
+    style={{ '--coverage-color': color ?? 'var(--palette-muted)' } as CSSProperties}
     className={`coverage-mark ${marks[variant]}${dimmed ? ' opacity-20' : ''}`} />;
 }
