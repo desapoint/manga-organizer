@@ -654,7 +654,7 @@ function SeriesRow({ series, onInspect, coverVersion, catalogView, selection, ac
             localOnly={coverDraft?.kind === 'automatic' || !series.hasMetadata} candidateId={coverDraft?.kind === 'local' ? coverDraft.candidateId : undefined}
             revision={coverVersion} className="intake-series-thumbnail" />}
         <ChooseSeriesCover {...draft} iconOnly url={seriesCoverUrl(inventory.rootId, series.key)} title={series.title}
-          candidate={selectedMatch} stage={!!series.aniList?.revision} onSignedOut={inventory.onSignedOut} onSaved={inventory.onDataChanged} />
+          candidate={selectedMatch} onSignedOut={inventory.onSignedOut} onSaved={inventory.onDataChanged} />
         <button type="button" className="intake-series-title flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-2 rounded-lg
           border-0 bg-transparent p-1 text-start text-ink hover:bg-nav-hover"
           title={series.title} aria-expanded={open} aria-controls={filesId} onClick={() => setOpen(value => !value)}>
@@ -903,11 +903,12 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
 
 type IntakeMatchChoices = Record<string, { revision: string; providerId: number }>;
 
-function readIntakeMatchChoices(storageKey: string): IntakeMatchChoices {
+function readIntakeReview<T extends object>(storageKey: string): T | undefined {
   try {
-    return (JSON.parse(sessionStorage.getItem(storageKey) ?? 'null') as IntakeMatchChoices | null) ?? {};
+    const value = JSON.parse(sessionStorage.getItem(storageKey) ?? 'null');
+    return value && typeof value === 'object' && !Array.isArray(value) ? value as T : undefined;
   } catch {
-    return {};
+    return undefined;
   }
 }
 
@@ -918,9 +919,10 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
 }) {
   const { rootId, version, onSignedOut } = inventory;
   const matchStorageKey = 'manga-organizer-intake-matches:' + rootId;
+  const coverStorageKey = 'manga-organizer-intake-cover-drafts:' + rootId;
   const [lookupRevision, setLookupRevision] = useState(0);
-  const [coverDrafts, setCoverDrafts] = useState<Record<string, CoverChoice>>({});
-  const [matchChoices, setMatchChoices] = useState(() => readIntakeMatchChoices(matchStorageKey));
+  const [coverDrafts, setCoverDrafts] = useState(() => readIntakeReview<Record<string, CoverChoice>>(coverStorageKey) ?? {});
+  const [matchChoices, setMatchChoices] = useState(() => readIntakeReview<IntakeMatchChoices>(matchStorageKey) ?? {});
   const [batchAction, setBatchAction] = useState<'link' | IntakeCoverSource | null>(null);
   const [grouping, setGrouping] = useState<Series[] | null>(null);
   const params = catalogFilterQuery(filters, catalogView === 'library', reading);
@@ -941,10 +943,11 @@ function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, co
     if (!onInspect) return;
     try {
       sessionStorage.setItem(matchStorageKey, JSON.stringify(matchChoices));
+      sessionStorage.setItem(coverStorageKey, JSON.stringify(coverDrafts));
     } catch {
       // Keep the choices available in the current view if browser storage is unavailable.
     }
-  }, [matchStorageKey, matchChoices, onInspect]);
+  }, [matchStorageKey, matchChoices, coverStorageKey, coverDrafts, onInspect]);
   const canSelect = !!onInspect && !focusSeriesKey;
   const pageKeys = canSelect ? page?.items.map(item => item.key) ?? [] : [];
   const selection = useInventorySelection(String(offset), pageKeys, canSelect);

@@ -169,6 +169,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
         preferredLabel: selection.kind === 'anilist' ? 'AniList cover' : selection.kind === 'local' ? localCandidate?.label ?? 'Local cover' : null,
       });
       setSelection(undefined);
+      onCoverDraftChange?.(undefined);
       onSelectionChange?.(undefined);
       setVersion(value => value + 1);
       notify('success', 'Series cover saved.');
@@ -197,7 +198,9 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
       <Button variant="ghost" aria-pressed={sameChoice(selected, automatic)} disabled={busy} onClick={() => select(automatic)}>
         Use automatic cover
       </Button>}
-    <Button disabled={!canSave || busy} onClick={() => void save()}>{busy ? 'Saving…' : 'Save cover'}</Button>
+    <Button disabled={!canSave || busy} onClick={() => void save()}>
+      {busy ? 'Saving…' : staging ? 'Keep for review' : 'Save cover'}
+    </Button>
   </>;
 
   return <section aria-label="Series cover choices" className="grid min-w-0 gap-3">
