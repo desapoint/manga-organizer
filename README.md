@@ -1,4 +1,6 @@
-# Manga Organizer
+<img src="client/public/yomifold.svg" width="64" height="64" alt="" />
+
+# Yomifold Server
 
 A documentation-first project for a unified, self-hosted manga library, acquisition manager and reader on Windows and Unraid/Docker.
 

@@ -3456,7 +3456,9 @@ def smoke(start, media, *, readonly=False):
         wait_for_server(url)
         first, second = Browser(url), Browser(url)
         html = first.request("/", 200).decode()
-        assert "<title>Manga Organizer</title>" in html
+        assert "<title>Yomifold Server</title>" in html
+        assert '<link rel="icon" type="image/svg+xml" href="/yomifold.svg"' in html
+        assert b"<title>Yomifold</title>" in first.request("/yomifold.svg", 200)
         verify_web_paths(first, html)
         (script,) = re.findall(r'<script[^>]+src="([^"]+)"', html)
         assert first.request(script, 200)

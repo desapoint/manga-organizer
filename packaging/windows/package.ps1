@@ -22,11 +22,31 @@ function Run-Setup([string] $Path, [string[]] $Flags) {
     }
 }
 
+function Assert-YomifoldIcon([string] $Path) {
+    $icon = [System.Drawing.Icon]::ExtractAssociatedIcon($Path)
+    if ($null -eq $icon) { throw "No application icon in $Path." }
+    try {
+        $bitmap = $icon.ToBitmap()
+        try {
+            $turquoise = [System.Drawing.Color]::FromArgb(45, 212, 191).ToArgb()
+            for ($y = 0; $y -lt $bitmap.Height; $y++) {
+                for ($x = 0; $x -lt $bitmap.Width; $x++) {
+                    if ($bitmap.GetPixel($x, $y).ToArgb() -eq $turquoise) { return }
+                }
+            }
+            throw "The application icon in $Path was missing the turquoise Yomifold mark."
+        } finally { $bitmap.Dispose() }
+    } finally { $icon.Dispose() }
+}
+
 $silent = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
 Run-Setup $compilerSetup ($silent + '/CURRENTUSER' + "/DIR=`"$compilerDir`"")
 $payloadPath = (Resolve-Path -LiteralPath $Payload).Path
 $outputPath = (Resolve-Path -LiteralPath $OutputDir).Path
 & "$compilerDir\ISCC.exe" "/DReleaseVersion=$Version" "/DPayloadDir=$payloadPath" "/O$outputPath" "$PSScriptRoot\installer.iss"
+Add-Type -AssemblyName System.Drawing
+Assert-YomifoldIcon "$outputPath\MangaOrganizer-Setup-win-x64.exe"
+Assert-YomifoldIcon "$payloadPath\MangaOrganizer.exe"
 
 $installation = Join-Path $env:RUNNER_TEMP 'manga-organizer-installed'
 $setupFlags = $silent + '/SP-' + "/DIR=`"$installation`""
@@ -41,14 +61,23 @@ try {
         !(Test-Path -LiteralPath $installedSetup)) {
         throw 'Windows Installed Apps did not get a working Modify command.'
     }
-    $startMenu = Join-Path ([Environment]::GetFolderPath('Programs')) 'Manga Organizer.lnk'
-    $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($startMenu)
+    $programs = [Environment]::GetFolderPath('Programs')
+    $startMenu = Join-Path $programs 'Yomifold Server.lnk'
+    $shell = New-Object -ComObject WScript.Shell
+    $shortcut = $shell.CreateShortcut($startMenu)
     if ($shortcut.TargetPath -ne "$installation\MangaOrganizer.exe") {
         throw 'The Start menu shortcut did not target the background launcher.'
     }
     python tests/foundation_smoke.py --app "$installation\MangaOrganizer.Server.exe"
 
+    $oldStart = Join-Path $programs 'Manga Organizer.lnk'
+    $oldShortcut = $shell.CreateShortcut($oldStart)
+    $oldShortcut.TargetPath = $shortcut.TargetPath
+    $oldShortcut.Save()
     Run-Setup $installedSetup ($setupFlags + '/LANACCESS=1' + '/WEBPORT=18787')
+    if ((Test-Path -LiteralPath $oldStart) -or !(Test-Path -LiteralPath $startMenu)) {
+        throw 'An upgrade did not replace the prior Start menu shortcut.'
+    }
     $network = Get-ItemProperty -LiteralPath $registryKey
     $rule = Get-NetFirewallRule -Name $ruleName
     $ports = Get-NetFirewallPortFilter -AssociatedNetFirewallRule $rule

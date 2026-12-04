@@ -58,30 +58,30 @@ internal static class WindowsAppLauncher
                     var actions = new List<(int Id, string Text)> { (OpenWebUi, "Open WebUI") };
                     if (File.Exists(state.LogPath)) actions.Add((OpenServerLog, "Open server log"));
                     actions.Add((Stop, "Stop server"));
-                    var choice = WindowsLauncherDialog.Show("Server running", "Manga Organizer is running.", actions.ToArray());
+                    var choice = WindowsLauncherDialog.Show("Server running", "Yomifold Server is running.", actions.ToArray());
                     if (choice == OpenWebUi) return OpenBrowser(state);
                     if (choice == OpenServerLog) return OpenLog(state.LogPath);
                     if (choice != Stop) return 0;
                     if (!StopAsync(name, state).GetAwaiter().GetResult())
-                        return Report(interactive, "The server is still running", "Try opening Manga Organizer again after it finishes stopping.");
+                        return Report(interactive, "The server is still running", "Try opening Yomifold Server again after it finishes stopping.");
 
-                    if (WindowsLauncherDialog.Show("Server stopped", "You can start Manga Organizer again from this window.",
+                    if (WindowsLauncherDialog.Show("Server stopped", "You can start Yomifold Server again from this window.",
                             (Start, "Start server")) != Start) return 0;
                 }
 
                 if (WindowsServerControl.Updating(name))
-                    return Report(interactive, "An update is installing", "Open Manga Organizer after the update finishes.");
+                    return Report(interactive, "An update is installing", "Open Yomifold Server after the update finishes.");
 
                 state = StartAsync(directory, name).GetAwaiter().GetResult();
                 if (state is null)
-                    return Report(interactive, "The server is unavailable", $"Check the server log and open Manga Organizer again.\n\n{LogPath()}");
+                    return Report(interactive, "The server is unavailable", $"Check the server log and open Yomifold Server again.\n\n{LogPath()}");
                 return interactive ? OpenBrowser(state) : 0;
             }
             finally { launcher.ReleaseMutex(); }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception or InvalidOperationException)
         {
-            return Report(interactive, "Manga Organizer could not complete the action", error.Message);
+            return Report(interactive, "Yomifold Server could not complete the action", error.Message);
         }
     }
 

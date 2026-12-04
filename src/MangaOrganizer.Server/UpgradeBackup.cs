@@ -57,8 +57,8 @@ internal static class UpgradeBackup
             ApplicationVersion = typeof(UpgradeBackup).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion,
             SourceSchema = previousSchema,
             TargetSchema = targetSchema,
-            RestoreWith = maintenance ? "Use the Manga Organizer version that created this maintenance snapshot." :
-                "Use the Manga Organizer version that was running before this upgrade.",
+            RestoreWith = maintenance ? "Use the Yomifold Server version that created this maintenance snapshot." :
+                "Use the Yomifold Server version that was running before this upgrade.",
             TableCounts = counts,
             Files = files,
             RecoveryFiles = "Media and file-recovery bytes remain in their original locations.",

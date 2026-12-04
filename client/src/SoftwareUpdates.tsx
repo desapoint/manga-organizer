@@ -87,7 +87,7 @@ export function ContainerUpdateNotice() {
       const result = await response.json() as Result;
       if (!request.signal.aborted && result.available && result.available.tag !== lastTag.current) {
         lastTag.current = result.available.tag;
-        notify('info', `Manga Organizer ${result.available.tag} is available for this container.`,
+        notify('info', `Yomifold Server ${result.available.tag} is available for this container.`,
           { href: '/settings', label: 'Open software updates' });
       }
     }
@@ -128,7 +128,7 @@ export function SoftwareUpdates({ onSignedOut }: { onSignedOut: () => void }) {
         setLoadError(false);
         if (sessionStorage.getItem(installedUpdate) === settings.version) {
           sessionStorage.removeItem(installedUpdate);
-          notify('success', `Manga Organizer ${settings.version} is ready.`);
+          notify('success', `Yomifold Server ${settings.version} is ready.`);
         }
       }
     }

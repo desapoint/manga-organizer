@@ -6,9 +6,11 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from xml.etree import ElementTree
 
 PLAN = Path(__file__).resolve().parents[1] / "packaging" / "release-plan.sh"
 NOTES = PLAN.with_name("release-notes.py")
+BUNDLE = PLAN.parent / "docker" / "bundle.py"
 
 
 def git(repo, *args):
@@ -48,6 +50,14 @@ def verify(repo):
     assert later["tag"] > earlier["tag"] and later["publish"] == later["prerelease"] == "true"
     assert later["pr"] == "94"
     assert later["image"] == "ghcr.io/desapoint/manga-organizer"
+    project_url = "https://github.com/desapoint/yomifold-server"
+    image = f"{later['image']}:{later['tag']}"
+    bundle = Path(repo, "bundle")
+    subprocess.run([sys.executable, BUNDLE, bundle, image, image, project_url], check=True)
+    template = ElementTree.parse(bundle / "MangaOrganizer-unraid.xml")
+    assert template.findtext("Repository") == image
+    assert template.findtext("Registry") == f"{project_url}/pkgs/container/manga-organizer"
+    assert template.findtext("Icon") == f"{project_url}/raw/refs/heads/main/client/public/yomifold.png"
     assert plan(repo, env, "pull_request", "refs/pull/95/merge")["publish"] == "false"
     assert plan(repo, env, "push", "refs/tags/v0.1.0-prerelease.12") == {"build": "false"}
 

@@ -37,7 +37,7 @@ internal static class UpdateProcess
             start.Environment[WindowsAppLauncher.BackgroundSetting] = "1";
         }
         foreach (var argument in startupArguments) start.ArgumentList.Add(argument);
-        using var restarted = Process.Start(start) ?? throw new IOException("Could not restart Manga Organizer.");
+        using var restarted = Process.Start(start) ?? throw new IOException("Could not restart Yomifold Server.");
     }
 
     private static ProcessStartInfo ServerProcess(string target) => new(Path.Combine(target, PortableUpdate.Executable))

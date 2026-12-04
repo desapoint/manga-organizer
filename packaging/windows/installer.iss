@@ -1,14 +1,15 @@
 [Setup]
 AppId={{18826A88-F7BC-48AB-9AA5-64EE67683D2D}
-AppName=Manga Organizer
+AppName=Yomifold Server
 AppVersion={#ReleaseVersion}
-AppPublisher=Manga Organizer
+AppPublisher=Yomifold Server
 AppPublisherURL=https://github.com/desapoint/yomifold-server
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 PrivilegesRequired=lowest
 DefaultDirName={localappdata}\Programs\Manga Organizer
 DisableProgramGroupPage=yes
+SetupIconFile=yomifold.ico
 UninstallDisplayIcon={app}\MangaOrganizer.exe
 OutputBaseFilename=MangaOrganizer-Setup-win-x64
 Compression=lzma2
@@ -21,17 +22,21 @@ RestartApplications=no
 Source: "{#PayloadDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{userprograms}\Manga Organizer"; Filename: "{app}\MangaOrganizer.exe"; WorkingDir: "{app}"
-Name: "{userprograms}\Modify Manga Organizer"; Filename: "{app}\MangaOrganizer.Setup.exe"; WorkingDir: "{app}"
+Name: "{userprograms}\Yomifold Server"; Filename: "{app}\MangaOrganizer.exe"; WorkingDir: "{app}"
+Name: "{userprograms}\Modify Yomifold Server"; Filename: "{app}\MangaOrganizer.Setup.exe"; WorkingDir: "{app}"
 
 [Registry]
 Root: HKCU; Subkey: "Software\MangaOrganizer\Install"; Flags: uninsdeletekey
+
+[InstallDelete]
+Type: files; Name: "{userprograms}\Manga Organizer.lnk"; Check: IsRegisteredUpgrade
+Type: files; Name: "{userprograms}\Modify Manga Organizer.lnk"; Check: IsRegisteredUpgrade
 
 [UninstallDelete]
 Type: files; Name: "{app}\MangaOrganizer.Setup.exe"
 
 [Run]
-Filename: "{app}\MangaOrganizer.exe"; Description: "Start Manga Organizer"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runasoriginaluser
+Filename: "{app}\MangaOrganizer.exe"; Description: "Start Yomifold Server"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent runasoriginaluser
 
 [Code]
 const
@@ -46,6 +51,11 @@ var
   PreviousLan: Cardinal;
   NewPort: Integer;
   NewLan: Boolean;
+
+function IsRegisteredUpgrade(): Boolean;
+begin
+  Result := (PreviousPath <> '') and (CompareText(ExpandConstant('{app}'), PreviousPath) = 0);
+end;
 
 function RuleName(): String;
 begin
@@ -72,7 +82,7 @@ begin
       ' -RemoteAddress LocalSubnet -LocalPort ' + IntToStr(Port) +
       ' -Program ' + PowerShellLiteral(ProgramPath);
     Script := Script + 'if ($rule) { Set-NetFirewallRule -Name ' + Rule + Properties + ' } ' +
-      'else { New-NetFirewallRule -Name ' + Rule + ' -DisplayName ''Manga Organizer WebUI (private LAN)''' +
+      'else { New-NetFirewallRule -Name ' + Rule + ' -DisplayName ''Yomifold Server WebUI (private LAN)''' +
       Properties + ' | Out-Null }';
   end
   else
@@ -104,7 +114,7 @@ begin
     NetworkPage.SelectedValueIndex := 0;
 
   PortPage := CreateInputQueryPage(NetworkPage.ID, 'WebUI port', 'Choose the TCP port',
-    'Use this port when opening Manga Organizer in a browser.');
+    'Use this port when opening Yomifold Server in a browser.');
   PortPage.Add('Port:', False);
   PortPage.Values[0] := IntToStr(PreviousPort);
 
@@ -159,7 +169,7 @@ begin
       if NewLan then
         NewPort := PreviousPort;
       FirewallWarning := 'Windows Firewall could not be changed. Existing network access was kept where available. ' +
-        'Run Modify Manga Organizer again to apply the firewall changes.';
+        'Run Modify Yomifold Server again to apply the firewall changes.';
     end;
   end;
 
@@ -190,6 +200,6 @@ begin
   begin
     Result := ChangeFirewall(False, '', 0);
     if not Result then
-      SuppressibleMsgBox('Approve removal of the Manga Organizer firewall rule to continue uninstalling.', mbError, MB_OK, IDOK);
+      SuppressibleMsgBox('Approve removal of the Yomifold Server firewall rule to continue uninstalling.', mbError, MB_OK, IDOK);
   end;
 end;

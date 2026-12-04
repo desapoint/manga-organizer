@@ -18,7 +18,7 @@ internal static class FolderBrowser
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            return Results.BadRequest(new { message = "Manga Organizer cannot open that folder on the server." });
+            return Results.BadRequest(new { message = "Yomifold Server cannot open that folder on the server." });
         }
     }
 

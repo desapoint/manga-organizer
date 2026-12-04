@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <Container version="2">
-  <Name>Manga-Organizer</Name>
+  <Name>Yomifold-Server</Name>
   <Repository>__REGISTRY_IMAGE__</Repository>
   <Registry>__PACKAGE_URL__</Registry>
   <Network>bridge</Network>
@@ -8,6 +8,7 @@
   <Privileged>false</Privileged>
   <Support>__PROJECT_URL__/issues</Support>
   <Project>__PROJECT_URL__</Project>
+  <Icon>__PROJECT_URL__/raw/refs/heads/main/client/public/yomifold.png</Icon>
   <Overview>Self-hosted manga library catalog. The development build exposes its WebUI on host loopback.</Overview>
   <Category>MediaApp:Books</Category>
   <WebUI>http://127.0.0.1:8787/</WebUI>

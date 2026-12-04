@@ -1,3 +1,7 @@
+Yomifold artwork from Yomifold Android, licensed under Apache-2.0.
+Master artwork: https://github.com/desapoint/yomifold-android/blob/7f9430f00eca1bc9ca29c8669fdf2ede9797190b/branding/yomifold.svg
+The app PNG and Windows ICO are raster exports of the master SVG.
+
 React and React DOM 19.3.1, and Scheduler 0.28.0
 Copyright (c) Meta Platforms, Inc. and affiliates.
 

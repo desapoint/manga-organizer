@@ -77,7 +77,7 @@ export function FirstRunSetup({ libraryConfigured }: SetupStatus) {
   return (
     <section className="surface auth-panel" aria-labelledby="setup-heading">
       <PageHeader id="setup-heading" section="First launch" title="Set up your server" />
-      {!token && <p>Open the one-time setup link shown in the Manga Organizer server window.</p>}
+      {!token && <p>Open the one-time setup link shown in the Yomifold Server server window.</p>}
       {token && (phase === 'editing' || phase === 'saving') && (
         <form className="mt-4" onSubmit={completeSetup}>
           <label htmlFor="setup-password">Owner password</label>

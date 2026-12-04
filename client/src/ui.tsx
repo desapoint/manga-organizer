@@ -1,4 +1,4 @@
-import { BookOpen, Search, X } from 'lucide-react';
+import { Search, X } from 'lucide-react';
 import { createContext, useContext, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { LucideIcon } from 'lucide-react';
 import type { ComponentProps, CSSProperties, MouseEvent, ReactNode } from 'react';
@@ -48,10 +48,8 @@ export function ActionLink({ variant = 'primary', size = 'regular', icon: Icon, 
 export function Brand({ compact = false }: { compact?: boolean }) {
   return (
     <span className="inline-flex min-w-0 items-center gap-2.5 text-sm leading-tight font-bold tracking-tight text-ink desktop:text-base">
-      <span className="grid size-9 shrink-0 place-items-center rounded-xl bg-linear-to-br from-accent-hover to-accent text-accent-ink">
-        <BookOpen className="size-5" aria-hidden="true" />
-      </span>
-      <span className={compact ? 'sr-only' : undefined}>Manga Organizer</span>
+      <img src="/yomifold.svg" width={36} height={36} alt="" className="size-9 shrink-0" />
+      <span className={compact ? 'sr-only' : undefined}>Yomifold</span>
     </span>
   );
 }
