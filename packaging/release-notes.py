@@ -73,7 +73,8 @@ def nest_headings(body):
 
 
 def git(*args):
-    return subprocess.check_output(["git", *args], text=True).strip()
+    # Keep the field and record separators when the last commit body is empty.
+    return subprocess.check_output(["git", *args], text=True).rstrip("\r\n")
 
 
 def pull_request(repository, number):

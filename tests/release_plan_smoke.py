@@ -107,6 +107,8 @@ def verify(repo):
     ):
         git(repo, "-c", "user.name=Release Test", "-c", "user.email=test@example.invalid",
             "commit", "--allow-empty", "-qm", subject, "-m", body)
+    git(repo, "-c", "user.name=Release Test", "-c", "user.email=test@example.invalid",
+        "commit", "--allow-empty", "-qm", "Reuse versioned reader pages")
     gh.write_text(r"""#!/bin/sh
 case "$2" in
   */95) printf '%s\n' '{"title":"Queue scan actions","body":"## New features\n\nApply the reviewed files after scanning.\n\n### Queue details\n\nKeep the original selection.\n\n## Fixes\n\nKeep replacements out of the action.\n\n## Validation\n\nTest report."}' ;;
@@ -120,6 +122,7 @@ esac
     assert "Apply the reviewed files after scanning." in changelog
     assert "Display the changelog before installing." in changelog
     assert "Leave an item pending when its content ID has changed." in changelog
+    assert "Reuse versioned reader pages" in changelog
     assert changelog.index("PR #95") < changelog.index("PR #96")
     assert [line for line in changelog.splitlines() if line.startswith("## ")] == ["## New features", "## Changes", "## Fixes"]
     new, remainder = changelog.split("## Changes", 1)
