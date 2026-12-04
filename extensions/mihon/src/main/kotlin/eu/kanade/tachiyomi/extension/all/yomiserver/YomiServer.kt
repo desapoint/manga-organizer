@@ -140,9 +140,15 @@ class YomiServer : HttpSource(), ConfigurableSource {
         val (_, id, root, content) = match.groupValues
         val server = connect(id)
         val path = "chapters/$root/$content"
-        val count = fetch(server.url(path)).getInt("pageCount")
+        val manifest = fetch(server.url(path))
+        val count = manifest.getInt("pageCount")
+        val revision = manifest.optInt("pageRevision")
         if (count <= 0) throw IOException("The server returned an empty archive.")
-        return List(count) { index -> Page(index, imageUrl = server.url("$path/pages/$index").toString()) }
+        return List(count) { index ->
+            val url = server.url("$path/pages/$index").newBuilder()
+            if (revision > 0) url.addQueryParameter("revision", revision.toString())
+            Page(index, imageUrl = url.build().toString())
+        }
     }
 
     override fun getMangaUrl(manga: SManga): String = baseUrl

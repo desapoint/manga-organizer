@@ -56,9 +56,9 @@ function visiblePosition(port: HTMLElement, strip: HTMLDivElement, axis: Axis, l
   return { page: low, offset };
 }
 
-export function ReaderScroll({ canvas, url, pages, settings, zoom, target, onPosition, onRead, ending, onFinish, onLeaveEnding }: {
+export function ReaderScroll({ canvas, pageUrl, pages, settings, zoom, target, onPosition, onRead, ending, onFinish, onLeaveEnding }: {
   canvas: RefObject<HTMLDivElement | null>;
-  url: string; pages: ReaderPageSize[]; settings: ReaderSettings; zoom: number; target: ScrollTarget;
+  pageUrl: (page: number) => string; pages: ReaderPageSize[]; settings: ReaderSettings; zoom: number; target: ScrollTarget;
   onPosition: (position: ScrollPosition, status: PageStatus) => void; onRead: (position: ScrollPosition) => void;
   ending?: ReactNode; onFinish: (readable: boolean) => void; onLeaveEnding: () => void;
 }) {
@@ -256,7 +256,7 @@ export function ReaderScroll({ canvas, url, pages, settings, zoom, target, onPos
         ...(vertical ? { width: `calc(var(--reader-width, 100cqw) * ${readingWidth / 100} * ${zoom / 100})` } :
           { height: `calc(var(--reader-height, 100cqh) * ${zoom / 100})` }),
       }}>
-        {nearby.has(page) && <img src={`${url}/pages/${page}`} data-page={page} alt={`Page ${page + 1} of ${pages.length}`}
+        {nearby.has(page) && <img src={pageUrl(page)} data-page={page} alt={`Page ${page + 1} of ${pages.length}`}
           fetchPriority={page === target.page ? 'high' : 'auto'}
           draggable={false} decoding="async" className="absolute inset-0 size-full select-none object-contain"
           hidden={unavailable.has(page)} />}

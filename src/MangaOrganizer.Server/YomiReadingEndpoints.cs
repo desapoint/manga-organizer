@@ -58,7 +58,7 @@ internal static class YomiReadingEndpoints
         {
             if (ReadPublishedSeries(store, root, key) is not { CoverSeriesKey: { } coverKey } ||
                 store.ReadCover(root, coverKey) is not { } cover)
-                return Results.NotFound();
+                return LibraryEndpoints.CoverResult(context, null);
             var data = cover.Data;
             if (data is null && cover.ProviderUrl is { } providerUrl)
                 data = await agent.DownloadCover(null, providerUrl, cancellation);
@@ -69,17 +69,12 @@ internal static class YomiReadingEndpoints
         {
             if (!ReaderEndpoints.TryContentId(contentId, out var content)) return Results.NotFound();
             return books.Open(content, cancellation, publishedRoot: root) is { } book
-                ? Results.Ok(new { PageCount = book.Pages.Count }) : ReaderEndpoints.Unavailable();
+                ? Results.Ok(new { PageCount = book.Pages.Count, BookReader.PageRevision }) : ReaderEndpoints.Unavailable();
         });
 
         reading.MapGet("/chapters/{root:guid}/{contentId}/pages/{index:int}", (Guid root, string contentId, int index,
-            BookReader books, HttpContext context, CancellationToken cancellation) =>
-        {
-            if (!ReaderEndpoints.TryContentId(contentId, out var content) || index < 0) return Results.NotFound();
-            var page = books.Page(content, index, cancellation, out var pageCount, publishedRoot: root);
-            return page is not null ? ReaderEndpoints.PageResult(context, page)
-                : index >= pageCount ? Results.NotFound() : ReaderEndpoints.Unavailable();
-        });
+            string? revision, BookReader books, LibraryStore store, HttpContext context, CancellationToken cancellation) =>
+            ReaderEndpoints.ReadPage(context, books, store, contentId, index, revision, cancellation, publishedRoot: root));
     }
 
     private static bool IsReaderRequest(HttpContext context) => HttpMethods.IsGet(context.Request.Method) &&

@@ -1,5 +1,7 @@
+using System.Security.Cryptography;
 using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Net.Http.Headers;
 
 namespace MangaOrganizer.Server;
 
@@ -190,8 +192,9 @@ internal static class LibraryEndpoints
                 ? Results.Ok(location) : Results.NoContent());
 
         library.MapGet("/{id:guid}/series/{seriesKey}/cover", (Guid id, string seriesKey, bool? highResolution, bool? localOnly, LibraryStore store, HttpContext context) =>
-            IsSeriesKey(seriesKey) && store.ReadCover(id, seriesKey.ToLowerInvariant(), highResolution == true, localOnly == true) is { } cover
-                ? SeriesCoverResult(context, cover) : Results.NotFound());
+            IsSeriesKey(seriesKey)
+                ? SeriesCoverResult(context, store.ReadCover(id, seriesKey.ToLowerInvariant(), highResolution == true, localOnly == true))
+                : Results.NotFound());
 
         library.MapGet("/{id:guid}/files/{fileId}/cover", (Guid id, string fileId, LibraryStore store, HttpContext context) =>
         {
@@ -236,10 +239,10 @@ internal static class LibraryEndpoints
     internal static bool IsFileId(string value) => value.Length == 32 && value.All(char.IsAsciiHexDigit);
     private static bool IsCatalogView(string? view) => view is null or "library" or "unassociated" || LibraryStore.IsIntakeView(view);
 
-    private static IResult SeriesCoverResult(HttpContext context, SeriesCoverPicture cover)
+    private static IResult SeriesCoverResult(HttpContext context, SeriesCoverPicture? cover)
     {
-        if (cover.ProviderUrl is not { } url) return CoverResult(context, cover.Data);
-        context.Response.Headers.CacheControl = "private, max-age=120";
+        if (cover?.ProviderUrl is not { } url) return CoverResult(context, cover?.Data);
+        context.Response.Headers.CacheControl = "private, no-cache";
         context.Response.Headers["Referrer-Policy"] = "no-referrer";
         return Results.Redirect(url);
     }
@@ -253,10 +256,11 @@ internal static class LibraryEndpoints
 
     internal static IResult CoverResult(HttpContext context, byte[]? cover)
     {
+        context.Response.Headers.CacheControl = "private, no-cache";
         if (cover is null) return Results.NotFound();
-        context.Response.Headers.CacheControl = "private, max-age=120";
         context.Response.Headers.XContentTypeOptions = "nosniff";
-        return Results.File(cover, CoverCache.MediaType(cover));
+        var etag = new EntityTagHeaderValue($"\"{Convert.ToHexStringLower(SHA256.HashData(cover))}\"");
+        return Results.File(cover, CoverCache.MediaType(cover), entityTag: etag);
     }
 
     private static async Task<IResult> SaveFolder(Guid? id, LibraryFolderChange change, LibraryStore store,

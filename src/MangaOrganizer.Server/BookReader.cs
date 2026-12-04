@@ -8,6 +8,8 @@ internal sealed record ReaderBook(string Title, IReadOnlyList<ArchivePage> Pages
 
 internal sealed class BookReader(LibraryStore store) : IDisposable
 {
+    // Increment when changes to page order or rendering need new client cache keys.
+    public const int PageRevision = 1;
     private const long MaxDecodedArchiveBytes = 2L * 1024 * 1024 * 1024;
     private const int MaxCachedPageBytes = 12 * 1024 * 1024;
     private readonly MemoryCache manifests = new(new MemoryCacheOptions { SizeLimit = 24_000 });
@@ -61,6 +63,18 @@ internal sealed class BookReader(LibraryStore store) : IDisposable
             return page;
         }
         return null;
+    }
+
+    public bool VerifyArchive(string contentId, CancellationToken cancellationToken, Guid? publishedRoot)
+    {
+        foreach (var source in store.ReadSources(contentId, publishedRoot))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var file = MediaFiles.Resolve(source.RootPath, source.RelativePath);
+            if (file is not null && ReadVerified(file, source, contentId, cancellationToken, _ => source) is not null)
+                return true;
+        }
+        return false;
     }
 
     public void Dispose()

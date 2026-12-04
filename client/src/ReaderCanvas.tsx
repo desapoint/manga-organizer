@@ -5,9 +5,9 @@ import type { ReadingDirection } from './ReaderPagination';
 export type ReaderFit = 'page' | 'width' | 'height' | 'original';
 type PageSize = { width: number; height: number };
 
-export function ReaderCanvas({ viewport, canvas, url, first, last, pageSizes, direction, fit, zoom, onSettled }: {
+export function ReaderCanvas({ viewport, canvas, pageUrl, first, last, pageSizes, direction, fit, zoom, onSettled }: {
   viewport: RefObject<HTMLDivElement | null>; canvas: Ref<HTMLDivElement>;
-  url: string; first: number; last: number; pageSizes: PageSize[]; direction: ReadingDirection;
+  pageUrl: (page: number) => string; first: number; last: number; pageSizes: PageSize[]; direction: ReadingDirection;
   fit: ReaderFit; zoom: number; onSettled: (readable: boolean) => void;
 }) {
   const [loaded, setLoaded] = useState<Partial<Record<number, PageSize | null>>>({});
@@ -45,7 +45,7 @@ export function ReaderCanvas({ viewport, canvas, url, first, last, pageSizes, di
     <div ref={canvas} className={`flex shrink-0 items-center ${direction === 'rtl' ? 'flex-row-reverse' : ''}`} style={canvasStyle}>
       {pages.map(page => {
         const size = displayedSize(page);
-        return <img key={page} src={url + '/pages/' + page} alt={`Page ${page + 1} of ${pageSizes.length}`}
+        return <img key={page} src={pageUrl(page)} alt={`Page ${page + 1} of ${pageSizes.length}`}
           width={size.width} height={size.height} fetchPriority={page === first ? 'high' : 'auto'}
           draggable={false} className="block h-auto max-w-none shrink-0 select-none"
           style={{ width: `${100 * size.width / width}%` }}

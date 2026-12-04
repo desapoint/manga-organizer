@@ -38,8 +38,10 @@ class Browser:
         self.opener = build_opener(HTTPCookieProcessor(self.cookies))
         self.headers = None
 
-    def request(self, path, expected, *, method="GET", body=None, token=None, setup_token=None, bearer=None):
-        headers = {"X-Setup-Token": setup_token} if setup_token is not None else {}
+    def request(self, path, expected, *, method="GET", body=None, token=None, setup_token=None, bearer=None, headers=None):
+        headers = dict(headers or {})
+        if setup_token is not None:
+            headers["X-Setup-Token"] = setup_token
         if token is not None:
             headers["X-CSRF-Token"] = token
         if bearer is not None:
@@ -231,6 +233,7 @@ def verify_web_setup(executable, fixture, media):
     with closing(sqlite3.connect(appdata / "organizer.sqlite")) as database:
         drop_reading_summary_schema(database)
         database.executescript("""
+            DROP TABLE reader_page_delivery;
             DROP TABLE schema_migration;
             DROP VIEW chapter_edition_member;
             DROP VIEW chapter_reference;
@@ -1795,12 +1798,29 @@ def verify_yomi_reading(owner, root_id, path):
     assert details["chapters"][-1]["title"].startswith("Volume 1")
     assert details["hasCover"]
     automatic = owner.request(cover_url, 200)
+    automatic_etag = owner.headers["ETag"]
+    assert automatic_etag and owner.headers["Cache-Control"] == "private, no-cache"
     assert automatic == owner.request(url + "/cover", 200)
+    assert owner.headers["ETag"] == automatic_etag
+    cached_automatic = {"If-None-Match": automatic_etag}
+    assert owner.request(url + "/cover", 304, headers=cached_automatic) == b""
+    assert owner.headers["ETag"] == automatic_etag and owner.headers["Cache-Control"] == "private, no-cache"
+    anonymous.request(url + "/cover", 401, headers=cached_automatic)
+    file_cover = f"{LIBRARY_ROOTS}/{root_id}/files/{archive['id']}/cover"
+    owner.request(file_cover, 200)
+    assert owner.request(file_cover, 304, headers={"If-None-Match": owner.headers["ETag"]}) == b""
     options = json.loads(owner.request(url + "/cover-options?published=true", 200))
     selected = next(cover for cover in options["items"] if "Ch.10" in cover["label"])
+    candidate = url + f"/cover-options/{selected['id']}?published=true"
+    owner.request(candidate, 200)
+    assert owner.request(candidate, 304, headers={"If-None-Match": owner.headers["ETag"]}) == b""
     preference = url + "/cover-preference?published=true"
     owner.request(preference, 204, method="PUT", token=owner.csrf(), body={"candidateId": selected["id"]})
-    chosen = owner.request(url + "/cover", 200)
+    chosen = owner.request(url + "/cover", 200, headers=cached_automatic)
+    chosen_etag = owner.headers["ETag"]
+    assert chosen_etag and chosen_etag != automatic_etag
+    assert owner.request(url + "/cover", 304, headers={"If-None-Match": "W/" + chosen_etag}) == b""
+    assert owner.headers["ETag"] == chosen_etag
     assert chosen != automatic and owner.request(cover_url, 200) == chosen, "Android should receive the selected cover"
     chosen_details = json.loads(owner.request(series_url, 200))
     assert chosen_details["coverRevision"] != details["coverRevision"]
@@ -1813,13 +1833,15 @@ def verify_yomi_reading(owner, root_id, path):
     owner.request(preference, 204, method="DELETE", token=owner.csrf())
     assert owner.request(cover_url, 200) == automatic
     assert json.loads(owner.request(series_url, 200))["coverRevision"] == details["coverRevision"]
-    assert json.loads(owner.request(chapter_url, 200)) == {"pageCount": 2}
+    manifest = json.loads(owner.request(chapter_url, 200))
+    assert manifest["pageCount"] == 2 and manifest["pageRevision"] > 0
     owner.request(f"{api}/chapters/{uuid4()}/{archive['contentId']}/pages/0", 422)
     for index, data in enumerate(pages):
         assert owner.request(f"{chapter_url}/pages/{index}", 200) == data
     owner.request(f"{chapter_url}/pages/2", 404)
     browser_book = json.loads(owner.request(f"/api/reader/{archive['contentId']}", 200))
     assert browser_book["progress"]["revision"] == 0
+    assert browser_book["pageRevision"] == manifest["pageRevision"]
     token_url = "/api/yomi/reader-token"
     assert json.loads(owner.request(token_url, 200)) == {"configured": False}
     owner.request(token_url, 400, method="POST")
@@ -1834,10 +1856,30 @@ def verify_yomi_reading(owner, root_id, path):
     anonymous.request(api + "?server=" + str(uuid4()), 409, bearer=bearer)
     assert json.loads(anonymous.request(f"{api}/series{query}", 200, bearer=bearer))["items"]
     assert json.loads(anonymous.request(f"{api}/series/latest", 200, bearer=bearer))["items"]
+    assert anonymous.request(cover_url, 304, headers=cached_automatic, bearer=bearer) == b""
     assert json.loads(anonymous.request(chapter_url, 200, bearer=bearer))["pageCount"] == browser_book["pageCount"]
     for index, data in enumerate(pages):
-        web = owner.request(f"/api/reader/{archive['contentId']}/pages/{index}", 200)
-        assert anonymous.request(f"{chapter_url}/pages/{index}", 200, bearer=bearer) == web == data
+        browser_page = f"/api/reader/{archive['contentId']}/pages/{index}"
+        mobile_page = f"{chapter_url}/pages/{index}"
+        version = f"?revision={manifest['pageRevision']}"
+        assert owner.request(browser_page + version, 200) == data
+        assert owner.headers["Cache-Control"] == "private, max-age=86400, immutable"
+        tag = owner.headers["ETag"]
+        assert tag
+        conditional = {"If-None-Match": tag}
+        assert owner.request(browser_page + version, 304, headers=conditional) == b""
+        assert owner.headers["ETag"] == tag
+        assert anonymous.request(mobile_page + version, 304, bearer=bearer, headers=conditional) == b""
+        assert anonymous.headers["Cache-Control"] == "private, max-age=86400, immutable"
+        anonymous.request(mobile_page + version, 401, headers=conditional)
+        wrong_root = f"{api}/chapters/{uuid4()}/{archive['contentId']}/pages/{index}"
+        anonymous.request(wrong_root + version, 422, bearer=bearer, headers=conditional)
+        for legacy in ("", "?revision=0"):
+            assert anonymous.request(mobile_page + legacy, 200, bearer=bearer) == data
+            assert anonymous.headers["Cache-Control"] == "private, no-cache"
+            assert anonymous.request(mobile_page + legacy, 304, bearer=bearer, headers=conditional) == b""
+        other_tag = {"If-None-Match": '"different-page"'}
+        assert owner.request(browser_page + version, 200, headers=other_tag) == data
     verify_reader_loads_pages_on_demand(owner, anonymous, root_id, path, bearer)
     owner.request(token_url, 204, method="DELETE", token=owner.csrf())
     anonymous.request(api, 401, bearer=bearer)
@@ -1867,18 +1909,24 @@ def verify_reader_loads_pages_on_demand(owner, reader, root_id, path, bearer):
         yomi_url = f"/api/yomi/v1/chapters/{root_id}/{file['contentId']}"
         book = json.loads(owner.request(book_url, 200))
         assert book["pageSizes"] == [{"width": 40, "height": 63}, {"width": 42, "height": 77}]
-        assert json.loads(reader.request(yomi_url, 200, bearer=bearer)) == {"pageCount": 2}
-        assert owner.request(book_url + "/pages/0", 200) == first
-        assert reader.request(yomi_url + "/pages/0", 200, bearer=bearer) == first
-        owner.request(book_url + "/pages/1", 422)
-        reader.request(yomi_url + "/pages/1", 422, bearer=bearer)
+        assert json.loads(reader.request(yomi_url, 200, bearer=bearer)) == {
+            "pageCount": 2, "pageRevision": book["pageRevision"],
+        }
+        version = f"?revision={book['pageRevision']}"
+        assert owner.request(book_url + "/pages/0" + version, 200) == first
+        conditional = {"If-None-Match": owner.headers["ETag"]}
+        assert reader.request(yomi_url + "/pages/0" + version, 304, bearer=bearer, headers=conditional) == b""
+        owner.request(book_url + "/pages/1" + version, 422, headers={"If-None-Match": "*"})
+        assert owner.headers["Cache-Control"] == "no-store"
+        reader.request(yomi_url + "/pages/1" + version, 422, bearer=bearer, headers={"If-None-Match": "*"})
+        owner.request(book_url + "/pages/2" + version, 404, headers={"If-None-Match": "*"})
 
         before = release.stat()
         write_archive(first[:-1] + bytes([first[-1] ^ 1]))
         os.utime(release, ns=(before.st_atime_ns, before.st_mtime_ns))
         assert release.stat().st_size == before.st_size
-        owner.request(book_url + "/pages/0", 422)
-        reader.request(yomi_url + "/pages/0", 422, bearer=bearer)
+        owner.request(book_url + "/pages/0" + version, 422, headers=conditional)
+        reader.request(yomi_url + "/pages/0" + version, 422, bearer=bearer, headers=conditional)
     finally:
         release.unlink()
         owner.scan(root_id)
