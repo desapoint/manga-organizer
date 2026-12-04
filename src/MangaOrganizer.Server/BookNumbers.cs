@@ -160,6 +160,14 @@ internal readonly record struct ArchiveCoverOrder(decimal? Volume, decimal? Chap
         if (manualVolume is not null) return new(volume, null, true);
         if (inferred.Length > 0)
             return new(CoverOrder.Parse(inferredVolume) ?? volume, inferred.Select(CoverOrder.Parse).Min(), true);
+        if (volume.HasValue && chapterHint is not null)
+        {
+            // A scanned chapter hint can outlive the parser that produced it. A volume
+            // marker in the filename itself is stronger evidence than that hint.
+            var basename = BookNumbers.FromPath(Path.GetFileName(path), useRangeStart: true);
+            if (basename.Chapter is null && CoverOrder.Parse(basename.Volume) is { } namedVolume)
+                return new(namedVolume, null, true);
+        }
         var chapter = CoverOrder.Parse(chapterHint ?? filename.Chapter ??
             (volume.HasValue || title is null ? null : SeriesSuggestions.ChapterForSelectedTitle(path, title)));
         return new(volume, chapter, volume.HasValue && chapter is null);

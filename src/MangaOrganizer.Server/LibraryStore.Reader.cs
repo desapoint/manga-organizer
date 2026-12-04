@@ -28,7 +28,7 @@ internal sealed partial class LibraryStore
     private static string ReadingActivity(string alias) =>
         $"({alias}.completed OR {alias}.page_index > 0 OR ({alias}.page_count > 1 AND {alias}.revision > 1))";
 
-    public IReadOnlyList<ReaderSource> ReadSources(string contentId)
+    public IReadOnlyList<ReaderSource> ReadSources(string contentId, Guid? publishedRoot = null)
     {
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
@@ -37,9 +37,10 @@ internal sealed partial class LibraryStore
             FROM library_file f JOIN library_content c ON c.id = f.content_id
             JOIN library_folder folder ON folder.root_id = f.root_id JOIN library_root r ON r.id = f.root_id
             WHERE c.id = $id AND f.extension IN ('cbz', 'zip', 'cbr', 'rar')
-            ORDER BY r.state = 'complete' DESC, r.last_scanned_at DESC, f.relative_path;
-            """;
+            """ + (publishedRoot is null ? "" : " AND f.root_id = $publishedRoot " + LibraryVisibility)
+            + " ORDER BY r.state = 'complete' DESC, r.last_scanned_at DESC, f.relative_path;";
         command.Parameters.AddWithValue("$id", contentId);
+        if (publishedRoot is { } root) command.Parameters.AddWithValue("$publishedRoot", root);
         var sources = new List<ReaderSource>();
         using var rows = command.ExecuteReader();
         while (rows.Read())
