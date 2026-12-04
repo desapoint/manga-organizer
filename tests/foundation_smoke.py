@@ -2087,7 +2087,10 @@ def verify_reader_profiles(owner, peer, defaults, details, book_url, sibling_url
     saved = json.loads(peer.request(preferences_url, 200, method="PUT", token=peer.csrf(), body={"settings": None}))
     assert saved["series"] is None and saved["profileSettings"] == preset
     defaults_url = "/api/reader/preferences"
-    new_defaults = {**defaults, "mode": "horizontal", "direction": "ltr"}
+    owner.request(defaults_url, 400, method="PUT", token=owner.csrf(), body={
+        **defaults, "mode": "paged", "continuousReleases": True,
+    })
+    new_defaults = {**defaults, "mode": "horizontal", "direction": "ltr", "continuousReleases": True}
     owner.request(defaults_url, 204, method="PUT", token=owner.csrf(), body=new_defaults)
     assert json.loads(peer.request(book_url, 200))["preferences"]["profileSettings"] == preset
     owner.request(series_profile, 200, method="PUT", token=owner.csrf(), body={"profile": "western"})

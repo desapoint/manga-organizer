@@ -4,6 +4,7 @@ import { readerLocation, seriesLocation, toolsLocation } from './library';
 
 const navigationEvent = 'manga-organizer:navigate';
 const pages = new Set(['/', '/library', '/intake', '/collections', '/settings', '/setup']);
+let renderedLocation: string | undefined;
 
 export function webPath(path: string) {
   return path.toLowerCase().replace(/\/+$/, '') || '/';
@@ -36,6 +37,7 @@ export function currentWebLocation() {
 function subscribe(listener: () => void) {
   const changed = () => {
     migrateHashBookmark();
+    renderedLocation = currentWebLocation();
     listener();
   };
   window.addEventListener('popstate', changed);
@@ -49,7 +51,12 @@ function subscribe(listener: () => void) {
 }
 
 export function useWebLocation() {
-  return useSyncExternalStore(subscribe, currentWebLocation);
+  return useSyncExternalStore(subscribe, () => renderedLocation ??= currentWebLocation());
+}
+
+export function replaceReaderLocation(href: string) {
+  // Advancing within the mounted strip updates bookmarks without mounting a new reader.
+  if (href !== currentWebLocation()) window.history.replaceState(window.history.state, '', href);
 }
 
 function webDestination(url: URL) {

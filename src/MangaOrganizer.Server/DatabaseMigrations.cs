@@ -73,6 +73,7 @@ internal static class DatabaseMigrations
         new("0059-library-reading-summary", (_, command, _) => CreateReadingSummaryTriggers(command)),
         new("0060-series-creator-credits"),
         new("0061-reader-page-cache"),
+        new("0062-reader-continuous-releases"),
     ];
 
     public static int Apply(string dataDirectory)
