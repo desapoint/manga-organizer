@@ -12,7 +12,8 @@ jobs:
         run: |
           site=https://desapoint.github.io/yomifold-server
           for attempt in {1..30}; do
-            if curl -fsS --max-time 15 "$site/extension-store.json?run=$GITHUB_RUN_ID" -o catalogue.json; then break; fi
+            if curl -fsS --max-time 15 "$site/extension-store.json?run=$GITHUB_RUN_ID&try=$attempt" -o catalogue.json &&
+                jq -e '.extensionList.extensions[0].versionName == "1.6.2"' catalogue.json >/dev/null; then break; fi
             sleep 10
           done
           curl -fsS --max-time 15 "$site/" -o index.html
@@ -20,6 +21,7 @@ jobs:
           python3 - <<'PY'
           import json
           import os
+          import re
           from pathlib import Path
 
           assert "Read your own library." in Path("index.html").read_text()
@@ -27,8 +29,9 @@ jobs:
           catalogue = json.loads(Path("catalogue.json").read_text())
           entry, = catalogue["extensionList"]["extensions"]
           assert entry["packageName"] == "eu.kanade.tachiyomi.extension.all.yomiserver"
-          assert entry["versionName"] == "1.6.1"
-          assert entry["resources"]["apkUrl"] == "https://github.com/desapoint/yomifold-server/releases/download/mihon-1.6.1/yomifold-mihon.apk"
+          assert entry["versionName"] == "1.6.2"
+          assert entry["versionCode"] == 2
+          assert re.fullmatch(r"https://github\.com/desapoint/yomifold-server/releases/download/mihon-1\.6\.2-[0-9]{14}/yomifold-mihon\.apk", entry["resources"]["apkUrl"])
           with open(os.environ["GITHUB_ENV"], "a") as environment:
               print("APK_URL=" + entry["resources"]["apkUrl"], file=environment)
               print("SIGNER=" + catalogue["signingKey"], file=environment)
@@ -41,3 +44,5 @@ jobs:
           sha256sum -c SHA256SUMS.txt
           actual=$("$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs yomifold-mihon.apk | awk '/certificate SHA-256 digest:/ {print $NF}')
           test "$actual" = "$SIGNER"
+          badging=$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging yomifold-mihon.apk)
+          grep -Fq "package: name='eu.kanade.tachiyomi.extension.all.yomiserver' versionCode='2' versionName='1.6.2'" <<< "$badging"
