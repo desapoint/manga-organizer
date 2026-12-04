@@ -324,7 +324,7 @@ def verify_web_setup(executable, fixture, media):
         assert all(row["contentId"] for row in backfilled["items"])
 
 
-def verify_folder_settings(owner, media):
+def verify_folder_settings(owner, media, data_directory):
     primary, archive = owner.roots()
     assert not primary["allowDeletion"] and not archive["allowDeletion"]
     server_media = Path(primary["path"]).parent
@@ -369,7 +369,7 @@ def verify_folder_settings(owner, media):
     assert owner.files(shared["id"])["items"] == [incoming]
     verify_series_groups(owner, shared["id"], media / "intake")
     verify_cover_art(owner, shared["id"], media / "intake")
-    verify_lowest_owned_cover(owner, shared["id"], media / "intake")
+    verify_lowest_owned_cover(owner, shared["id"], media / "intake", data_directory)
     verify_live_scan(owner, shared["id"], media / "intake")
     verify_series_metadata(owner, shared["id"], media / "intake")
     verify_coverage_suggestions(owner, shared["id"], media / "intake")
@@ -945,7 +945,7 @@ def stored_rar(entries, *, rar5=False):
     return data + block(bytes((5, 0, 0)))
 
 
-def verify_lowest_owned_cover(owner, root_id, path):
+def verify_lowest_owned_cover(owner, root_id, path, data_directory):
     early, late, page = synthetic_png(14, 90, 180, 19, 33), synthetic_png(80, 120, 20, 23, 38), synthetic_png(10, 12, 65)
 
     def book(relative, image):
@@ -1004,11 +1004,20 @@ def verify_lowest_owned_cover(owner, root_id, path):
         files = owner.files(root_id, "?" + urlencode({"seriesKey": series["key"]}))["items"]
         assert all(item["seriesCoverKey"] == series["key"] for item in files)
         if name == "Mixed opening":
-            assert next(file for file in files if " v00000001 " in file["relativePath"])["volume"] == "1"
+            volume = next(file for file in files if " v00000001 " in file["relativePath"])
+            assert volume["volume"] == "1" and volume["chapter"] is None
             group_url = series_url.removesuffix("/cover")
             refresh = group_url + "/refresh-automatic-cover"
             owner.request(refresh, 400, method="POST")
+            if data_directory is not None:
+                # Simulate a chapter hint persisted by an older scan of the volume.
+                with closing(sqlite3.connect(data_directory / "organizer.sqlite")) as database, database:
+                    database.execute("UPDATE library_file SET chapter_hint = '99' WHERE id = ?", (volume["id"],))
+                stale_options = json.loads(owner.request(group_url + "/cover-options", 200))
+                assert stale_options["guessedCover"]["label"] == volume["relativePath"]
             owner.request(refresh, 204, method="POST", token=owner.csrf())
+            assert webp_dimensions(owner.request(series_url, 200)) == (19, 33)
+            owner.scan(root_id)
             options = json.loads(owner.request(group_url + "/cover-options", 200))
             assert " v00000001 " in options["guessedCover"]["label"]
             assert options["items"][0] == options["guessedCover"]
@@ -1719,6 +1728,49 @@ def verify_same_provider_group(browser, root, path):
     browser.request(canonical + "/cover-preference?published=true", 204, method="PUT", token=browser.csrf(),
                     body={"candidateId": remote_cover["id"]})
     assert browser.request(canonical + "/cover", 200) == browser.request(peer_url + "/cover", 200)
+
+
+def verify_yomi_reading(owner, root_id, path):
+    api = "/api/yomi/v1"
+    reader_name = "Native Bridge"
+    pages = (synthetic_png(90, 167, 200), synthetic_png(91, 168, 200))
+    for index, label in enumerate(("Vol.01", "Ch.02", "Ch.10")):
+        with ZipFile(path / f"{reader_name} {label}.cbz", "w") as archive:
+            archive.writestr("01.png", pages[0] if index == 0 else synthetic_png(90 + index, 167, 200))
+            archive.writestr("02.png", pages[1])
+    owner.scan(root_id)
+    query = "?" + urlencode({"search": reader_name, "limit": 1})
+    (series,) = owner.series(root_id, query)["items"]
+    archive = next(file for file in owner.files(root_id, f"?seriesKey={series['key']}")["items"] if "Vol.01" in file["relativePath"])
+    chapter_url = f"{api}/chapters/{root_id}/{archive['contentId']}"
+    series_url = f"{api}/series/{root_id}/{series['key']}"
+    anonymous = Browser(owner.url)
+    for url in (api, f"{api}/series", series_url, chapter_url, f"{chapter_url}/pages/0"):
+        anonymous.request(url, 401)
+    assert json.loads(owner.request(api, 200)) == {"id": str(owner.server_id())}
+    assert json.loads(owner.request(f"{api}/series{query}", 200)) == {"total": 0, "items": []}
+    owner.request(chapter_url, 422)
+    owner.request(f"{chapter_url}/pages/0", 422)
+    url = f"{LIBRARY_ROOTS}/{root_id}/series/{series['key']}"
+    owner.request(f"{url}/metadata", 200, method="PUT", token=owner.csrf(),
+                  body={"title": reader_name, "kind": "manga"})
+    owner.request(f"{url}/coverage", 204, method="PUT", token=owner.csrf(),
+                  body={"contentId": archive["contentId"], "volume": "1", "chapters": ["1", "2"]})
+    listing = json.loads(owner.request(f"{api}/series{query}", 200))
+    assert listing["total"] == 1 and listing["items"][0]["rootId"] == root_id
+    assert json.loads(owner.request(f"{api}/series{query}&offset=1", 200)) == {"total": 1, "items": []}
+    details = json.loads(owner.request(series_url, 200))
+    assert [entry["chapter"] for entry in details["chapters"]] == ["10", "2", None]
+    assert details["chapters"][-1]["title"].startswith("Volume 1")
+    if details["hasCover"]:
+        assert owner.request(series_url + "/cover", 200)
+    assert json.loads(owner.request(chapter_url, 200)) == {"pageCount": 2}
+    owner.request(f"{api}/chapters/{uuid4()}/{archive['contentId']}/pages/0", 422)
+    for index, data in enumerate(pages):
+        assert owner.request(f"{chapter_url}/pages/{index}", 200) == data
+    owner.request(f"{chapter_url}/pages/2", 404)
+    browser_book = json.loads(owner.request(f"/api/reader/{archive['contentId']}", 200))
+    assert browser_book["progress"]["revision"] == 0
 
 
 def verify_reader(owner, peer, root_id, path):
@@ -3450,7 +3502,7 @@ def verify_web_paths(browser, html):
         browser.request(path, 404)
 
 
-def smoke(start, media, *, readonly=False):
+def smoke(start, media, *, readonly=False, data_directory=None):
     password = uuid4().hex
     with start(password) as url:
         wait_for_server(url)
@@ -3494,10 +3546,11 @@ def smoke(start, media, *, readonly=False):
         assert second.server_id() == server_id
         scan_library(first, media)
         verify_file_identity(first, media)
-        roots = verify_folder_settings(first, media)
+        roots = verify_folder_settings(first, media, data_directory)
         verify_reader(first, second, roots[-1]["id"], media / "intake")
         verify_volume_chapters(first, roots[-1]["id"], media / "intake")
         verify_catalog_visibility(first, roots[-1]["id"], media / "intake")
+        verify_yomi_reading(first, roots[-1]["id"], media / "intake")
         verify_chapter_crosswalk(first, second, roots[-1]["id"], media / "intake")
         verify_chapter_work_rename(first, roots[-1]["id"], media / "intake")
         verify_library_releases(first, roots[-1]["id"], media / "intake", filesystem_mutations=not readonly)
@@ -4691,7 +4744,7 @@ if __name__ == "__main__":
             verify_scan_checkpoints(executable, Path(fixture))
             verify_maintenance_resets(executable, Path(fixture))
             data_dir = Path(fixture) / "data"
-            smoke(lambda password: start_app(executable, data_dir, media, password), media)
+            smoke(lambda password: start_app(executable, data_dir, media, password), media, data_directory=data_dir)
             managed_data = Path(fixture) / "managed-data"
             verify_managed_files(lambda password: start_app(executable, managed_data, managed_media, password), managed_media,
                                  data_directory=managed_data)

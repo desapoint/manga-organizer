@@ -11,9 +11,10 @@ internal sealed class BookReader(LibraryStore store) : IDisposable
     private const long MaxDecodedArchiveBytes = 2L * 1024 * 1024 * 1024;
     private readonly MemoryCache manifests = new(new MemoryCacheOptions { SizeLimit = 24_000 });
 
-    public ReaderBook? Open(string contentId, CancellationToken cancellationToken, string? preferredFile = null, Guid? root = null, string? series = null)
+    public ReaderBook? Open(string contentId, CancellationToken cancellationToken, string? preferredFile = null, Guid? root = null,
+        string? series = null, Guid? publishedRoot = null)
     {
-        var sources = store.ReadSources(contentId).OrderByDescending(source => source.FileId == preferredFile)
+        var sources = store.ReadSources(contentId, publishedRoot).OrderByDescending(source => source.FileId == preferredFile)
             .ThenByDescending(source => source.RootId == root && source.SeriesKey == series)
             .ThenByDescending(source => source.RootId == root);
         foreach (var source in sources)
@@ -34,9 +35,9 @@ internal sealed class BookReader(LibraryStore store) : IDisposable
         return null;
     }
 
-    public RasterImage? Page(string contentId, ArchivePage expected, CancellationToken cancellationToken)
+    public RasterImage? Page(string contentId, ArchivePage expected, CancellationToken cancellationToken, Guid? publishedRoot = null)
     {
-        foreach (var source in store.ReadSources(contentId))
+        foreach (var source in store.ReadSources(contentId, publishedRoot))
         {
             cancellationToken.ThrowIfCancellationRequested();
             var file = FindCurrentFile(source);

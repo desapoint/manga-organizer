@@ -5,11 +5,15 @@ The owner requires one primary server for the main library and its reading progr
 ## Server and client responsibilities
 
 - The primary serves the main library from its configured storage. It owns the canonical catalog and validates reading-progress updates for that library. Reading on the server machine uses the same client and server contract as remote reading.
-- The first reader uses one owner account in the shared WebUI. The owner can open the same chapter on Android, Windows and Linux and resume at the position saved by another device. The reader offers right-to-left paging and continuous vertical scrolling for webtoons. Native clients, household accounts, offline reading and third-party reader integrations are deferred.
+- The WebUI reader uses one owner account. The owner can open the same chapter on Android, Windows and Linux and resume at the position saved by another device. The reader offers right-to-left paging and continuous vertical scrolling for webtoons. Household accounts, managed offline reading and third-party reader integrations are deferred.
 - Each server subscription has its own endpoint, credentials and library namespace. Switching servers selects a different library. The client keeps cached item IDs and any progress for that context separate, even when servers use the same title, account name or chapter ID. The selected primary remains the authority for the main library. Progress synchronization for subscribed libraries is deferred pending a separate policy.
 - Use authenticated API access for remote reading. Library access and progress updates are scoped to the account, and each connection uses credentials issued by its server. A server subscription grants access only to what that server exposes to the account.
 
 ## Reader formats
+
+Yomifold Android has an initial native reader connection under **Settings → Yomi Server**. Enter the LAN address and owner password, then choose **Browse server library**. Bare addresses use port 8787. An HTTPS URL can be used for remote access. The app saves connection settings encrypted with the Android Keystore.
+
+The authenticated `/api/yomi/v1` catalog lists published Library series and serves their archive pages through the same image validation and conversion as the WebUI. Mihon models reading units as chapters with an ordered page list. The Android source maps one distinct archive to each readable entry, labels numbered chapters and volumes, and keeps the pages of whole volumes together. It uses documented chapter coverage where available to sort the entries. The native reader saves chapter status and resume positions on the device. Android never writes reading progress to the server or sends it to trackers.
 
 | Stage | Included formats | Acceptance |
 |---|---|---|

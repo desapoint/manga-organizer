@@ -142,14 +142,7 @@ internal static class ReaderEndpoints
             if (index < 0 || index >= book.Pages.Count) return Results.NotFound();
             if (books.Page(content, book.Pages[index], cancellationToken) is not { } page) return Unavailable();
 
-            context.Response.Headers.CacheControl = "no-store";
-            context.Response.Headers.XContentTypeOptions = "nosniff";
-            if (page.MediaType == JpegXl.MediaType)
-            {
-                var jpeg = JpegXl.ToJpeg(page);
-                return jpeg is null ? Results.NotFound() : Results.File(jpeg, "image/jpeg");
-            }
-            return Results.File(page.Bytes, page.MediaType);
+            return PageResult(context, page);
         });
 
         reader.MapPut("/{contentId}/progress", async (string contentId, ReadingChange change, HttpContext context, IAntiforgery antiforgery,
@@ -196,13 +189,22 @@ internal static class ReaderEndpoints
     internal static bool TryOwner(HttpContext context, out Guid owner) =>
         Guid.TryParse(context.User.FindFirstValue(ClaimTypes.NameIdentifier), out owner);
 
-    private static bool TryContentId(string value, out string content)
+    internal static IResult PageResult(HttpContext context, RasterImage page)
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers.XContentTypeOptions = "nosniff";
+        if (page.MediaType != JpegXl.MediaType) return Results.File(page.Bytes, page.MediaType);
+        var jpeg = JpegXl.ToJpeg(page);
+        return jpeg is null ? Results.NotFound() : Results.File(jpeg, "image/jpeg");
+    }
+
+    internal static bool TryContentId(string value, out string content)
     {
         content = value.ToLowerInvariant();
         return value.Length == 32 && value.All(char.IsAsciiHexDigit);
     }
 
-    private static IResult Unavailable() => Results.Json(new
+    internal static IResult Unavailable() => Results.Json(new
     {
         message = "This file is unavailable, changed, or has no supported image pages. Check the file and rescan its folder.",
     }, statusCode: StatusCodes.Status422UnprocessableEntity);

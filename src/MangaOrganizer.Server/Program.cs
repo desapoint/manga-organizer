@@ -168,6 +168,7 @@ api.MapPost("/session", async (SignIn request, HttpContext context, IAntiforgery
 api.MapGet("/server", () => Results.Ok(new { id = identity.InstanceId })).RequireAuthorization();
 api.MapLibrary(dataDirectory);
 api.MapReader();
+api.MapYomiReading(identity.InstanceId);
 api.MapFileOperations();
 api.MapMetadataQueue();
 api.MapMaintenance();
