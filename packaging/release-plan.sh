@@ -57,5 +57,7 @@ fi
   echo "tag=$tag"
   echo "pr=$number"
   echo "merged=$merged"
-  echo "image=ghcr.io/${GITHUB_REPOSITORY,,}"
+  # The image name is part of the installed Compose and Unraid configurations.
+  owner=${GITHUB_REPOSITORY%%/*}
+  echo "image=ghcr.io/${owner,,}/manga-organizer"
 } >> "$GITHUB_OUTPUT"

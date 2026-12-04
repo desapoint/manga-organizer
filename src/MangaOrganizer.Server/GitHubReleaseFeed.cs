@@ -57,12 +57,13 @@ internal sealed record ReleaseImage(string Image);
 
 internal sealed class GitHubReleaseFeed : IDisposable
 {
-    internal const string Repository = "https://github.com/desapoint/manga-organizer";
+    private const string RepositoryPath = "desapoint/yomifold-server";
+    internal const string Repository = "https://github.com/" + RepositoryPath;
     internal const string WindowsInstaller = "MangaOrganizer-Setup-win-x64.exe";
     internal const string ContainerManifest = "MangaOrganizer-release.json";
     internal const string Changelog = "CHANGELOG.md";
     private const string ChecksumFile = "SHA256SUMS.txt";
-    private const string ReleaseApi = "https://api.github.com/repos/desapoint/manga-organizer/releases";
+    private const string ReleaseApi = "https://api.github.com/repos/" + RepositoryPath + "/releases";
     private const long MaxAssetBytes = 512 * 1024 * 1024;
     private readonly HttpClient client;
 

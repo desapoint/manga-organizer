@@ -1,6 +1,6 @@
 # Install Manga Organizer
 
-Each pull request merged into `main` produces a timestamped GitHub development prerelease. Tags such as `v0.1.0-snapshot.20261203142000.94` encode the merge time in UTC and the PR number. A pushed stable version tag such as `v0.1.0` publishes a full release. Release notes include the merged PR, its description when available, the commit, installation guidance and GitHub's change summary. Windows and Linux packages are self-contained. The Windows setup program is unsigned. Verify manually downloaded assets against `SHA256SUMS.txt`. [GitHub Releases](https://github.com/desapoint/manga-organizer/releases)
+Each pull request merged into `main` produces a timestamped GitHub development prerelease. Tags such as `v0.1.0-snapshot.20261203142000.94` encode the merge time in UTC and the PR number. A pushed stable version tag such as `v0.1.0` publishes a full release. Release notes include the merged PR, its description when available, the commit, installation guidance and GitHub's change summary. Windows and Linux packages are self-contained. The Windows setup program is unsigned. Verify manually downloaded assets against `SHA256SUMS.txt`. [GitHub Releases](https://github.com/desapoint/yomifold-server/releases)
 
 ## Database upgrades
 
@@ -33,7 +33,7 @@ In **Settings → Software updates**, select **Stable releases** or **Include pr
 
 Release changelogs list **New features**, **Changes**, and **Fixes**, with details from the pull requests and commits included in the release. The WebUI also loads the full changelog when GitHub publishes it as a separate attachment.
 
-The updater keeps a copy of the previous binaries and restarts the server with its existing launch arguments. Startup backs up the database and runs pending migrations. Keep Settings open to see when the new version is ready. An installed copy running an older build that opens an interactive Setup wizard needs that wizard once to gain unattended updates. [GitHub Releases](https://github.com/desapoint/manga-organizer/releases)
+The updater keeps a copy of the previous binaries and restarts the server with its existing launch arguments. Startup backs up the database and runs pending migrations. Keep Settings open to see when the new version is ready. An installed copy running an older build that opens an interactive Setup wizard needs that wizard once to gain unattended updates. [GitHub Releases](https://github.com/desapoint/yomifold-server/releases)
 
 ## Linux x64 or ARM64
 
@@ -66,8 +66,10 @@ For an offline Unraid install, load `MangaOrganizer-docker-amd64.tar.gz` on the 
 
 ## Upgrades and catalog setup
 
+Builds installed before the GitHub repository rename need one manual update from the new Releases page. On Windows, run the new installer over the existing installation. Docker Compose and Unraid continue to use the `ghcr.io/desapoint/manga-organizer` image. [GitHub Releases](https://github.com/desapoint/yomifold-server/releases)
+
 Container servers show an update notice when a new release is available. Use **View changelog** in **Settings → Software updates** to review the release before switching images. Copy the pinned image into **Repository** when editing the container in Unraid, then apply the change. In Docker Compose, set `MANGA_ORGANIZER_IMAGE` to that image in `.env` and run `docker compose up -d`. Keep the same `/config` volume and media mounts. When migrations are pending, the new server verifies a database and key backup and applies the migrations before serving the WebUI.
 
 Stop the running server before replacing binaries or changing the image. Back up its data directory or config volume and retain it across reinstalls. Open **Library settings** to add, edit or remove library and import folders. The server saves changes in SQLite. Existing first-launch paths and `MANGA_ORGANIZER_LIBRARY_ROOTS__0`, `MANGA_ORGANIZER_LIBRARY_ROOTS__1` and later values are used when seeding the database configuration. For Docker, bind-mount each folder before selecting it in the WebUI.
 
-For automation, merges to `main` publish development prereleases with versioned images and SHA-256 checksums. Pull requests and manual runs validate the same build without publishing. Physical Unraid, release signing and full platform qualification continue in the audit ledger. [Qualification matrix](https://github.com/desapoint/manga-organizer/blob/main/docs/source-audit/DEPLOYMENT-QUALIFICATION.md)
+For automation, merges to `main` publish development prereleases with versioned images and SHA-256 checksums. Pull requests and manual runs validate the same build without publishing. Physical Unraid, release signing and full platform qualification continue in the audit ledger. [Qualification matrix](https://github.com/desapoint/yomifold-server/blob/main/docs/source-audit/DEPLOYMENT-QUALIFICATION.md)
