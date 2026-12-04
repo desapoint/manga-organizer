@@ -794,8 +794,9 @@ def verify_reviewed_deletion(owner, root, path, *, shared_permissions=False):
         shared.chmod(0o777)
     chapter, volume = exclusive / "Chapter 1.cbz", exclusive / "Chapter 2.cbz"
     selected, survivor = shared / "Select Ferry Ch.01.cbz", shared / "Keep Hill Ch.01.cbz"
+    second_series = shared / "Second Voyage Ch.01.cbz"
     cover, second_cover, shared_cover = exclusive / "cover.png", exclusive / "cover-2.png", shared / "cover.png"
-    for index, comic in enumerate((chapter, volume, selected, survivor)):
+    for index, comic in enumerate((chapter, volume, selected, survivor, second_series)):
         with ZipFile(comic, "w") as archive:
             archive.writestr("001.png", synthetic_png(120, 31 + index, 80))
     for index, art in enumerate((cover, second_cover, shared_cover)):
@@ -882,6 +883,20 @@ def verify_reviewed_deletion(owner, root, path, *, shared_permissions=False):
     assert owner.series(root, f"?view=library&seriesKey={key}")["total"] == 0
     owner.request(series + "/cover", 404)
     owner.request(deletion + "/preview", 409, method="POST", token=token, body=group)
+
+    second_key = files[f"{shared.name}/{second_series.name}"]["seriesKey"]
+    survivor_key = files[f"{shared.name}/{survivor.name}"]["seriesKey"]
+    for series_key, title in ((second_key, "Second Voyage"), (survivor_key, "Keep Hill")):
+        owner.request(f"{root_url}/series/{series_key}/metadata", 200, method="PUT", token=token,
+                      body={"title": title, "kind": "manga"})
+    batch = {"scope": "library-series", "ids": [second_key, survivor_key]}
+    batch_plan = preview(batch)
+    assert set(batch_plan["series"]) == {"Second Voyage", "Keep Hill"}
+    assert paths(batch_plan["items"]) == {f"{shared.name}/{file.name}" for file in (second_series, survivor)}, batch_plan
+    apply({**batch, "ids": [second_key]}, batch_plan, 409)
+    assert second_series.exists() and survivor.exists() and shared_cover.exists()
+    assert all(item["removed"] for item in apply(batch, batch_plan))
+    assert not second_series.exists() and not survivor.exists() and shared_cover.exists()
 
     trash = "/api/file-operations/trash"
     entries = json.loads(owner.request(trash, 200))["items"]
@@ -1374,6 +1389,9 @@ def verify_external_metadata(executable, fixture):
                 "coverImage": {"medium": "https://s4.anilist.co.invalid/file/anilistcdn/media/manga/cover/fake.jpg"}}
 
     shared_work = {"id": 789, "title": {"english": "Shared work fixture"}, "chapters": 4, "volumes": 2}
+    bulk_works = {identifier: {"id": identifier, "title": {"english": f"Batch refresh fixture {label}"},
+                              "description": "Provider description" if identifier == 142 else None}
+                  for identifier, label in ((142, "North"), (143, "South"))}
     release_progress = {"id": 123, "status": "FINISHED", "chapters": 15, "volumes": 4}
     cover_requests = []
     reject_cover = threading.Event()
@@ -1408,6 +1426,8 @@ def verify_external_metadata(executable, fixture):
                 response = {"data": {"Media": no_cover}}
             elif variables == {"id": 789}:
                 response = {"data": {"Media": shared_work}}
+            elif variables.get("id") in bulk_works:
+                response = {"data": {"Media": bulk_works[variables["id"]]}}
             elif variables.get("title", "").endswith(" grouping fixture"):
                 response = {"data": {"Page": {"media": []}}}
             else:
@@ -1609,9 +1629,103 @@ def verify_external_metadata(executable, fixture):
                 assert published["fileCount"] == 1 and "aniList" not in published
                 chapters = json.loads(browser.request(url + "/chapters?published=true", 200))["items"]
                 assert chapters[0]["chapter"] == "1" and chapters[0]["completed"]
+            with start_app(executable, fixture / "metadata-data", media, None, metadata_service=lookup) as address:
+                wait_for_server(address)
+                browser = Browser(address)
+                browser.sign_in(password)
+                verify_library_series_batch(browser, root_id, media / "primary", bulk_works, dynamic)
         finally:
             service.shutdown()
             server.join(timeout=5)
+
+
+def verify_library_series_batch(browser, root, path, works, dynamic_collection):
+    titles = ("Batch refresh fixture North", "Batch refresh fixture South", "Batch refresh fixture Local")
+    for i, title in enumerate(titles):
+        with ZipFile(path / f"{title} Ch.1.cbz", "w") as archive:
+            archive.writestr("01.png", synthetic_png(20 + i, 16, 90))
+    browser.scan(root)
+    entries = {item["title"]: item["key"] for item in browser.series(root, "?search=Batch+refresh+fixture")["items"]}
+    assert set(entries) == set(titles), entries
+    keys = [entries[title] for title in titles]
+    base = f"{LIBRARY_ROOTS}/{root}"
+    urls = [f"{base}/series/{key}" for key in keys]
+    token = browser.csrf()
+    for url, identifier in zip(urls, works):
+        browser.request(url + "/metadata", 200, method="PUT", token=token, body={"providerId": identifier})
+    browser.request(urls[2] + "/metadata", 200, method="PUT", token=token, body={"title": titles[2], "kind": "manga"})
+    north_edit = {"title": "Reviewed northern title", "kind": "manga", "author": "Manual author",
+                  "summary": "Reviewed synopsis", "tags": [{"name": "Local tag", "spoiler": False}]}
+    browser.request(urls[0] + "/metadata?published=true", 200, method="PUT", token=token, body=north_edit)
+    changed = {"staff": {"edges": [{"role": "Story", "node": {"name": {"full": "Provider author"}}}]},
+               "chapters": 8, "tags": [{"name": "New genre tag"}]}
+    for identifier, work in works.items():
+        works[identifier] = {**work, **changed}
+
+    def details(index):
+        return json.loads(browser.request(urls[index] + "/details?published=true", 200))["metadata"]
+
+    refresh = base + "/metadata-refresh"
+    Browser(browser.url).request(refresh, 401)
+    browser.request(refresh, 204)
+    preview_request = {"seriesKeys": keys, "mode": "missing"}
+    browser.request(refresh, 400, method="POST", body=preview_request)
+
+    def wait_batch(state):
+        deadline = time.monotonic() + 20
+        while time.monotonic() < deadline:
+            batch = json.loads(browser.request(refresh, 200))
+            if batch["state"] == state:
+                return batch
+            assert batch["state"] != "failed", batch
+            time.sleep(0.08)
+        raise AssertionError(batch)
+
+    def preview(mode):
+        browser.request(refresh, 202, method="POST", token=token, body={**preview_request, "mode": mode})
+        return wait_batch("ready")
+
+    def apply(batch):
+        url = f"{refresh}/{batch['id']}/apply"
+        browser.request(url, 202, method="POST", token=token)
+        result = wait_batch("complete")
+        browser.request(url, 409, method="POST", token=token)
+        return result
+
+    batch = preview("missing")
+    assert [(row["title"], row["status"]) for row in batch["rows"]] == [
+        (north_edit["title"], "ready"), (titles[1], "ready"), (titles[2], "skipped")], batch
+    assert details(0)["totalChapters"] is None and details(1)["author"] is None
+    assert [row["status"] for row in apply(batch)["rows"]] == ["updated", "updated", "skipped"]
+    north = details(0)
+    assert north["totalChapters"] == 8 and north["author"] == north_edit["author"] and north["tags"] == north_edit["tags"]
+    assert details(1)["author"] == "Provider author"
+
+    works[143] = {**works[143], "chapters": 9}
+    batch = preview("all")
+    fields = {change["field"]: change for change in batch["rows"][0]["changes"]}
+    assert fields["Author"]["manual"] and fields["Tags"]["manual"] and fields["Title"]["before"] == north_edit["title"]
+    south_edit = {"title": "Newer manual title", "kind": "manga", "summary": "Keep local when provider omits it"}
+    browser.request(urls[1] + "/metadata?published=true", 200, method="PUT", token=token, body=south_edit)
+    assert [row["status"] for row in apply(batch)["rows"]] == ["updated", "failed", "skipped"]
+    north = details(0)
+    assert north["title"] == titles[0] and north["author"] == "Provider author" and not north.get("hasManualTags")
+    assert details(1)["title"] == south_edit["title"]
+    assert apply(preview("all"))["rows"][1]["status"] == "updated"
+    assert details(1)["summary"] == south_edit["summary"]
+
+    collections = "/api/library/collections"
+    manual = json.loads(browser.request(collections, 200, method="POST", token=token, body={"name": "Batch collection fixture"}))
+    request = {"rootId": root, "seriesKeys": keys[:2]}
+    membership = f"{collections}/{manual['id']}/membership/batch"
+    browser.request(f"{collections}/{dynamic_collection['id']}/membership/batch", 409, method="PUT", token=token, body=request)
+    browser.request(membership, 400, method="PUT", body=request)
+    browser.request(membership, 409, method="PUT", token=token, body={**request, "seriesKeys": [keys[0], "0" * 64]})
+    collection_series = f"{collections}/{manual['id']}/series"
+    assert json.loads(browser.request(collection_series, 200))["total"] == 0
+    browser.request(membership, 204, method="PUT", token=token, body=request)
+    members = json.loads(browser.request(collection_series, 200))["items"]
+    assert {item["key"] for item in members} == set(keys[:2])
 
 
 def verify_same_provider_group(browser, root, path):

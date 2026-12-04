@@ -6,7 +6,8 @@ namespace MangaOrganizer.Server;
 internal sealed record DeletionAsset(string? FileId, string? ContentId, string RelativePath, long Size, byte[]? Hash,
     string SeriesKey, string? Title, string? Volume, string? Chapter);
 internal sealed record DeletionExclusion(string Path, string Reason);
-internal sealed record DeletionSelection(string RootPath, DeletionAsset[] Media, DeletionAsset[] Covers, DeletionExclusion[]? Exclusions = null);
+internal sealed record DeletionSelection(string RootPath, DeletionAsset[] Media, DeletionAsset[] Covers, DeletionExclusion[]? Exclusions = null,
+    string[]? Series = null);
 
 internal sealed partial class LibraryStore
 {
@@ -46,6 +47,22 @@ internal sealed partial class LibraryStore
         if (scope is "library-volumes" or "library-chapters")
             return ReadCoverageDeletion(command, root, path, scope == "library-volumes", ids[1..]);
 
+        var titles = new List<string>();
+        if (scope == "library-series")
+        {
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var id in ids)
+            {
+                using var series = GroupCommand(database, transaction, root, id, published: true);
+                if (ReadPublishedGroupTitle(series) is not { } detectedTitle)
+                    throw new FileOperationException("A selected series is no longer in the library. Refresh the selection.");
+                if (keys.Contains(id)) continue;
+                keys.UnionWith(ReadSeriesGroup(series));
+                titles.Add(ReadMetadata(series)?.Title ?? detectedTitle);
+            }
+            command.Parameters["$seriesKeys"].Value = JsonSerializer.Serialize(keys.Order(StringComparer.Ordinal));
+        }
+
         command.Parameters.AddWithValue("$selected", JsonSerializer.Serialize(ids));
         var filter = scope switch
         {
@@ -63,7 +80,7 @@ internal sealed partial class LibraryStore
             while (rows.Read()) files.Add(new(rows.GetString(0), ReadText(rows, 1), rows.GetString(2), rows.GetInt64(3),
                 rows.IsDBNull(4) ? null : rows.GetFieldValue<byte[]>(4), rows.GetString(5), ReadText(rows, 6), ReadText(rows, 7), ReadText(rows, 8)));
         var seriesKeys = files.Select(file => file.SeriesKey).ToHashSet(StringComparer.Ordinal);
-        if (files.Count == 0 || files.Any(file => file.ContentId is null || file.Hash is null) ||
+        if (files.Count == 0 || !library && files.Any(file => file.ContentId is null || file.Hash is null) ||
             scope == "import-series" && !seriesKeys.SetEquals(ids) || scope == "import-files" && files.Count != ids.Length)
             throw new FileOperationException("The selection changed or contains unverified files. Refresh the inventory and try again.");
         if (scope == "import-files") return new(path, files.ToArray(), []);
@@ -81,7 +98,10 @@ internal sealed partial class LibraryStore
         using (var rows = command.ExecuteReader())
             while (rows.Read()) covers.Add(new(null, null, rows.GetString(0), 0, rows.GetFieldValue<byte[]>(2),
                 rows.GetString(1), null, null, null));
-        return new(path, files.ToArray(), covers.ToArray());
+        var exclusions = files.Where(file => file.ContentId is null || file.Hash is null)
+            .Select(file => new DeletionExclusion(file.RelativePath, "The file has not been verified by a scan.")).ToArray();
+        return new(path, files.Where(file => file.ContentId is not null && file.Hash is not null).ToArray(), covers.ToArray(),
+            exclusions.Length == 0 ? null : exclusions, titles.Count == 0 ? null : titles.ToArray());
     }
 
     private static DeletionSelection ReadCoverageDeletion(SqliteCommand command, Guid root, string path, bool volumes, string[] ids)

@@ -6,6 +6,7 @@ namespace MangaOrganizer.Server;
 
 internal sealed record CollectionChange(string? Name, SeriesFilters? Filters);
 internal sealed record CollectionMembership(Guid RootId, string? SeriesKey, bool Included);
+internal sealed record CollectionBatchMembership(Guid RootId, string?[]? SeriesKeys);
 
 internal static class CollectionEndpoints
 {
@@ -42,6 +43,14 @@ internal static class CollectionEndpoints
             return store.SetCollectionMembership(id, change.RootId, change.SeriesKey.ToLowerInvariant(), change.Included)
                 ? Results.NoContent() : Results.NotFound();
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
+        collections.MapPut("/{id:guid}/membership/batch", async (Guid id, CollectionBatchMembership change, LibraryStore store,
+            HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context) || change.RootId == Guid.Empty ||
+                !LibraryEndpoints.TrySeriesKeys(change.SeriesKeys, out var keys)) return Results.BadRequest();
+            return store.SetCollectionMembership(id, change.RootId, keys, included: true, requirePublished: true)
+                ? Results.NoContent() : Results.Conflict(new { message = "The collection or a selected library series changed. Refresh the selection and try again." });
+        }).WithMetadata(new RequestSizeLimitAttribute(512 * 1024));
     }
 
     private static async Task<IResult> Save(Guid? id, CollectionChange change, LibraryStore store, HttpContext context, IAntiforgery antiforgery)

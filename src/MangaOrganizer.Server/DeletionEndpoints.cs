@@ -69,7 +69,7 @@ internal static class DeletionEndpoints
             return true;
         }
         if (request.Scope is not ("library-series" or "import-series" or "import-files") ||
-            request.Ids is not { Length: >= 1 and <= 5000 } submitted || request.Scope == "library-series" && submitted.Length != 1)
+            request.Ids is not { Length: >= 1 and <= 5000 } submitted)
             return false;
         var length = request.Scope == "import-files" ? 32 : 64;
         if (submitted.Any(id => id?.Length != length || !id.All(char.IsAsciiHexDigit))) return false;

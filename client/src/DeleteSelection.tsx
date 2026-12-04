@@ -7,7 +7,8 @@ import { Button, Modal, ModalFooter } from './ui';
 
 type Selection = { scope: 'library-series' | 'import-series' | 'import-files'; ids: string[] } |
   { scope: 'library-volumes' | 'library-chapters'; seriesKey: string; ids: string[] };
-type Preview = { revision: string; rootPath: string; items: { path: string; size: number; cover: boolean }[]; exclusions?: { path: string; reason: string }[] };
+type Preview = { revision: string; rootPath: string; items: { path: string; size: number; cover: boolean }[];
+  exclusions?: { path: string; reason: string }[]; series?: string[] };
 type Result = { path: string; removed: boolean; error: string | null };
 type DeleteProps = {
   rootId: string; selection: Selection; title: string;
@@ -79,7 +80,7 @@ export function DeleteSelectionDialog({ rootId, selection, title, onSignedOut, o
       setResult(outcomes);
       if (count === outcomes.length) {
         notify('success', `Moved ${count.toLocaleString()} ${count === 1 ? 'item' : 'items'} to Managed trash.`);
-        onChanged(true);
+        onChanged(!preview.exclusions?.length);
         onClose();
       }
     } catch (reason) {
@@ -101,6 +102,9 @@ export function DeleteSelectionDialog({ rootId, selection, title, onSignedOut, o
       {!preview && !error && <p className="m-0" role="status">Checking the selected files…</p>}
       {error && <p className="m-0 text-danger" role="alert">{error}</p>}
       {preview && !result && <>
+        {!!preview.series?.length && <ul aria-label="Selected series" className="m-0 list-disc ps-5 text-sm">
+          {preview.series.map((name, index) => <li key={index}>{name}</li>)}
+        </ul>}
         {files > 0 ? <p className="m-0">Move {files.toLocaleString()} {files === 1 ? 'file' : 'files'}
           {covers > 0 && ` and ${covers.toLocaleString()} standalone ${covers === 1 ? 'cover' : 'covers'}`} to Managed trash.</p> :
           <p className="m-0">There are no eligible files to move to trash.</p>}

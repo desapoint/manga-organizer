@@ -15,18 +15,23 @@ internal sealed record SeriesMetadata(string Title, string Kind, string? Alterna
     public string? SummaryMarkup { get; init; }
     public string? ManualAuthor { get; init; }
     public string? ManualArtist { get; init; }
-    public string? Author => ManualAuthor ?? CreatorNames(@"story|writer|author|original (?:story|creator)");
-    public string? Artist => ManualArtist ?? CreatorNames(@"art|artist|illustration|illustrator");
+    public string? Author => ManualAuthor ?? CreatorNames(IsAuthor);
+    public string? Artist => ManualArtist ?? CreatorNames(IsArtist);
     public SeriesTag[] Tags => ManualTags ?? ProviderDetails?.Tags ?? [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool HasManualTags => ManualTags is not null;
     public string? ProviderUrl => ProviderId is { } id ? MetadataAgent.ListingUrl(id) : null;
 
-    private string? CreatorNames(string roles)
+    internal static bool IsAuthor(AniListCredit credit) => HasRole(credit, @"story|writer|author|original (?:story|creator)");
+    internal static bool IsArtist(AniListCredit credit) => HasRole(credit, @"art|artist|illustration|illustrator");
+
+    private static bool HasRole(AniListCredit credit, string roles) => credit.Role is { } role &&
+        Regex.IsMatch(role, $@"(?:^|&|/|\+|\band\b)\s*(?:{roles})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
+
+    private string? CreatorNames(Func<AniListCredit, bool> hasRole)
     {
         var names = (ProviderDetails?.Credits ?? [])
-            .Where(credit => credit.Role is { } role &&
-                Regex.IsMatch(role, $@"(?:^|&|/|\+|\band\b)\s*(?:{roles})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant))
+            .Where(hasRole)
             .Select(credit => credit.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         return names.Length == 0 ? null : string.Join(", ", names);
     }
