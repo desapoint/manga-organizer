@@ -14,13 +14,13 @@ function axisAnchor(pointer: number | undefined, viewportStart: number, viewport
   };
 }
 
-export function useReaderGestures(view: string | null, horizontalScroll: boolean, rtl: boolean, zoomEnabled: boolean) {
+export function useReaderGestures(view: string | null, horizontalScroll: boolean, rtl: boolean, zoomEnabled: boolean, continuous = false) {
   const viewport = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLDivElement>(null);
   const [zoom, setZoom] = useState(100);
   const requestedZoom = useRef(100);
   const zoomAllowed = useRef(zoomEnabled);
-  const anchor = useRef<{ viewport: HTMLDivElement; x: AxisAnchor; y: AxisAnchor } | null>(null);
+  const anchor = useRef<{ viewport: HTMLDivElement; image: HTMLElement; x: AxisAnchor; y: AxisAnchor } | null>(null);
   const drag = useRef<{ id: number; x: number; y: number; left: number; top: number } | null>(null);
   const suppressClick = useRef(false);
 
@@ -41,11 +41,15 @@ export function useReaderGestures(view: string | null, horizontalScroll: boolean
     requestedZoom.current = next;
 
     const port = viewport.current;
-    const bounds = canvas.current?.getBoundingClientRect();
-    if (port && bounds?.width && bounds.height) {
+    const strip = canvas.current;
+    const pointedPage = continuous && point ? document.elementFromPoint(point.x, point.y)?.closest<HTMLElement>('[data-release]') : null;
+    const image = strip && continuous ? pointedPage ?? strip.children.item(Number(strip.dataset.currentSlot)) as HTMLElement | null : strip;
+    const bounds = image?.getBoundingClientRect();
+    if (port && image && bounds?.width && bounds.height) {
       const { left, top } = port.getBoundingClientRect();
       anchor.current = {
         viewport: port,
+        image,
         x: axisAnchor(point?.x, left + port.clientLeft, port.clientWidth, bounds.left, bounds.width, port.scrollWidth > port.clientWidth),
         y: axisAnchor(point?.y, top + port.clientTop, port.clientHeight, bounds.top, bounds.height, port.scrollHeight > port.clientHeight),
       };
@@ -53,14 +57,14 @@ export function useReaderGestures(view: string | null, horizontalScroll: boolean
       anchor.current = null;
     }
     setZoom(next);
-  }, []);
+  }, [continuous]);
 
   useLayoutEffect(() => {
     const saved = anchor.current;
     anchor.current = null;
     const port = viewport.current;
-    const bounds = canvas.current?.getBoundingClientRect();
-    if (!saved || !port || saved.viewport !== port || !bounds) return;
+    if (!saved || !port || saved.viewport !== port || !saved.image.isConnected) return;
+    const bounds = saved.image.getBoundingClientRect();
     const { left, top } = port.getBoundingClientRect();
     // The scrollport clamps these offsets to the reachable part of the image.
     const x = Math.min(saved.x.offset ?? port.clientWidth / 2, port.clientWidth);

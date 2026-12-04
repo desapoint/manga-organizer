@@ -6,12 +6,14 @@ namespace MangaOrganizer.Server;
 internal sealed record ReaderSettings(string Direction, string Layout, string Fit, int ZoneWidth, int Zoom = 100,
     string Mode = "paged", int ReadingWidth = 800,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? ReadingWidthPercent = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HideFinishTile = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HideFinishTile = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ContinuousReleases = false)
 {
     public bool IsValid() => Direction is "rtl" or "ltr" && Layout is "single" or "spread"
         && Fit is "page" or "width" or "height" or "original" && Zoom is >= 50 and <= 300 && ZoneWidth is >= 0 and <= 50
         && Mode is "paged" or "vertical" or "horizontal" && ReadingWidth is >= 320 and <= 1600
-        && ReadingWidthPercent is null or (>= 25 and <= 100);
+        && ReadingWidthPercent is null or (>= 25 and <= 100)
+        && (!ContinuousReleases || Mode != "paged");
 }
 
 internal sealed record ReaderPreferences(ReaderSettings? Defaults, ReaderSettings? Series,
@@ -21,7 +23,7 @@ internal sealed record ReaderPreferences(ReaderSettings? Defaults, ReaderSetting
 
 internal sealed partial class LibraryStore
 {
-    private const string ReaderSettingsColumns = "direction, layout, fit, zoom, zone_width, viewer_mode, reading_width, reading_width_percent, hide_finish_tile";
+    private const string ReaderSettingsColumns = "direction, layout, fit, zoom, zone_width, viewer_mode, reading_width, reading_width_percent, hide_finish_tile, continuous_releases";
     public ReaderSettings? ReadReaderDefaults(Guid owner)
     {
         using var database = OpenDatabase();
@@ -98,7 +100,7 @@ internal sealed partial class LibraryStore
     {
         using var row = command.ExecuteReader();
         return row.Read() ? new(row.GetString(0), row.GetString(1), row.GetString(2), row.GetInt32(4), row.GetInt32(3),
-            row.GetString(5), row.GetInt32(6), ReadInt(row, 7), row.GetBoolean(8)) : null;
+            row.GetString(5), row.GetInt32(6), ReadInt(row, 7), row.GetBoolean(8), row.GetBoolean(9)) : null;
     }
 
     private static void SaveReaderSettings(SqliteCommand command, ReaderSettings settings)
@@ -112,13 +114,16 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$width", settings.ReadingWidth);
         command.Parameters.AddWithValue("$widthPercent", (object?)settings.ReadingWidthPercent ?? DBNull.Value);
         command.Parameters.AddWithValue("$hideFinishTile", settings.HideFinishTile);
+        command.Parameters.AddWithValue("$continuous", settings.ContinuousReleases);
         command.CommandText = """
-            INSERT INTO reader_preference(owner_id, work_key, direction, layout, fit, zoom, zone_width, viewer_mode, reading_width, reading_width_percent, hide_finish_tile)
-            VALUES($owner, $work, $direction, $layout, $fit, $zoom, $zone, $mode, $width, $widthPercent, $hideFinishTile)
+            INSERT INTO reader_preference(owner_id, work_key, direction, layout, fit, zoom, zone_width, viewer_mode,
+                reading_width, reading_width_percent, hide_finish_tile, continuous_releases)
+            VALUES($owner, $work, $direction, $layout, $fit, $zoom, $zone, $mode, $width, $widthPercent, $hideFinishTile, $continuous)
             ON CONFLICT(owner_id, work_key) DO UPDATE SET direction = excluded.direction, layout = excluded.layout,
                 fit = excluded.fit, zoom = excluded.zoom, zone_width = excluded.zone_width,
                 viewer_mode = excluded.viewer_mode, reading_width = excluded.reading_width,
-                reading_width_percent = excluded.reading_width_percent, hide_finish_tile = excluded.hide_finish_tile, updated_at = CURRENT_TIMESTAMP;
+                reading_width_percent = excluded.reading_width_percent, hide_finish_tile = excluded.hide_finish_tile,
+                continuous_releases = excluded.continuous_releases, updated_at = CURRENT_TIMESTAMP;
             """;
         command.ExecuteNonQuery();
     }

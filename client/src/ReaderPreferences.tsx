@@ -12,6 +12,8 @@ const directions = [{ value: 'rtl', label: 'Right to left' }, { value: 'ltr', la
 const layouts = [{ value: 'single', label: 'Single page' }, { value: 'spread', label: 'Two pages' }] as const;
 const modes = [{ value: 'paged', label: 'Paged' }, { value: 'vertical', label: 'Vertical scroll' },
   { value: 'horizontal', label: 'Horizontal scroll' }] as const;
+const viewerModes = [...modes, { value: 'infinite-vertical', label: 'Infinite vertical scroll' },
+  { value: 'infinite-horizontal', label: 'Infinite horizontal scroll' }] as const;
 export const readerProfiles = [
   { value: 'default', label: 'Default' }, { value: 'manga', label: 'Manga' },
   { value: 'webtoon', label: 'Webtoon' }, { value: 'western', label: 'Western comics' },
@@ -32,6 +34,7 @@ export type ReaderSettings = {
   readingWidth: number;
   readingWidthPercent?: number;
   hideFinishTile?: boolean;
+  continuousReleases?: boolean;
 };
 
 export type ReaderPreferences = { defaults: ReaderSettings | null; series: ReaderSettings | null;
@@ -123,10 +126,16 @@ export function ReaderPreferenceFields({ settings, onChange, disabled = false }:
     mode === 'horizontal' ? '' : 'gap-6 @3xl:grid-cols-2 @3xl:gap-8'}`}>
     <legend className="sr-only">Reader behavior</legend>
     <div className="grid min-w-0 content-start gap-4">
-      <Select label="Viewer mode" options={modes} value={mode} disabled={disabled} className="max-w-64"
-        onChange={mode => onChange({ ...settings, mode })} />
-      <SelectionCheckbox label="Hide finish tile between consecutive files" showLabel checked={settings.hideFinishTile ?? false}
-        disabled={disabled} onChange={() => onChange({ ...settings, hideFinishTile: !settings.hideFinishTile })} />
+      <Select label="Viewer mode" options={viewerModes}
+        value={settings.continuousReleases && mode !== 'paged' ? `infinite-${mode}` : mode}
+        disabled={disabled} className="max-w-64" onChange={value => {
+          if (value === 'infinite-horizontal' || value === 'infinite-vertical') {
+            onChange({ ...settings, mode: value === 'infinite-horizontal' ? 'horizontal' : 'vertical', continuousReleases: true });
+          } else onChange({ ...settings, mode: value, continuousReleases: false });
+        }} />
+      {!settings.continuousReleases && <SelectionCheckbox label="Hide finish tile between consecutive files" showLabel
+        checked={settings.hideFinishTile ?? false} disabled={disabled}
+        onChange={() => onChange({ ...settings, hideFinishTile: !settings.hideFinishTile })} />}
       {mode !== 'vertical' && <div className="grid justify-items-start gap-1.5">
         <span className={labelClass} aria-hidden="true">Reading direction</span>
         <SegmentedControl label="Reading direction" options={directions} value={direction} onChange={direction => onChange({ ...settings, direction })} />

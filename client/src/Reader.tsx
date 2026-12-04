@@ -1,26 +1,26 @@
 import { ArrowLeft, BookOpen, Eye, EyeOff, Info, Settings2 } from 'lucide-react';
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { getCsrfToken } from './api';
 import { formatSize, pageCountLabel, ROOTS_URL, seriesReaderHref } from './library';
 import type { ReaderReleaseContext } from './library';
 import { ReaderCanvas } from './ReaderCanvas';
 import { ReaderScroll } from './ReaderScroll';
-import type { ReaderPageSize, ScrollPosition, ScrollTarget } from './ReaderScroll';
+import type { ReaderPageSize, ScrollPosition, ScrollRelease, ScrollTarget } from './ReaderScroll';
 import { putReaderPreferences, readBrowserReaderSettings, ReaderPreferenceFields, readerProfileChoices, readerProfileUrl,
   resolveReaderPreferences, useReaderSettingsWrites } from './ReaderPreferences';
 import type { ProfileConfiguration, ReaderPreferences, ReaderProfileChoice, ReaderSettings } from './ReaderPreferences';
 import { ReaderReleaseMenu } from './ReaderReleaseMenu';
 import { EditReleaseTags } from './ReleaseTagsEditor';
 import { ReaderPagination } from './ReaderPagination';
-import { ReaderFinishFrame, ReaderFinishTile } from './ReaderFinishTile';
-import type { ReaderEnding } from './ReaderFinishTile';
+import { ReaderFinishFrame, ReaderFinishTile, ReaderLoadingCard } from './ReaderFinishTile';
+import type { Continuation, ReaderEnding } from './ReaderFinishTile';
 import { SeriesMetadataDialog } from './SeriesInfo';
 import { Select } from './Select';
 import { useToast } from './Toast';
 import type { Metadata } from './SeriesInfo';
 import { ActionLink, Button, Modal } from './ui';
 import { useReaderGestures } from './useReaderGestures';
-import { navigate } from './navigation';
+import { currentWebLocation, navigate, replaceReaderLocation } from './navigation';
 
 type ReadingPosition = { pageIndex: number; scrollOffset?: number };
 type Progress = ReadingPosition & { revision: number; completed: boolean };
@@ -32,6 +32,29 @@ type Book = { title: string; pageCount: number; pageRevision: number; progress: 
   file: { id: string; rootId: string; seriesKey: string; relativePath: string; rootPath: string; format: string; size: number; modifiedAt: string; sha256: string };
 };
 type Update = ReadingPosition & { updateId: string; baseRevision: number; completed?: boolean; finishBoundary?: boolean };
+type ReaderRelease = {
+  id: string; book: Book; query: string; context: ReaderReleaseContext; href: string;
+  ending: ReaderEnding | null; endingFailed: boolean; followingFailed: boolean;
+  progress: Progress; qualified: ReadingPosition | null; conflict: Progress | null; retry: Update | null;
+  saving: boolean; finishing: boolean; finishWanted: boolean; serial: Promise<void>;
+};
+
+function readerRelease(id: string, book: Book, query: URLSearchParams, context: ReaderReleaseContext, href: string): ReaderRelease {
+  return {
+    id, book, query: query.toString(), context, href,
+    ending: null, endingFailed: false, followingFailed: false,
+    progress: book.progress, qualified: null, conflict: null, retry: null,
+    saving: false, finishing: false, finishWanted: false, serial: Promise.resolve(),
+  };
+}
+
+function releaseHeading(book: Book) {
+  const { series } = book;
+  const title = series?.releaseTitle ?? series?.title ?? book.title;
+  const chapters = series && chapterLabel(series.chapters);
+  return [title, series?.volume && `Vol. ${series.volume}`, chapters && `Ch. ${chapters}`].filter(Boolean).join(' · ');
+}
+
 const headerButton = 'size-11 shrink-0 px-0 py-0';
 
 function chosenProfile(preferences: ReaderPreferences): ReaderProfileChoice {
@@ -65,26 +88,30 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   contentId: string; back: string; backLabel: string; onSignedOut: () => void; fileId?: string; rootId?: string; seriesKey?: string;
   intake: boolean; doNotTrack: boolean; resumeEnding: boolean; releaseContext: ReaderReleaseContext;
 }) {
-  const url = '/api/reader/' + contentId;
+  const initialUrl = '/api/reader/' + contentId;
   const source = new URLSearchParams();
   if (fileId) source.set('file', fileId);
   if (rootId) source.set('root', rootId);
   if (seriesKey) source.set('series', seriesKey);
   if (intake) source.set('preview', 'true');
-  const bookUrl = source.size ? url + '?' + source.toString() : url;
+  const bookUrl = source.size ? initialUrl + '?' + source.toString() : initialUrl;
   const [releaseRevision, setReleaseRevision] = useState(0);
-  const [book, setBook] = useState<Book | null>(null);
+  const [releases, setReleases] = useState<ReaderRelease[]>([]);
+  const [visibleRelease, setVisibleRelease] = useState(contentId);
+  const [, redraw] = useReducer(value => value + 1, 0);
+  const release = releases.find(item => item.id === visibleRelease);
+  const book = release?.book;
+  const url = '/api/reader/' + visibleRelease;
+  const requests = useRef(new Map<string, AbortController>());
+  const initialHref = useRef(currentWebLocation());
   const [{ page, forward }, setNavigation] = useState({ page: 0, forward: false });
   const [scrollTarget, setScrollTarget] = useState<ScrollTarget>({ page: 0, offset: 0 });
   const scrollPosition = useRef<ScrollPosition>({ page: 0, offset: 0 });
   const [settled, setSettled] = useState<{ view: string | null; readable: boolean } | null>(null);
   const [atEnding, setAtEnding] = useState(false);
-  const enteredEnding = useRef(false);
   const [autoContinue, setAutoContinue] = useState(false);
-  const [ending, setEnding] = useState<ReaderEnding | null>(null);
-  const [endingFailed, setEndingFailed] = useState(false);
-  const [finishing, setFinishing] = useState(false);
-  const finishWanted = useRef(false);
+  const ending = release?.ending ?? null;
+  const endingFailed = release?.endingFailed ?? false;
   const [showControls, setShowControls] = useState(true);
   const [dialog, setDialog] = useState<'settings' | 'series' | 'file' | null>(null);
   const [readerSettings, setReaderSettings] = useState(readBrowserReaderSettings);
@@ -94,29 +121,24 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   const notify = useToast();
   const { fit, layout, direction, zoneWidth, mode } = readerSettings;
   const paged = mode === 'paged';
+  const continuous = !paged && !!readerSettings.continuousReleases;
   const [first, last] = pageRange(page, book?.pageCount ?? 1, paged ? layout : 'single');
-  const view = book ? paged ? atEnding ? 'ending' : `${first}:${last}` : mode : null;
+  const view = book ? paged ? atEnding ? 'ending' : `${first}:${last}` : continuous ? `infinite-${mode}` : mode : null;
   const pageStatus = settled && settled.view === view ? settled.readable ? 'ready' : 'error' : 'loading';
-  const { viewport, canvas, zoom, changeZoom, resetZoom, mouseDrag, suppressClick } = useReaderGestures(view, mode === 'horizontal', direction === 'rtl', !atEnding);
+  const { viewport, canvas, zoom, changeZoom, resetZoom, mouseDrag, suppressClick } = useReaderGestures(
+    view, mode === 'horizontal', direction === 'rtl', !atEnding, continuous);
   const previousPage = useRef<{ page: number; view: string } | null>(null);
   const [bookError, setBookError] = useState('');
-  const [progress, setProgress] = useState<Progress>({ pageIndex: 0, revision: 0, completed: false });
-  const [conflict, setConflict] = useState<Progress | null>(null);
-  const [failed, setFailed] = useState(false);
-  const [saving, setSaving] = useState(false);
-  const latest = useRef(progress);
-  const blocked = useRef(false);
-  const retry = useRef<Update | null>(null);
-  const qualifiedPosition = useRef<ReadingPosition | null>(null);
+  const progress = release?.progress ?? { pageIndex: 0, revision: 0, completed: false };
+  const conflict = release?.conflict ?? null;
+  const failed = !!release?.retry;
+  const saving = !!release?.saving;
   const active = useRef(true);
-  const serial = useRef(Promise.resolve());
   const visibilityButton = useRef<HTMLButtonElement>(null);
   const restoreControlsFocus = useRef(false);
   const series = book?.series;
   const seriesCover = book && `${ROOTS_URL}/${book.file.rootId}/series/${book.file.seriesKey}/cover`;
-  const title = series?.releaseTitle ?? series?.title ?? book?.title ?? 'Reader';
-  const chapters = series && chapterLabel(series.chapters);
-  const heading = [title, series?.volume && `Vol. ${series.volume}`, chapters && `Ch. ${chapters}`].filter(Boolean).join(' · ');
+  const heading = book ? releaseHeading(book) : 'Reader';
   const controlDirection = mode === 'vertical' ? 'ltr' : direction;
   const forwardOnLeft = controlDirection === 'rtl';
   const atEnd = !!book && last + 1 === book.pageCount;
@@ -126,8 +148,8 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     : atEnd ? 'Finish release' : 'Next page';
   const nextHref = continuation && seriesReaderHref(continuation.contentId, continuation.rootId, continuation.seriesKey, intake,
     { fileId: continuation.fileId, volume: continuation.volume, chapter: continuation.chapter ?? undefined, doNotTrack });
-  const nextBlocked = finishing || saving && atEnding || !!conflict || failed;
-  const skipTile = atEnding && readerSettings.hideFinishTile && autoContinue && nextHref && !ending?.gap && !failed && !conflict;
+  const nextBlocked = !!release?.finishing || saving && atEnding || !!conflict || failed;
+  const skipTile = !continuous && atEnding && readerSettings.hideFinishTile && autoContinue && nextHref && !ending?.gap && !failed && !conflict;
 
   useEffect(() => {
     if (skipTile && nextHref && (progress.completed || doNotTrack) && !nextBlocked && !dialog) navigate(nextHref);
@@ -135,8 +157,8 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
 
   useLayoutEffect(() => setSettled(null), [view]);
   useLayoutEffect(() => {
-    if (atEnding) viewport.current?.querySelector<HTMLElement>('[aria-label="End of release"]')?.focus({ preventScroll: true });
-  }, [atEnding, viewport]);
+    if (atEnding && !continuous) viewport.current?.querySelector<HTMLElement>('[aria-label="End of release"]')?.focus({ preventScroll: true });
+  }, [atEnding, continuous, viewport]);
   useLayoutEffect(() => {
     const previous = previousPage.current;
     previousPage.current = view === null ? null : { page, view };
@@ -155,13 +177,17 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     setShowControls(value => !value);
   }
 
+  function jumpTo(target: ScrollTarget, id = visibleRelease) {
+    setScrollTarget({ ...target, release: id });
+  }
+
   function applyReaderSettings(settings: ReaderSettings) {
     if (settings.layout !== layout || settings.mode !== mode) setNavigation(current => ({ ...current, forward: false }));
-    if (settings.mode !== mode && settings.mode !== 'paged') {
-      const saved = qualifiedPosition.current ?? latest.current;
+    if (settings.mode !== 'paged' && (settings.mode !== mode || !!settings.continuousReleases !== continuous)) {
+      const saved = release?.qualified ?? progress;
       const resume = saved.pageIndex === page && page > 0;
       const offset = saved.pageIndex === page ? saved.scrollOffset ?? 0 : 0;
-      setScrollTarget(atEnding && book ? { page: book.pageCount, offset: 0, resume: true }
+      jumpTo(atEnding && book ? { page: book.pageCount, offset: 0, resume: true }
         : { page, offset: paged ? offset : scrollPosition.current.offset, resume });
     }
     setReaderSettings(settings);
@@ -180,46 +206,85 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       }
       const details = await response.json() as Book;
       if (request.signal.aborted) return;
-      const settings = resolveReaderPreferences(details.preferences);
       setProfileChoice(chosenProfile(details.preferences));
-      setReaderSettings(settings);
+      setReaderSettings(resolveReaderPreferences(details.preferences));
       if (!doNotTrack) {
-        latest.current = details.progress;
-        setProgress(details.progress);
-        const showResumeTile = resumeEnding;
-        const page = showResumeTile ? details.pageCount - 1 : Math.min(details.progress.pageIndex, details.pageCount - 1);
+        const page = resumeEnding ? details.pageCount - 1 : Math.min(details.progress.pageIndex, details.pageCount - 1);
         setNavigation({ page, forward: false });
-        setScrollTarget({ page: showResumeTile ? details.pageCount : page, offset: showResumeTile ? 0 : details.progress.scrollOffset ?? 0, resume: true });
-        if (showResumeTile) {
-          enteredEnding.current = true;
-          setAtEnding(true);
-        }
+        setScrollTarget({ release: contentId, page: resumeEnding ? details.pageCount : page,
+          offset: resumeEnding ? 0 : details.progress.scrollOffset ?? 0, resume: true });
+        if (resumeEnding) setAtEnding(true);
       }
-      setBook(details);
+      setReleases([readerRelease(contentId, details, new URLSearchParams(bookUrl.split('?', 2)[1]), releaseContext, initialHref.current)]);
     }
 
     void open().catch(error => {
       if (!request.signal.aborted) setBookError(error instanceof Error ? error.message : 'Could not open this file.');
     });
+    const pending = requests.current;
     return () => {
       active.current = false;
       request.abort();
+      for (const controller of pending.values()) controller.abort();
+      pending.clear();
     };
-  }, [bookUrl, onSignedOut, doNotTrack, resumeEnding]);
+  }, [bookUrl, contentId, onSignedOut, doNotTrack, resumeEnding]); // The route mount owns the initial release context.
 
-  useEffect(() => {
-    if (!atEnd && !atEnding) return;
-    if (ending || endingFailed) return;
+  async function loadFollowing(current: ReaderRelease, next: Continuation) {
+    const key = `following:${current.id}`;
+    if (current.followingFailed || requests.current.has(key) || releases.some(item => item.id === next.contentId)) return;
     const request = new AbortController();
-    const query = new URLSearchParams(bookUrl.split('?', 2)[1]);
-    fetch(`${url}/ending?${query}`, { signal: request.signal }).then(async response => {
+    requests.current.set(key, request);
+    const query = new URLSearchParams({ file: next.fileId, root: next.rootId, series: next.seriesKey });
+    if (intake) query.set('preview', 'true');
+    const context = { fileId: next.fileId, chapter: next.chapter ?? undefined, volume: next.volume };
+    const href = seriesReaderHref(next.contentId, next.rootId, next.seriesKey, intake, { ...context, doNotTrack });
+    try {
+      const response = await fetch(`/api/reader/${next.contentId}?${query}`, { signal: request.signal });
       if (response.status === 401) return onSignedOut();
       if (!response.ok) throw new Error();
-      const details = await response.json() as ReaderEnding;
-      if (!request.signal.aborted) setEnding(details);
-    }).catch(() => { if (!request.signal.aborted) setEndingFailed(true); });
-    return () => request.abort();
-  }, [atEnd, atEnding, bookUrl, ending, endingFailed, onSignedOut, url]);
+      const details = await response.json() as Book;
+      if (!request.signal.aborted) setReleases(previous => {
+        if (previous.at(-1)?.id !== current.id || previous.some(item => item.id === next.contentId)) return previous;
+        return [...previous, readerRelease(next.contentId, details, query, context, href)];
+      });
+    } catch {
+      if (!request.signal.aborted) { current.followingFailed = true; redraw(); }
+    } finally {
+      if (requests.current.get(key) === request) requests.current.delete(key);
+    }
+  }
+
+  async function checkEnding(current: ReaderRelease, preload: boolean) {
+    if (current.endingFailed) return;
+    const key = `ending:${current.id}`;
+    if (!current.ending) {
+      if (requests.current.has(key)) return;
+      const request = new AbortController();
+      requests.current.set(key, request);
+      try {
+        const response = await fetch(`/api/reader/${current.id}/ending?${current.query}`, { signal: request.signal });
+        if (response.status === 401) return onSignedOut();
+        if (!response.ok) throw new Error();
+        const details = await response.json() as ReaderEnding;
+        if (request.signal.aborted) return;
+        current.ending = details;
+      } catch {
+        if (!request.signal.aborted) current.endingFailed = true;
+      } finally {
+        if (requests.current.get(key) === request) requests.current.delete(key);
+        if (!request.signal.aborted) redraw();
+      }
+    }
+    if (preload && current.ending?.next && !current.ending.gap) await loadFollowing(current, current.ending.next);
+  }
+
+  const checkVisibleEnding = useEffectEvent(() => {
+    if (release) void checkEnding(release, continuous);
+  });
+  useEffect(() => {
+    if (atEnd || atEnding) checkVisibleEnding();
+  }, [atEnd, atEnding, continuous, visibleRelease]);
 
   const seriesProfileUrl = book ? `${ROOTS_URL}/${book.file.rootId}/series/${book.file.seriesKey}/reader-profile` : '';
 
@@ -269,41 +334,48 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
   }
 
   function leaveEnding() {
-    enteredEnding.current = false;
     setAtEnding(false);
     setAutoContinue(false);
   }
 
-  function markFinished() {
-    if (!book || doNotTrack || finishWanted.current || latest.current.completed) return;
-    finishWanted.current = true;
-    setFinishing(true);
-    void savePosition(book.pageCount - 1, true, undefined, true).finally(() => {
-      if (active.current) setFinishing(false);
+  function markFinished(current = release) {
+    if (!current || doNotTrack || current.finishWanted || current.progress.completed) return;
+    current.finishWanted = true;
+    current.finishing = true;
+    redraw();
+    void savePosition(current, current.book.pageCount - 1, true, undefined, true).finally(() => {
+      current.finishing = false;
+      if (active.current) redraw();
     });
   }
 
-  function enterEnding(readable: boolean) {
-    if (!book || !readable || enteredEnding.current) return;
-    enteredEnding.current = true;
-    setAtEnding(true);
-    const position = qualifiedPosition.current ?? latest.current;
-    const readThrough = book.pageCount > 1 && position.pageIndex >= book.pageCount - 1;
-    setAutoContinue(readThrough || doNotTrack || latest.current.completed);
-    if (readThrough) markFinished();
+  function recordBoundary(current: ReaderRelease) {
+    const position = current.qualified ?? current.progress;
+    const readThrough = current.book.pageCount > 1 && position.pageIndex >= current.book.pageCount - 1;
+    if (current.id === visibleRelease) setAutoContinue(readThrough || doNotTrack || current.progress.completed);
+    if (readThrough) markFinished(current);
   }
 
-  function recordRead(firstPage: number, position: ReadingPosition) {
-    const saved = qualifiedPosition.current ?? latest.current;
-    if (conflict || latest.current.completed || enteredEnding.current || firstPage > saved.pageIndex + 1) return;
+  function enterEnding(readable: boolean) {
+    if (!release || !readable || atEnding) return;
+    setAtEnding(true);
+    recordBoundary(release);
+  }
+
+  function recordRead(current: ReaderRelease, firstPage: number, position: ReadingPosition) {
+    const saved = current.qualified ?? current.progress;
+    if (current.conflict || current.progress.completed || firstPage > saved.pageIndex + 1) return;
     if (position.pageIndex > saved.pageIndex || position.pageIndex === saved.pageIndex && position.scrollOffset !== undefined
       && position.scrollOffset > (saved.scrollOffset ?? -1)) {
-      void savePosition(position.pageIndex, undefined, position.scrollOffset);
+      void savePosition(current, position.pageIndex, undefined, position.scrollOffset);
     }
   }
 
   function openNext() {
-    if (nextHref && !nextBlocked) navigate(nextHref);
+    if (!nextHref || nextBlocked) return;
+    const following = continuous && !ending?.gap && releases.find(item => item.id === ending?.next?.contentId);
+    if (following) jumpTo({ page: 0, offset: 0, forward: true }, following.id);
+    else navigate(nextHref);
   }
 
   function move(amount: number) {
@@ -312,20 +384,23 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       if (amount > 0) openNext();
       else {
         leaveEnding();
-        if (!paged) setScrollTarget({ page: book.pageCount - 1, offset: 0 });
+        if (!paged) jumpTo({ page: book.pageCount - 1, offset: 0 });
       }
       return;
     }
     if (amount > 0 && atEnd) {
       enterEnding(pageStatus === 'ready');
-      if (!paged && pageStatus === 'ready') setScrollTarget({ page: book.pageCount, offset: 0 });
+      if (!paged && pageStatus === 'ready') jumpTo({ page: book.pageCount, offset: 0, forward: true });
       return;
     }
     if (!paged) {
       const current = scrollPosition.current.page;
       const target = current + amount;
       if (target >= 0 && target < book.pageCount) {
-        setScrollTarget({ page: target, offset: 0, forward: amount > 0 && pageStatus === 'ready' });
+        jumpTo({ page: target, offset: 0, forward: amount > 0 && pageStatus === 'ready' });
+      } else if (continuous && amount < 0) {
+        const previous = releases[releases.findIndex(item => item.id === visibleRelease) - 1];
+        if (previous) jumpTo({ page: previous.book.pageCount, offset: 0 }, previous.id);
       }
       return;
     }
@@ -357,11 +432,11 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
       : event.key === backward || atEnding && mode === 'vertical' && event.key === 'ArrowUp' ? -1 : 0;
     if (step) {
       event.preventDefault();
-      if (event.repeat && step > 0 && (atEnd || enteredEnding.current)) return;
+      if (event.repeat && step > 0 && (atEnd || atEnding)) return;
       move(step);
     }
   });
-  const loaded = book !== null;
+  const loaded = !!book;
   useEffect(() => {
     if (!loaded) return;
     const key = (event: KeyboardEvent) => handleKey(event);
@@ -369,10 +444,11 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
     return () => window.removeEventListener('keydown', key);
   }, [loaded]);
 
-  async function write(update: Update) {
-    if (active.current) setSaving(true);
+  async function write(current: ReaderRelease, update: Update) {
+    current.saving = true;
+    if (active.current) redraw();
     try {
-      const response = await fetch(url + '/progress', {
+      const response = await fetch(`/api/reader/${current.id}/progress`, {
         method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
         body: JSON.stringify(update),
       });
@@ -381,77 +457,119 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
         return;
       }
       if (response.status === 409) {
-        const saved = await response.json() as Progress;
-        blocked.current = true;
-        retry.current = null;
-        if (active.current) { setConflict(saved); setFailed(false); }
+        current.conflict = await response.json() as Progress;
+        current.retry = null;
         return;
       }
       if (!response.ok) throw new Error();
-      const saved = await response.json() as Progress;
-      latest.current = saved;
-      if (saved.completed) finishWanted.current = false;
-      retry.current = null;
-      if (active.current) { setProgress(saved); setFailed(false); }
+      current.progress = await response.json() as Progress;
+      if (current.progress.completed) current.finishWanted = false;
+      current.retry = null;
     } catch {
-      retry.current = update;
-      if (active.current) setFailed(true);
+      current.retry = update;
     } finally {
-      if (active.current) setSaving(false);
+      current.saving = false;
+      if (active.current) redraw();
     }
   }
 
-  function savePosition(pageIndex: number, completed?: boolean, scrollOffset?: number, finishBoundary?: boolean) {
+  function savePosition(current: ReaderRelease, pageIndex: number, completed?: boolean, scrollOffset?: number, finishBoundary?: boolean) {
     if (doNotTrack) return Promise.resolve();
-    if (completed === undefined) qualifiedPosition.current = { pageIndex, scrollOffset };
-    serial.current = serial.current.then(async () => {
-      if (blocked.current || retry.current) return;
-      const current = latest.current;
-      if (completed === undefined && current.revision > 0 && current.pageIndex === pageIndex
-        && (scrollOffset === undefined || scrollOffset <= (current.scrollOffset ?? -1))) return;
-      await write({ updateId: updateId(), baseRevision: current.revision, pageIndex, completed, scrollOffset, finishBoundary });
+    if (completed === undefined) current.qualified = { pageIndex, scrollOffset };
+    current.serial = current.serial.then(async () => {
+      if (current.conflict || current.retry) return;
+      const progress = current.progress;
+      if (completed === undefined && progress.revision > 0 && progress.pageIndex === pageIndex
+        && (scrollOffset === undefined || scrollOffset <= (progress.scrollOffset ?? -1))) return;
+      await write(current, { updateId: updateId(), baseRevision: progress.revision, pageIndex, completed, scrollOffset, finishBoundary });
     });
-    return serial.current;
+    return current.serial;
   }
 
-  function acceptSavedPosition() {
-    if (!conflict) return;
-    leaveEnding();
-    finishWanted.current = false;
-    latest.current = conflict;
-    qualifiedPosition.current = null;
-    setProgress(conflict);
-    setNavigation({ page: conflict.pageIndex, forward: false });
-    setScrollTarget({ page: conflict.pageIndex, offset: conflict.scrollOffset ?? 0, resume: true });
-    setConflict(null);
-    blocked.current = false;
+  function acceptSavedPosition(current: ReaderRelease) {
+    if (!current.conflict) return;
+    const saved = current.conflict;
+    current.finishWanted = false;
+    current.progress = saved;
+    current.qualified = null;
+    current.conflict = null;
+    if (current.id === visibleRelease) {
+      leaveEnding();
+      setNavigation({ page: saved.pageIndex, forward: false });
+      jumpTo({ page: saved.pageIndex, offset: saved.scrollOffset ?? 0, resume: true });
+    }
+    redraw();
   }
 
-  function retryPosition() {
-    serial.current = serial.current.then(async () => {
-      if (!retry.current || blocked.current) return;
-      await write(retry.current);
-      const position = qualifiedPosition.current;
-      const current = latest.current;
-      if (!retry.current && !blocked.current && finishWanted.current && book && !current.completed) {
-        await write({ updateId: updateId(), baseRevision: current.revision, pageIndex: book.pageCount - 1,
+  function retryPosition(current: ReaderRelease) {
+    current.serial = current.serial.then(async () => {
+      if (!current.retry || current.conflict) return;
+      await write(current, current.retry);
+      const position = current.qualified;
+      const progress = current.progress;
+      if (!current.retry && !current.conflict && current.finishWanted && !progress.completed) {
+        await write(current, { updateId: updateId(), baseRevision: progress.revision, pageIndex: current.book.pageCount - 1,
           completed: true, finishBoundary: true });
         return;
       }
-      if (!retry.current && !blocked.current && position && (current.pageIndex !== position.pageIndex
-        || position.scrollOffset !== undefined && position.scrollOffset > (current.scrollOffset ?? -1))) {
-        await write({ updateId: updateId(), baseRevision: current.revision, ...position });
+      if (!current.retry && !current.conflict && position && (progress.pageIndex !== position.pageIndex
+        || position.scrollOffset !== undefined && position.scrollOffset > (progress.scrollOffset ?? -1))) {
+        await write(current, { updateId: updateId(), baseRevision: progress.revision, ...position });
       }
     });
   }
 
+  function retryEnding(current: ReaderRelease) {
+    current.endingFailed = false;
+    current.followingFailed = false;
+    redraw();
+    void checkEnding(current, continuous);
+  }
+
+  function showScrollPosition(current: ReaderRelease, position: ScrollPosition, status: 'loading' | 'ready' | 'error', boundary: boolean) {
+    scrollPosition.current = position;
+    if (continuous) {
+      setVisibleRelease(current.id);
+      replaceReaderLocation(current.href);
+    }
+    setAtEnding(boundary);
+    if (!boundary) setAutoContinue(false);
+    setNavigation(previous => previous.page === position.page ? previous : { page: position.page, forward: false });
+    if (status === 'loading') setSettled(null);
+    else setSettled(previous => previous?.view === view && previous.readable === (status === 'ready')
+      ? previous : { view, readable: status === 'ready' });
+  }
+
+  function finishCard(current: ReaderRelease, following?: ReaderRelease) {
+    const { book } = current;
+    const ending = current.ending;
+    const next = ending?.next;
+    return <ReaderFinishTile ending={ending} failed={current.endingFailed || current.followingFailed}
+      kind={book.series?.volumeArchive ? 'Volume' : book.series?.chapters.length ? 'Chapter' : 'File'}
+      releaseName={releaseHeading(book)} nextName={following?.book.series?.releaseTitle ?? undefined}
+      tracked={!doNotTrack} completed={current.progress.completed}
+      blocked={current.finishing || current.saving || !!current.conflict || !!current.retry} rtl={forwardOnLeft}
+      continuous={!!following} onNext={() => {
+        if (next) navigate(seriesReaderHref(next.contentId, next.rootId, next.seriesKey, intake,
+          { fileId: next.fileId, chapter: next.chapter ?? undefined, volume: next.volume, doNotTrack }));
+      }} onMark={() => markFinished(current)} onRetry={() => retryEnding(current)} />;
+  }
+
   const finishTile = skipTile
-    ? <p className="m-0 text-sm text-muted" role="status">{progress.completed || doNotTrack ? 'Opening next release…' : 'Saving completion…'}</p>
-    : <ReaderFinishTile ending={ending} failed={endingFailed} kind={series?.volumeArchive ? 'Volume' : series?.chapters.length ? 'Chapter' : 'File'}
-      tracked={!doNotTrack} completed={progress.completed} blocked={nextBlocked} rtl={forwardOnLeft}
-      onNext={openNext} onMark={markFinished} onRetry={() => setEndingFailed(false)} />;
+    ? <ReaderLoadingCard>{progress.completed || doNotTrack ? 'Opening next release…' : 'Saving completion…'}</ReaderLoadingCard>
+    : release && finishCard(release);
   const nextDisabled = atEnding ? !nextHref || nextBlocked || !!skipTile : atEnd && pageStatus !== 'ready';
   const pageUrl = (page: number) => `${url}/pages/${page}?revision=${book?.pageRevision}`;
+  const scrollReleases: ScrollRelease[] = (continuous ? releases : release ? [release] : []).map((current, index) => {
+    const following = continuous ? releases[index + 1] : undefined;
+    return {
+      id: current.id, pages: current.book.pageSizes,
+      pageUrl: page => `/api/reader/${current.id}/pages/${page}?revision=${current.book.pageRevision}`,
+      followed: !!following,
+      ending: continuous ? finishCard(current, following) : atEnding ? finishTile : undefined,
+    };
+  });
+  const progressProblem = releases.find(item => item.conflict || item.retry);
 
   return (
     <main className="reader-shell flex h-dvh flex-col overflow-hidden bg-reader-canvas text-ink
@@ -468,22 +586,24 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
           <Button className={headerButton} variant="ghost" icon={Settings2} aria-label="Reader settings" title="Reader settings" onClick={() => setDialog('settings')} />
           <Button className={headerButton} ref={visibilityButton} variant="ghost" icon={EyeOff} aria-label="Hide controls" title="Hide controls" onClick={toggleControls} />
           <Button className={headerButton} variant="ghost" icon={BookOpen} aria-label="Series metadata" title="Series metadata" onClick={() => setDialog('series')} />
-          <ReaderReleaseMenu url={url + '/releases'} source={source.toString()} contentId={contentId}
-            preview={intake} doNotTrack={doNotTrack} context={releaseContext} revision={releaseRevision} className={headerButton} onSignedOut={onSignedOut} />
+          <ReaderReleaseMenu url={url + '/releases'} source={release?.query ?? ''} contentId={visibleRelease}
+            preview={intake} doNotTrack={doNotTrack} context={release?.context ?? releaseContext} revision={releaseRevision} className={headerButton} onSignedOut={onSignedOut} />
           <EditReleaseTags rootId={book.file.rootId} fileId={book.file.id} iconOnly className={headerButton}
             onSignedOut={onSignedOut} onSaved={() => setReleaseRevision(value => value + 1)} />
           <Button className={headerButton} variant="ghost" icon={Info} aria-label="File details" title="File details" onClick={() => setDialog('file')} />
         </div>}
       </header>}
-      {!book && !bookError && <p role="status" className="px-4">Checking archive pages…</p>}
-      {bookError && <p role="alert" className="px-4 text-danger">{bookError}</p>}
-      {conflict && <div className="mx-auto my-3 flex w-fit flex-wrap items-center gap-3 rounded-xl border border-warning p-3">
-        <span role="status">Another device saved page {conflict.pageIndex + 1}.</span>
-        <Button onClick={acceptSavedPosition}>Use saved position</Button>
+      {!book && !bookError && <div className="grid min-h-0 flex-1 place-items-center p-4">
+        <ReaderLoadingCard>Checking archive pages…</ReaderLoadingCard>
       </div>}
-      {failed && <div className="mx-auto my-3 flex w-fit flex-wrap items-center gap-3 rounded-xl border border-warning p-3">
-        <span role="alert">Reading progress could not be saved.</span>
-        <Button onClick={retryPosition} disabled={saving}>Retry save</Button>
+      {bookError && <p role="alert" className="px-4 text-danger">{bookError}</p>}
+      {progressProblem?.conflict && <div className="mx-auto my-3 flex w-fit flex-wrap items-center gap-3 rounded-xl border border-warning p-3">
+        <span role="status">Another device saved page {progressProblem.conflict.pageIndex + 1} in {releaseHeading(progressProblem.book)}.</span>
+        <Button onClick={() => acceptSavedPosition(progressProblem)}>Use saved position</Button>
+      </div>}
+      {progressProblem?.retry && <div className="mx-auto my-3 flex w-fit flex-wrap items-center gap-3 rounded-xl border border-warning p-3">
+        <span role="alert">Reading progress could not be saved for {releaseHeading(progressProblem.book)}.</span>
+        <Button onClick={() => retryPosition(progressProblem)} disabled={progressProblem.saving}>Retry save</Button>
       </div>}
       {book && <div className="relative isolate min-h-0 min-w-0 flex-1">
         <div key={view} ref={viewport} dir="ltr" aria-label="Reading page" tabIndex={paged ? undefined : 0}
@@ -508,21 +628,25 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
             <ReaderCanvas viewport={viewport} canvas={canvas} pageUrl={pageUrl} first={first} last={last} pageSizes={book.pageSizes} direction={direction}
             fit={fit} zoom={zoom} onSettled={readable => {
               setSettled({ view, readable });
-              if (readable && forward) recordRead(first, { pageIndex: last });
-            }} /> : <ReaderScroll canvas={canvas} pageUrl={pageUrl} pages={book.pageSizes}
-            settings={readerSettings} zoom={zoom} target={scrollTarget} onPosition={(position, status) => {
-              scrollPosition.current = position;
-              setNavigation(current => current.page === position.page ? current : { page: position.page, forward: false });
-              if (status === 'loading') setSettled(null);
-              else setSettled(current => current?.view === view && current.readable === (status === 'ready')
-                ? current : { view, readable: status === 'ready' });
-            }} onRead={position => recordRead(position.page, { pageIndex: position.page, scrollOffset: position.offset })}
-            ending={atEnding ? finishTile : undefined}
-            onFinish={enterEnding} onLeaveEnding={() => { if (enteredEnding.current) leaveEnding(); }} />}
+              if (readable && forward && release) recordRead(release, first, { pageIndex: last });
+            }} /> : <ReaderScroll canvas={canvas} releases={scrollReleases} settings={readerSettings} zoom={zoom}
+            target={scrollTarget} onPosition={(id, position, status, boundary) => {
+              const current = releases.find(item => item.id === id);
+              if (current) showScrollPosition(current, position, status, boundary);
+            }} onRead={(id, position) => {
+              const current = releases.find(item => item.id === id);
+              if (current) recordRead(current, position.page, { pageIndex: position.page, scrollOffset: position.offset });
+            }} onFinish={id => {
+              const current = releases.find(item => item.id === id);
+              if (current) recordBoundary(current);
+            }} onApproach={id => {
+              const current = releases.find(item => item.id === id);
+              if (current && continuous) void checkEnding(current, true);
+            }} />}
         </div>
-        {!atEnding && pageStatus === 'loading' && <p role="status" className="pointer-events-none absolute inset-x-0 bottom-0 m-0 bg-sidebar/90 p-2 text-center text-sm text-muted">
-          Loading {paged && first !== last ? 'spread' : 'page'}…
-        </p>}
+        {!atEnding && pageStatus === 'loading' && <div className="pointer-events-none absolute inset-0 grid place-items-center p-4">
+          <ReaderLoadingCard>Loading {paged && first !== last ? 'spread' : 'page'}…</ReaderLoadingCard>
+        </div>}
         {paged && pageStatus === 'error' && <p role="alert" className="pointer-events-none absolute inset-x-0 bottom-0 m-0 bg-sidebar p-3 text-center text-danger">
           A page changed or could not be read. Return to the folder and rescan.
         </p>}
@@ -547,11 +671,11 @@ export function Reader({ contentId, back, backLabel, onSignedOut, fileId, rootId
             setNavigation({ page: start, forward: false });
             return start + 1;
           }
-          setScrollTarget({ page: number - 1, offset: 0 });
+          jumpTo({ page: number - 1, offset: 0 });
           return number;
         }} onMove={move}>
-        {!doNotTrack && progress.completed && <Button variant="ghost" disabled={saving || !!conflict || failed}
-          onClick={() => { setAutoContinue(false); void savePosition(progress.pageIndex, false); }}>Mark unread</Button>}
+        {!doNotTrack && release && progress.completed && <Button variant="ghost" disabled={saving || !!conflict || failed}
+          onClick={() => { setAutoContinue(false); void savePosition(release, progress.pageIndex, false); }}>Mark unread</Button>}
       </ReaderPagination>}
       {book && !showControls && <Button ref={visibilityButton} icon={Eye} aria-label="Show controls" title="Show controls"
         className="fixed end-[max(.75rem,env(safe-area-inset-right))] bottom-[max(.75rem,env(safe-area-inset-bottom))] z-10"
