@@ -66,7 +66,7 @@ Tools includes volume navigation, Duplicates, Versions, intake routing, and guar
 
 ## Planned server operations
 
-- [ ] Let signed-in users save their own theme and accent when user accounts are supported. Use the server appearance for sign-in and as the default for accounts without an override.
+- [ ] Let signed-in users save their own theme and accent when user accounts are supported. Use the server appearance as the default for accounts without an override. Use Yomi on sign-in and first run.
 - [ ] Add opt-in scheduled updates for native servers using the selected stable or prerelease channel and an owner-defined maintenance window. Reuse the verified installer, graceful restart, and migration backup flow. Include a visible update history and defer installation during active file operations. Docker and Unraid updates are applied by their container manager.
 
 ## Decisions

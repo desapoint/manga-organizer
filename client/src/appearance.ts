@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { getCsrfToken } from './api';
 import { useToast } from './Toast';
 
@@ -7,17 +7,18 @@ export type Appearance = { theme: 'yomi' | 'ink' | 'paper'; accent: 'default' | 
 const defaults: Appearance = { theme: 'yomi', accent: 'default' };
 const url = '/api/appearance';
 
-export function useAppearance(onSignedOut: () => void) {
+export function useAppearance(signedIn: boolean, onSignedOut: () => void) {
   const [appearance, setAppearance] = useState(defaults);
   const [saving, setSaving] = useState(false);
   const pending = useRef(false);
   const saveRevision = useRef(0);
   const notify = useToast();
 
-  useEffect(() => {
-    document.documentElement.dataset.theme = appearance.theme;
-    document.documentElement.dataset.accent = appearance.accent;
-  }, [appearance]);
+  const visibleAppearance = signedIn ? appearance : defaults;
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = visibleAppearance.theme;
+    document.documentElement.dataset.accent = visibleAppearance.accent;
+  }, [visibleAppearance]);
 
   async function refreshAppearance(signal: AbortSignal) {
     const revision = saveRevision.current;

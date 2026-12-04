@@ -8,7 +8,7 @@ A documentation-first project for a unified, self-hosted manga library, acquisit
 
 Install the Windows, Linux, Docker or Unraid build from a GitHub development prerelease. A merged pull request that changes the server release inputs builds and publishes the installers and container image after the package tests pass. [Releases](https://github.com/desapoint/yomifold-server/releases) · [Installation guide](docs/INSTALL.md)
 
-Read your server library in the companion Android app from **Settings → Yomi Server**. A standalone source extension for stock Mihon is available for local beta testing. [Yomifold Android](https://github.com/desapoint/yomifold-android) · [Mihon extension setup](extensions/mihon/README.md)
+Read your server library in the companion Android app from **Settings → Yomi Server**, or install the Yomi Server extension from the Yomifold extension repository in stock Mihon. [Downloads and Mihon repository](https://desapoint.github.io/yomifold-server/) · [Yomifold Android](https://github.com/desapoint/yomifold-android)
 
 ## Run the primary-server foundation
 

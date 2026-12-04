@@ -5,7 +5,7 @@ This extension adds the published Yomifold Server library to Mihon. It uses the 
 ## Test on Android
 
 1. Use a Yomifold Server build with **Settings → Mihon reading access**. Create a reader token and copy it while it is visible.
-2. Install the extension APK alongside an official Mihon release that supports extension API 1.6. Trust the extension's signing certificate in Mihon.
+2. Open the [Yomifold download page](https://desapoint.github.io/yomifold-server/) on Android and choose **Add repository to Mihon**. Confirm in stock Mihon, then install **Yomi Server** under Extensions. The page also offers the repository URL for manual entry and a signed APK download.
 3. Open the **Yomi Server** source settings and enter the server address and reader token. For example, use `http://192.168.1.10:8787` on the local network. Use an HTTPS server URL for remote access.
 4. Browse the published library, try Search and Latest, and open a chapter or volume. The server sends the archive cover as page 1 and counts it once. Mihon stores local reading progress.
 
@@ -52,8 +52,8 @@ In PowerShell, copy the encoded keystore directly to the clipboard.
 
 After migrating from JKS, replace `MIHON_EXTENSION_SIGNING_KEY` with the Base64 of the new file. Keep the same alias and key password. Update `MIHON_EXTENSION_KEYSTORE_PASSWORD` if the original JKS store password differed from the key password.
 
-After the workflow reaches `main`, run **Actions → Mihon extension → Run workflow** and download the `yomifold-mihon-signed` artifact. It contains the APK and a SHA-256 checksum. Use the same extension key for APKs that should upgrade each other. To switch from a debug APK to a release signed with a different key, uninstall the debug extension APK first.
+Run **Actions → Mihon extension → Run workflow** to produce the `yomifold-mihon-signed` artifact, which contains the APK and a SHA-256 checksum. Use the same extension key for APKs that should upgrade each other. To switch from a debug APK to a release signed with a different key, uninstall the debug extension APK first.
 
 ## Distribution
 
-During beta, use the APK for local tests. The workflow creates an artifact for the repository owner to review. A future community submission can adapt the standalone entry point to the repository's build conventions. Keiyoushi already distributes sources for self-hosted libraries such as Komga, and its current contribution guidelines require `KeiSource` and library version 1.6. [Contribution guidelines](https://github.com/keiyoushi/extensions-source/blob/master/CONTRIBUTING.md)
+Run the workflow on `main` with **Publish the signed extension and refresh GitHub Pages** enabled to update the public Yomifold extension repository. Increase both `versionCode` and `versionName` for an update. A published extension has a dedicated `mihon-<version>` prerelease, its checksum and catalogue, and a link from GitHub Pages. Standalone downloads and the extension repository use the same signed APK.

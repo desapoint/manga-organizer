@@ -2,14 +2,23 @@ name: Mihon extension
 
 on:
   pull_request:
-    paths: ['extensions/mihon/**', '.github/workflows/mihon-extension.yml']
+    paths: ['extensions/mihon/**', 'website/**', 'tests/mihon_store_smoke.py', '.github/workflows/mihon-extension.yml']
+  push:
+    branches: [main]
+    paths: ['website/**', 'extensions/mihon/store.py', 'client/public/yomifold.*', '.github/workflows/mihon-extension.yml']
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the signed extension and refresh GitHub Pages
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   build:
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -28,6 +37,10 @@ jobs:
           test -x "$ANDROID_HOME/build-tools/37.0.0/apksigner"
       - name: Build and lint the test APK
         run: gradle -p extensions/mihon assembleDebug lintRelease
+      - name: Verify the extension catalogue
+        run: |
+          python3 tests/mihon_store_smoke.py
+          node --check website/extension.js
       - name: Build the signed extension
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -54,3 +67,65 @@ jobs:
           name: yomifold-mihon-signed
           path: mihon-extension/
           if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: yomifold-mihon-release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/download-artifact@v7
+        with:
+          name: yomifold-mihon-signed
+          path: mihon-extension
+      - name: Publish the signed extension and catalogue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd mihon-extension && sha256sum -c SHA256SUMS.txt)
+          site_url="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/"
+          python3 extensions/mihon/store.py --repository "$GITHUB_REPOSITORY" --site-url "$site_url" \
+            publish mihon-extension --build-tools "$ANDROID_HOME/build-tools/37.0.0" --commit "$GITHUB_SHA"
+
+  pages:
+    needs: publish
+    if: always() && (github.event_name == 'push' || needs.publish.result == 'success')
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: yomifold-pages
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+      pages: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/configure-pages@v5
+        id: site
+      - name: Stage the landing page and catalogue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SITE_URL: ${{ steps.site.outputs.base_url }}
+        run: |
+          python3 extensions/mihon/store.py --repository "$GITHUB_REPOSITORY" --site-url "$SITE_URL" stage site
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+      - uses: actions/deploy-pages@v4
+        id: deploy

@@ -57,7 +57,8 @@ function App() {
   const [error, setError] = useState('');
   const notify = useToast();
   const returnToSignIn = useCallback(() => setConnection('signed-out'), []);
-  const { appearance, saving: appearanceSaving, refreshAppearance, saveAppearance } = useAppearance(returnToSignIn);
+  const signedIn = typeof connection === 'object' && 'id' in connection;
+  const { appearance, saving: appearanceSaving, refreshAppearance, saveAppearance } = useAppearance(signedIn, returnToSignIn);
   usePersistentToast('server-connection', 'error', serverUnavailable === false ? null : serverUnavailable && 'Could not reach the server. Retrying…');
 
   const probeServer = useEffectEvent(async (signal: AbortSignal) => {
