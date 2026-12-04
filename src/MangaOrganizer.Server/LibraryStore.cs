@@ -400,6 +400,7 @@ internal sealed partial class LibraryStore
             if (intakeReviews) StageIntakeReviewRenames(command);
             QueueArrivingSeries(command);
             StageRenamedReviews(command);
+            CarryRenamedWorkIdentities(command);
             command.CommandText = """
                 INSERT INTO library_content(sha256)
                     SELECT DISTINCT sha256 FROM scan_hash WHERE sha256 IS NOT NULL
@@ -493,7 +494,10 @@ internal sealed partial class LibraryStore
             command.ExecuteNonQuery();
             if (intakeReviews) CompleteIntakeReviews(database, transaction, rootId, cancellationToken);
             RecordLibraryAdditions(command, "f.root_id = $id");
-            RecordChapterIdentities(database, command, "SELECT DISTINCT work_key FROM chapter_location_work WHERE root_id = $id");
+            RecordChapterIdentities(database, command, """
+                SELECT work_key FROM chapter_location_work WHERE root_id = $id
+                UNION SELECT lower(root_id) || '/' || series_key FROM library_file WHERE root_id = $id AND series_key IS NOT NULL
+                """);
         }
         command.CommandText = "DELETE FROM library_scan_checkpoint WHERE root_id = $id;";
         command.ExecuteNonQuery();

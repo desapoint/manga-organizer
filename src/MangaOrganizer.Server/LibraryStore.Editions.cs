@@ -6,8 +6,8 @@ namespace MangaOrganizer.Server;
 internal sealed record ChapterRelease(string ContentId, string RelativePath, string Format, int? PageIndex, int? PageCount,
     bool UnresolvedVolume = false, bool Preferred = false);
 internal sealed record EditionVolume(string Id, string Edition, string Volume, string[] Chapters, string[] ContentIds,
-    string[] Available, string State);
-internal sealed record EditionVolumeChange(string? Edition, string? Volume, string[]? Chapters, string[]? ContentIds, string? FullVolumeContentId);
+    string[] Available, string State, bool AbsoluteNumbering);
+internal sealed record EditionVolumeChange(string? Edition, string? Volume, string[]? Chapters, string[]? ContentIds, string? FullVolumeContentId, bool? AbsoluteNumbering = null);
 
 internal sealed partial class LibraryStore
 {
@@ -56,6 +56,23 @@ internal sealed partial class LibraryStore
             while (aliases.Read()) workKeys.Add(aliases.GetString(0));
         }
 
+        command.CommandText = """
+            SELECT work.work_id, alias.work_key FROM catalog_work_alias work
+            JOIN catalog_work_alias alias ON alias.work_id = work.work_id
+            WHERE work.work_key = $activeIdentity;
+            """;
+        command.Parameters.AddWithValue("$activeIdentity", work);
+        string? workId = null;
+        using (var aliases = command.ExecuteReader())
+        {
+            while (aliases.Read())
+            {
+                workId = aliases.GetString(0);
+                workKeys.Add(aliases.GetString(1));
+            }
+        }
+
+        command.Parameters.AddWithValue("$workId", (object?)workId ?? DBNull.Value);
         command.Parameters.AddWithValue("$localWork", localKey);
         command.Parameters.AddWithValue("$work", work);
         command.Parameters.AddWithValue("$workKeys", JsonSerializer.Serialize(workKeys));
@@ -72,30 +89,9 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$volume", volume);
         command.Parameters.AddWithValue("$chapter", chapter);
         command.Parameters.AddWithValue("$owner", owner);
-        if (FindChapterMapping(command) is { } canonical)
-            return CanonicalChapterReleases(command, canonical, published);
-        command.CommandText = "WITH covered AS (" + ScopedGroupCoverage(published) + """
-            )
-            SELECT f.content_id, MIN(f.relative_path), f.extension, p.page_index, COALESCE(p.page_count, content.archive_page_count), 0,
-                f.content_id = COALESCE(preferred.content_id, local.content_id, (
-            """ + " " + RelatedPreference + $$"""
-                ), '') AS preferred_release
-            FROM covered c JOIN library_file f ON f.content_id = c.content_id
-            JOIN library_root r ON r.id = f.root_id JOIN library_content content ON content.id = f.content_id
-            LEFT JOIN reading_progress p ON p.content_id = f.content_id AND p.owner_id = $owner
-                AND {{ReadingActivity("p")}}
-            LEFT JOIN preferred_chapter_release preferred ON preferred.owner_id = $owner AND preferred.work_key = $work
-                AND preferred.volume = $volume AND preferred.chapter = $chapter
-            LEFT JOIN preferred_chapter_release local ON local.owner_id = $owner AND local.work_key = $localWork
-                AND local.volume = $volume AND local.chapter = $chapter
-            WHERE c.volume = $volume AND c.chapter = $chapter AND f.root_id = $root AND
-            """ + " " + GroupSeriesKeys + """
-                AND r.state <> 'unavailable' AND f.extension IN ('cbz', 'zip', 'cbr', 'rar')
-            """ + SeriesVisibility(published) + """
-
-            GROUP BY f.content_id ORDER BY preferred_release DESC, MIN(f.relative_path);
-            """;
-        return ReadReleases(command);
+        return ResolveChapterTuple(command) is { } canonical
+            ? CanonicalChapterReleases(command, canonical, published)
+            : [];
     }
 
     public IReadOnlyList<ChapterRelease>? ReadVolumeReleases(Guid root, string series, string volume, Guid owner, bool published)
@@ -140,46 +136,49 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$owner", owner);
         command.Parameters.AddWithValue("$completed", completed);
         command.Parameters.AddWithValue("$released", released);
+        const string targets = """
+            SELECT COALESCE(value ->> '$.Volume', '') AS volume, value ->> '$.Chapter' AS chapter FROM json_each($chapters)
+            """;
         command.CommandText = "WITH covered AS (" + ScopedGroupCoverage(published) + "), verified AS (" + VerifiedChapterLabels + """
         ), targets AS (
-            SELECT COALESCE(value ->> '$.Volume', '') AS volume, value ->> '$.Chapter' AS chapter FROM json_each($chapters)
+        """ + targets + """
         )
-        INSERT INTO chapter_completion(owner_id, work_key, volume, chapter, completed)
-        SELECT $owner, $work, target.volume, target.chapter, $completed FROM targets target
+        SELECT COUNT(*) FROM targets target
         WHERE EXISTS(SELECT 1 FROM covered c WHERE c.volume = target.volume AND c.chapter = target.chapter)
             OR EXISTS(SELECT 1 FROM verified v WHERE v.volume = target.volume AND v.chapter = target.chapter)
             OR (target.volume = '' AND CAST(target.chapter AS INTEGER) BETWEEN 1 AND $released
                 AND CAST(CAST(target.chapter AS INTEGER) AS TEXT) = target.chapter
                 AND NOT EXISTS(SELECT 1 FROM covered c WHERE c.chapter = target.chapter)
-                AND NOT EXISTS(SELECT 1 FROM verified v WHERE v.chapter = target.chapter))
-        ON CONFLICT(owner_id, work_key, volume, chapter) DO UPDATE SET completed = excluded.completed;
+                AND NOT EXISTS(SELECT 1 FROM verified v WHERE v.chapter = target.chapter));
         """;
-        if (command.ExecuteNonQuery() != chapters.Count) return false;
-        RecordChapterIdentities(database, command, GroupWorkKeys);
-        var targetVolume = command.Parameters.Add("$volume", SqliteType.Text);
-        var targetChapter = command.Parameters.Add("$chapter", SqliteType.Text);
-        var canonicalId = command.Parameters.Add("$canonical", SqliteType.Text);
-        canonicalId.Value = DBNull.Value;
-        foreach (var chapter in chapters)
-        {
-            targetVolume.Value = chapter.Volume ?? "";
-            targetChapter.Value = chapter.Chapter;
-            if (FindChapterMapping(command) is not { } canonical) continue;
-            canonicalId.Value = canonical;
-            command.CommandText = """
-                INSERT INTO chapter_completion(owner_id, work_key, volume, chapter, completed)
-                SELECT $owner, chapter.work_key, chapter.volume, chapter.label, $completed
-                FROM canonical_chapter chapter LEFT JOIN canonical_chapter_mapping mapping ON mapping.source_id = chapter.id
-                WHERE chapter.source = '' AND COALESCE(mapping.target_id, chapter.id) = $canonical
-                    AND chapter.work_key IN (
-                """ + GroupWorkKeys + """
-                )
-                ON CONFLICT(owner_id, work_key, volume, chapter) DO UPDATE SET completed = excluded.completed;
-                """;
-            command.ExecuteNonQuery();
-        }
+        if ((long)command.ExecuteScalar()! != chapters.Count) return false;
+        EnsureChapterReferences(database, command, targets);
+        command.CommandText = "WITH " + ChapterStateQueries + ", targets AS (" + targets + """
+            )
+            SELECT COUNT(*) FROM targets JOIN chapter_tuples t ON t.volume = targets.volume AND t.label = targets.chapter;
+            """;
+        if ((long)command.ExecuteScalar()! != chapters.Count) return false;
+        SaveCanonicalChapterCompletions(command, """
+            SELECT DISTINCT t.canonical_id FROM chapter_tuples t JOIN (
+            """ + targets + """
+            ) target ON t.volume = target.volume AND t.label = target.chapter
+            """);
         transaction.Commit();
         return true;
+    }
+
+    private static void EnsureChapterReferences(SqliteConnection database, SqliteCommand command, string targets)
+    {
+        RecordChapterIdentities(database, command, GroupWorkKeys);
+        command.CommandText = "WITH " + ChapterStateQueries + ", targets AS (" + targets + """
+            )
+            INSERT OR IGNORE INTO canonical_chapter(work_key, source, volume, label, kind)
+            SELECT $work, '', target.volume, target.chapter, chapter_label_kind(target.chapter)
+            FROM targets target
+            WHERE NOT EXISTS (SELECT 1 FROM chapter_refs ref WHERE ref.source = '' AND ref.volume = target.volume AND ref.label = target.chapter)
+                AND NOT EXISTS (SELECT 1 FROM chapter_tuples ref WHERE ref.volume = target.volume AND ref.label = target.chapter);
+            """;
+        if (command.ExecuteNonQuery() > 0) RecordChapterIdentities(database, command, GroupWorkKeys);
     }
 
     public bool SavePreferredChapterRelease(Guid root, string series, string volume, string chapter, Guid owner, string? contentId, bool published)
@@ -188,50 +187,14 @@ internal sealed partial class LibraryStore
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, series, published);
         if (!GroupExists(command, published)) return false;
-
         AddWorkKey(command, root);
         command.Parameters.AddWithValue("$volume", volume);
         command.Parameters.AddWithValue("$chapter", chapter);
         command.Parameters.AddWithValue("$owner", owner);
-        var mapped = FindChapterMapping(command);
-        if (contentId is null)
-        {
-            command.Parameters.AddWithValue("$canonical", (object?)mapped ?? DBNull.Value);
-            command.CommandText = """
-                DELETE FROM preferred_chapter_release WHERE owner_id = $owner AND work_key IN (
-                """ + " " + GroupWorkKeys + """
-                ) AND (volume = $volume AND chapter = $chapter OR EXISTS(
-                    SELECT 1 FROM canonical_chapter reference
-                    LEFT JOIN canonical_chapter_mapping mapping ON mapping.source_id = reference.id
-                    WHERE reference.source = '' AND reference.work_key = preferred_chapter_release.work_key
-                        AND reference.volume = preferred_chapter_release.volume AND reference.label = preferred_chapter_release.chapter
-                        AND COALESCE(mapping.target_id, reference.id) = $canonical));
-                """;
-            command.ExecuteNonQuery();
-            transaction.Commit();
-            return true;
-        }
-
-        var mappedRelease = mapped is not null && CanonicalChapterReleases(command, mapped, published).Any(file => file.ContentId == contentId);
-        command.Parameters.AddWithValue("$mappedRelease", mappedRelease);
-        command.Parameters.AddWithValue("$content", contentId);
-        command.CommandText = "WITH covered AS (" + ScopedGroupCoverage(published) + """
-            )
-            INSERT INTO preferred_chapter_release(owner_id, work_key, volume, chapter, content_id)
-            SELECT $owner, $work, $volume, $chapter, $content
-            WHERE $mappedRelease OR EXISTS(SELECT 1 FROM covered c JOIN library_file f ON f.content_id = c.content_id
-                WHERE c.content_id = $content AND c.volume = $volume AND c.chapter = $chapter
-                    AND f.root_id = $root AND
-            """ + " " + GroupSeriesKeys + """
-             AND f.extension IN ('cbz', 'zip', 'cbr', 'rar')
-            """ + SeriesVisibility(published) + """
-                )
-            ON CONFLICT(owner_id, work_key, volume, chapter) DO UPDATE SET content_id = excluded.content_id;
-            """;
-        var saved = command.ExecuteNonQuery() == 1;
-        if (saved) RecordChapterIdentities(database, command, GroupWorkKeys);
+        var canonical = ResolveChapterTuple(command);
+        if (canonical is null ? contentId is not null : !SaveCanonicalPreference(command, canonical, contentId, published)) return false;
         transaction.Commit();
-        return saved;
+        return true;
     }
 
     public IReadOnlyList<EditionVolume>? ReadEditionVolumes(Guid root, string series, bool published)
@@ -254,7 +217,7 @@ internal sealed partial class LibraryStore
                     WHERE e.manifest_id = m.id AND f.root_id = $root AND
             """ + " " + GroupSeriesKeys + SeriesVisibility(published) + """
 
-                        AND NOT EXISTS(SELECT 1 FROM covered c WHERE c.content_id = e.content_id AND c.volume = m.volume))
+                        AND NOT EXISTS(SELECT 1 FROM covered c WHERE c.content_id = e.content_id AND c.volume = m.volume)), m.absolute_numbering
             FROM edition_volume_manifest m WHERE m.work_key IN (
             """ + " " + GroupWorkKeys + """
             )
@@ -270,7 +233,7 @@ internal sealed partial class LibraryStore
                 .OrderBy(Numeric).ToArray();
             var state = available.Length == chapters.Length ? "complete"
                 : ids.Length == 0 || rows.GetBoolean(6) ? "unknown" : available.Length == 0 ? "missing" : "partial";
-            volumes.Add(new(rows.GetString(0), rows.GetString(1), rows.GetString(2), chapters, ids, available, state));
+            volumes.Add(new(rows.GetString(0), rows.GetString(1), rows.GetString(2), chapters, ids, available, state, rows.GetBoolean(7)));
         }
         return volumes;
     }
@@ -310,7 +273,7 @@ internal sealed partial class LibraryStore
         return releases;
     }
 
-    public bool SaveEditionManifest(Guid root, string series, string edition, string volume, string[] chapters,
+    public bool SaveEditionManifest(Guid root, string series, string edition, string volume, string[] chapters, bool? absolute,
         string[] contentIds, string? fullVolume, bool published)
     {
         using var database = fullVolume is null ? OpenDatabase() : OpenCoverDatabase();
@@ -349,10 +312,12 @@ internal sealed partial class LibraryStore
         }
         else command.Parameters.AddWithValue("$chapters", JsonSerializer.Serialize(chapters));
 
+        command.Parameters.AddWithValue("$absolute", (object?)absolute ?? DBNull.Value);
         command.CommandText = """
-            INSERT INTO edition_volume_manifest(id, work_key, edition, volume, chapters)
-            VALUES($newId, $work, $edition, $volume, $chapters)
-            ON CONFLICT(work_key, edition, volume) DO UPDATE SET chapters = excluded.chapters
+            INSERT INTO edition_volume_manifest(id, work_key, edition, volume, chapters, absolute_numbering)
+            VALUES($newId, $work, $edition, $volume, $chapters, COALESCE($absolute, 0))
+            ON CONFLICT(work_key, edition, volume) DO UPDATE SET chapters = excluded.chapters,
+                absolute_numbering = COALESCE($absolute, edition_volume_manifest.absolute_numbering)
             RETURNING id;
             """;
         command.Parameters.AddWithValue("$newId", Guid.NewGuid().ToString("N"));

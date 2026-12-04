@@ -46,6 +46,14 @@ These are required acceptance scenarios for the owner-approved expansion. Existi
 | A38 | Open the metadata queue and confirm a clear AniList suggestion inline. Manually search or enter metadata for ambiguous or missing matches. Repeated scans and queue visits reuse cached proposals. A successful scan enqueues newly published unresolved series once across folders. Rescan this page prioritizes only visible rows and coalesces with queued work. Concurrent manual searches follow the shared throttle. Provider failure, rate limits and stale confirmations preserve existing assignments. Correct a misgrouped file through the local series picker. Preview exact-byte locations, preserve their reading state and tags, and verify a later scan keeps the confirmed association. | MO-020 | Provider, file identity, and keyboard/mobile queue fixtures |
 | A39 | Open a Library series in Organize, keep its files scoped, preview and apply an allowed rename, and restore the original path from the operation history. A read-only folder has coverage controls and no move controls. | MO-021 | Desktop and narrow browser fixture plus guarded file-operation tests |
 
+## MO-002 evidence
+
+| Gate | Reproducible evidence | Remaining qualification |
+| --- | --- | --- |
+| A01 | The foundation crosswalk case links a standalone chapter and a verified absolute-numbered volume to one canonical chapter. It checks exact decimal and part order, a named extra, non-consecutive membership, and matching release sets through the legacy and ID routes. [Foundation fixture](../tests/foundation_smoke.py) | Run the same case on the packaged targets in foundation CI. |
+| A02 | The same fixture keeps edition-specific Chapter 1 references separate, previews a reviewed mapping, refuses a stale preview, preserves both histories, and restores the original preference when unlinked. | Review ambiguous mappings on an authorized test library as part of target qualification. |
+| A24 | The migration fixture restores a verified schema-54 backup, compares legacy and canonical IDs across repeat runs, and checks the stored file position and revision. Two authenticated clients on the same primary verify the shared chapter mark and independent file resume. A whole-folder rename preserves the work ID, chapter ID and reading mark. [Migration fixture](../tests/migrations_smoke.py) | Packaged Windows and non-root Docker workflow results are recorded by CI. Actual Unraid/physical primary and Android, Windows and Linux device handoff remain open. |
+
 ## Platform qualification
 
 | Target | Required verification | Evidence boundary |

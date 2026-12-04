@@ -99,7 +99,11 @@ internal sealed partial class LibraryStore
             WriteCoverage(write, edit.Volume, edit.Chapters, edit.Volume.Length > 0 && edit.Chapters.Length == 0);
         }
         RefreshCoversForCoverage(database, transaction, edits.Select(edit => edit.ContentId));
-        RecordChapterIdentities(database, write);
+        write.Parameters.AddWithValue("$coverageContents", JsonSerializer.Serialize(edits.Select(edit => edit.ContentId)));
+        RecordChapterIdentities(database, write, """
+            SELECT DISTINCT work_key FROM chapter_location_work
+            WHERE content_id IN (SELECT value FROM json_each($coverageContents))
+            """);
         transaction.Commit();
         return true;
     }

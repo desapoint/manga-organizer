@@ -107,14 +107,17 @@ internal sealed partial class LibraryStore
         BindCoverChapterCatalog(command, root, released);
         command.CommandText = ChapterCatalog(true, progressOnly: true, includeManualCompletion: true) + """
             , numbered_chapters AS (
-                SELECT CAST(chapter AS INTEGER) AS number, completed FROM catalog
+                SELECT DISTINCT CAST(chapter AS INTEGER) AS number,
+                    COALESCE(canonical_id, json_array(volume, chapter)) AS chapter_identity, completed
+                FROM catalog
                 WHERE CAST(CAST(chapter AS INTEGER) AS TEXT) = chapter
                     AND CAST(chapter AS INTEGER) > 0
                     AND (NOT missing OR manual_completed IS NOT NULL)
             )
             SELECT CASE WHEN $released > 0 THEN (
                     SELECT COUNT(DISTINCT number) FROM numbered_chapters WHERE number <= $released AND completed)
-                    ELSE COALESCE(SUM(completed), 0) END, COUNT(*),
+                    ELSE COUNT(DISTINCT CASE WHEN completed THEN COALESCE(canonical_id, json_array(volume, chapter)) END) END,
+                COUNT(DISTINCT COALESCE(canonical_id, json_array(volume, chapter))),
                 CASE WHEN $released > 0 THEN (
                     SELECT COUNT(*) > 0 AND MAX(number) <= $released AND COUNT(*) = COUNT(DISTINCT number) FROM numbered_chapters)
                     ELSE 0 END

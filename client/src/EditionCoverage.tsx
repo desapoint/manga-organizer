@@ -17,7 +17,7 @@ type Release = { contentId: string; relativePath: string; format: string; pageIn
   unresolvedVolume: boolean; preferred: boolean };
 type EditionVolume = {
   id: string; edition: string; volume: string; chapters: string[]; contentIds: string[];
-  available: string[]; state: 'complete' | 'partial' | 'missing' | 'unknown';
+  available: string[]; absoluteNumbering?: boolean; state: 'complete' | 'partial' | 'missing' | 'unknown';
 };
 type SeriesTools = { url: string; version: string; onSignedOut: () => void; onChange: () => void; published?: boolean; allowDeletion?: boolean };
 
@@ -292,7 +292,8 @@ function ReleasePicker({ chapter, rootId, seriesKey, url, version, onSignedOut, 
   chapter: Chapter; rootId: string; seriesKey: string; onClose: () => void;
 }) {
   const query = new URLSearchParams({ chapter: chapter.chapter, volume: chapter.volume ?? '', published: String(!!published) });
-  const { items, error } = useSeriesList<Release>(url + '/chapter-releases?' + query, version, onSignedOut);
+  const chapterPath = chapter.chapterId ? `/chapter-model/${chapter.chapterId}` : null;
+  const { items, error } = useSeriesList<Release>(url + (chapterPath ? chapterPath + '/releases?' : '/chapter-releases?') + query, version, onSignedOut);
   const [busy, setBusy] = useState(false);
   const [preferenceError, setPreferenceError] = useState('');
 
@@ -300,7 +301,7 @@ function ReleasePicker({ chapter, rootId, seriesKey, url, version, onSignedOut, 
     setBusy(true);
     setPreferenceError('');
     try {
-      await saveSeries(url + '/chapter-preference' + (published ? '?published=true' : ''), { volume: chapter.volume, chapter: chapter.chapter,
+      await saveSeries(url + (chapterPath ? chapterPath + '/preference' : '/chapter-preference') + (published ? '?published=true' : ''), { volume: chapter.volume, chapter: chapter.chapter,
         contentId: file.preferred ? null : file.contentId }, onSignedOut);
       onChange();
     } catch (reason) {
@@ -508,6 +509,7 @@ function ManifestEditor({ initial, volume: initialVolume, url, version, onChange
   const [volume, setVolume] = useState(initial?.volume ?? initialVolume ?? '');
   const [chapters, setChapters] = useState(initial?.chapters.join(', ') ?? '');
   const [ids, setIds] = useState(initial?.contentIds ?? []);
+  const [absoluteNumbering, setAbsoluteNumbering] = useState(initial?.absoluteNumbering ?? false);
   const [full, setFull] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -520,7 +522,7 @@ function ManifestEditor({ initial, volume: initialVolume, url, version, onChange
     setError('');
     try {
       await saveSeries(url + '/edition-volumes' + (published ? '?published=true' : ''), { edition, volume: volume.trim(), chapters: chapters.split(/[,\n]/).map(item => item.trim()).filter(Boolean),
-        contentIds: ids, fullVolumeContentId: full }, onSignedOut);
+        contentIds: ids, fullVolumeContentId: full, absoluteNumbering }, onSignedOut);
       onChange();
       onClose();
     } catch (reason) {
@@ -539,6 +541,8 @@ function ManifestEditor({ initial, volume: initialVolume, url, version, onChange
       <label className="grid gap-1">Verified chapters <textarea required value={chapters} maxLength={8000}
         onChange={event => setChapters(event.target.value)} placeholder="1-5, 5.5, Extra: Afterword" className="rounded-lg border border-control bg-field p-3" /></label>
       <p className="m-0 text-sm text-muted">Enter chapter labels or whole-number ranges such as 1-5. Enter decimal chapters separately. Select local files to link them to the edition.</p>
+      <SelectionCheckbox label="Use absolute chapter numbers" showLabel checked={absoluteNumbering} onChange={() => setAbsoluteNumbering(value => !value)} />
+      <p className="m-0 text-sm text-muted">Use this when the edition follows the series’ chapter numbering across volumes.</p>
       {files.error && <p role="alert" className="m-0 text-danger">Could not load indexed releases for this volume.</p>}
       {valid && !files.items && !files.error && <p role="status">Loading indexed files…</p>}
       {files.items && files.items.length > 0 && <FormGroup label="Indexed files in this edition">

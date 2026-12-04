@@ -46,20 +46,4 @@ internal sealed partial class LibraryStore
 
     private static string[] ReadSeriesGroup(SqliteCommand command) =>
         JsonSerializer.Deserialize<string[]>((string)command.Parameters["$seriesKeys"].Value!)!;
-
-    private const string RelatedChapterState = """
-        LEFT JOIN (
-            SELECT volume, chapter, MAX(completed) AS completed FROM chapter_completion
-            WHERE owner_id = $owner AND work_key IN (
-        """ + " " + GroupWorkKeys + """
-            )
-            GROUP BY volume, chapter
-        ) related_status ON related_status.volume = coverage.volume AND related_status.chapter = coverage.chapter
-        """;
-
-    private const string RelatedPreference = """
-        SELECT MIN(p.content_id) FROM preferred_chapter_release p
-        WHERE p.owner_id = $owner AND p.volume = $volume AND p.chapter = $chapter
-            AND p.work_key IN (
-        """ + " " + GroupWorkKeys + ")";
 }

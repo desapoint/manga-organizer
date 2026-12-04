@@ -27,7 +27,8 @@ internal sealed record LibraryChapter(string? Volume, string Chapter, string? Co
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PageCount = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool FromVolumeArchive = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? PagesRead = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool VolumeLinked = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool VolumeLinked = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ChapterId = null);
 internal sealed record SeriesReading(string ContentId, string RelativePath, int? PageIndex, int? PageCount, bool HasFinishedFile,
     string? FileId = null, string? SeriesKey = null, bool AtEnding = false);
 internal sealed record VolumeReading(string Volume, string ContentId, int ReleaseCount,
@@ -40,7 +41,8 @@ internal sealed record SeriesDetails(SeriesMetadata? Metadata, int AvailableChap
     IReadOnlyList<LibraryChapter> Chapters, SeriesReading? Reading, int IndexedVolumes, IReadOnlyList<string> ReadableVolumes,
     IReadOnlyList<VolumeReading> VolumeReading, IReadOnlyList<string> OwnedVolumes, int ReadCatalogChapters, IReadOnlyDictionary<string, string> VolumeTitles,
     IReadOnlyDictionary<string, VolumeCoverage> VolumeCoverage, IReadOnlyDictionary<string, bool> VolumeStatus,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DefaultInventoryView);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? DefaultInventoryView,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? WorkId);
 
 internal sealed partial class LibraryStore
 {
@@ -109,30 +111,15 @@ internal sealed partial class LibraryStore
         var metadata = ReadMetadata(command);
         command.Parameters.AddWithValue("$owner", owner);
         AddWorkKey(command, root);
+        var workId = command.Parameters["$workId"].Value as string;
         var visible = SeriesVisibility(published);
         var coverage = ScopedGroupCoverage(published);
-        command.CommandText = "WITH readable_files AS (" + ReadableGroupFiles + visible + "), volume_marks AS (" + VolumeMarks + """
-            ), readable AS (SELECT DISTINCT content_id FROM readable_files)
-            SELECT coverage.volume, coverage.chapter, COALESCE(chapter.completed, local.completed, related_status.completed,
-                volume_mark.completed, MAX(COALESCE(p.completed, 0))),
-                COUNT(readable.content_id), MIN(readable.content_id),
-                MAX(CASE WHEN readable.content_id = COALESCE(preferred.content_id, preferred_local.content_id) THEN readable.content_id END)
-            FROM (
-            """ + " " + coverage + """
-            ) coverage LEFT JOIN reading_progress p ON p.owner_id = $owner AND p.content_id = coverage.content_id
-            LEFT JOIN volume_marks volume_mark ON volume_mark.volume = coverage.volume
-            LEFT JOIN readable ON readable.content_id = coverage.content_id
-            LEFT JOIN chapter_completion chapter ON chapter.owner_id = $owner AND chapter.work_key = $work
-                AND chapter.volume = coverage.volume AND chapter.chapter = coverage.chapter
-            LEFT JOIN chapter_completion local ON local.owner_id = $owner AND local.work_key = $localWork
-                AND local.volume = coverage.volume AND local.chapter = coverage.chapter
-            LEFT JOIN preferred_chapter_release preferred ON preferred.owner_id = $owner AND preferred.work_key = $work
-                AND preferred.volume = coverage.volume AND preferred.chapter = coverage.chapter
-            LEFT JOIN preferred_chapter_release preferred_local ON preferred_local.owner_id = $owner AND preferred_local.work_key = $localWork
-                AND preferred_local.volume = coverage.volume AND preferred_local.chapter = coverage.chapter
-            """ + " " + RelatedChapterState + """
-
-            GROUP BY coverage.volume, coverage.chapter;
+        command.Parameters.AddWithValue("$released", metadata?.TotalChapters ?? 0);
+        command.CommandText = ChapterCatalog(published, progressOnly: true) + """
+            SELECT volume, chapter, completed, readable_count, content_id, preferred, canonical_id
+            FROM catalog WHERE NOT missing AND NOT EXISTS (
+                SELECT 1 FROM catalog alias WHERE alias.canonical_id = catalog.canonical_id AND alias.chapter = catalog.chapter
+                    AND alias.volume <> '' AND catalog.volume = '');
             """;
         var chapters = new List<LibraryChapter>();
         var readChapters = 0;
@@ -142,7 +129,7 @@ internal sealed partial class LibraryStore
             {
                 var volume = rows.GetString(0);
                 var count = rows.GetInt32(3);
-                chapters.Add(new(volume.Length == 0 ? null : volume, rows.GetString(1), count == 1 ? rows.GetString(4) : null, count, rows.GetBoolean(2), ReadText(rows, 5)));
+                chapters.Add(new(volume.Length == 0 ? null : volume, rows.GetString(1), count == 1 ? rows.GetString(4) : null, count, rows.GetBoolean(2), ReadText(rows, 5), ChapterId: ReadText(rows, 6)));
                 if (rows.GetBoolean(2)) readChapters++;
             }
         }
@@ -204,14 +191,12 @@ internal sealed partial class LibraryStore
         }
         var listedVolumes = volumes.OrderBy(Numeric).ToArray();
         volumeReading.Sort((first, second) => Numeric(first.Volume).CompareTo(Numeric(second.Volume)));
-        command.Parameters.AddWithValue("$released", metadata?.TotalChapters ?? 0);
         command.CommandText = VolumeStatusCatalog(published) + """
             SELECT status.volume, status.completed, c.read_count, c.chapter_count, c.page_count, c.owned, c.completed
             FROM volume_status status LEFT JOIN chapter_status c USING(volume)
             UNION ALL SELECT volume, 0, read_count, chapter_count, page_count, owned, completed
             FROM chapter_status WHERE volume = '';
             """;
-        var catalogRead = 0;
         var volumeCoverage = new Dictionary<string, VolumeCoverage>();
         var volumeStatus = new Dictionary<string, bool>();
         using (var rows = command.ExecuteReader())
@@ -221,11 +206,14 @@ internal sealed partial class LibraryStore
                 var volume = rows.GetString(0);
                 if (volume.Length > 0) volumeStatus.Add(volume, rows.GetBoolean(1));
                 if (rows.IsDBNull(2)) continue;
-                catalogRead += rows.GetInt32(2);
                 if (volume.Length > 0)
                     volumeCoverage.Add(volume, new(rows.GetInt32(3), rows.IsDBNull(4) ? null : rows.GetInt64(4), rows.GetBoolean(5), rows.GetBoolean(6)));
             }
         }
+        command.CommandText = ChapterCatalog(published, progressOnly: true) + """
+            SELECT COUNT(DISTINCT COALESCE(canonical_id, json_array(volume, chapter))) FROM catalog WHERE completed;
+            """;
+        var catalogRead = (int)(long)command.ExecuteScalar()!;
         command.CommandText = "SELECT volume, title FROM series_release_metadata WHERE series_id = $work AND chapter = '' AND title IS NOT NULL;";
         var volumeTitles = new Dictionary<string, string>();
         using (var rows = command.ExecuteReader())
@@ -236,7 +224,7 @@ internal sealed partial class LibraryStore
             chapters.OrderBy(chapter => Numeric(chapter.Volume)).ThenBy(chapter => Numeric(chapter.Chapter)).Take(500).ToArray(),
             ReadSeriesReading(command, root, owner, published, catalogRead > 0 || volumeStatus.Values.Any(completed => completed)),
             indexedVolumes, volumeReading.Select(volume => volume.Volume).ToArray(), volumeReading, ownedVolumes, catalogRead, volumeTitles, volumeCoverage, volumeStatus,
-            published ? ReadDefaultInventoryView(command, metadata?.TotalChapters ?? 0, metadata?.TotalVolumes ?? 0) : null);
+            published ? ReadDefaultInventoryView(command, metadata?.TotalChapters ?? 0, metadata?.TotalVolumes ?? 0) : null, workId);
     }
 
     private static string ReadDefaultInventoryView(SqliteCommand command, int totalChapters, int totalVolumes)
@@ -281,12 +269,23 @@ internal sealed partial class LibraryStore
     }
 
     private const string FileCompletionStatus = """
-            , file_chapters AS (
-                SELECT c.content_id, MIN(chapter.completed) AS completed,
-                    MIN(CASE WHEN NOT chapter.completed AND c.chapter GLOB '[0-9]*' AND c.chapter NOT GLOB '*[^0-9.]*'
-                        THEN CAST(c.chapter AS REAL) END) AS next_chapter
-                FROM coverage c JOIN catalog chapter ON chapter.volume = c.volume AND chapter.chapter = c.chapter
-                GROUP BY c.content_id
+            , completion_by_chapter AS (
+                SELECT canonical_id, MIN(completed) AS completed FROM catalog WHERE canonical_id IS NOT NULL GROUP BY canonical_id
+            ), file_chapter_rows AS (
+                SELECT asset.content_id, anchor.label AS chapter,
+                    CASE WHEN state.completion_conflict THEN 0 ELSE COALESCE(state.completed, catalog.completed, progress.completed, 0) END AS completed
+                FROM chapter_assets asset JOIN canonical_chapter anchor ON anchor.id = asset.canonical_id
+                LEFT JOIN chapter_state state ON state.canonical_id = asset.canonical_id
+                LEFT JOIN completion_by_chapter catalog ON catalog.canonical_id = asset.canonical_id
+                LEFT JOIN reading_progress progress ON progress.owner_id = $owner AND progress.content_id = asset.content_id
+                UNION
+                SELECT c.content_id, c.chapter, catalog.completed FROM coverage c JOIN catalog USING (volume, chapter)
+                WHERE catalog.canonical_id IS NULL
+            ), file_chapters AS (
+                SELECT content_id, MIN(completed) AS completed,
+                    MIN(CASE WHEN NOT completed AND chapter GLOB '[0-9]*' AND chapter NOT GLOB '*[^0-9.]*'
+                        THEN CAST(chapter AS REAL) END) AS next_chapter
+                FROM file_chapter_rows GROUP BY content_id
             ), file_volumes AS (
                 SELECT a.content_id, MIN(v.completed) AS completed
                 FROM archives_by_volume a JOIN volume_status v USING(volume) GROUP BY a.content_id

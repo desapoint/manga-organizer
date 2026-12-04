@@ -214,6 +214,16 @@ def verify_web_setup(executable, fixture, media):
     with closing(sqlite3.connect(appdata / "organizer.sqlite")) as database:
         database.executescript("""
             DROP TABLE schema_migration;
+            DROP VIEW chapter_edition_member;
+            DROP VIEW chapter_reference;
+            DROP TABLE canonical_chapter_state;
+            DROP TABLE chapter_mapping_history;
+            DROP TABLE chapter_mapping_exclusion;
+            DROP TABLE chapter_automatic_mapping;
+            DROP TABLE catalog_work_redirect;
+            DROP TABLE catalog_work_alias;
+            DROP TABLE catalog_work;
+            ALTER TABLE edition_volume_manifest DROP COLUMN absolute_numbering;
             DROP TABLE intake_review_queue;
             DROP TABLE volume_completion;
             DROP TABLE chapter_volume_link;
@@ -1301,9 +1311,11 @@ def verify_series_metadata(owner, root_id, path):
     owner.request(f"{url}/coverage", 204, method="PUT", token=owner.csrf(), body=coverage)
     details = json.loads(owner.request(f"{url}/details", 200))
     assert details["metadata"]["kind"] == "doujin" and details["metadata"]["totalChapters"] == 10
-    assert details["availableChapters"] == 3 and details["chapters"][1] == {
+    fractional = details["chapters"][1]
+    assert details["availableChapters"] == 3 and fractional == {
         "volume": "1", "chapter": "1.5", "contentId": volume["contentId"], "readableFiles": 1, "completed": False,
-    }
+        "chapterId": fractional["chapterId"],
+    } and re.fullmatch(r"[0-9a-f]{32}", fractional["chapterId"]), details
     assert details["reading"]["contentId"] == volume["contentId"] and details["reading"]["pageIndex"] is None
 
     original = path / volume["relativePath"]
@@ -2474,6 +2486,130 @@ def verify_series_inventory_defaults(owner, root, path):
     owner.scan(root)
 
 
+def verify_chapter_crosswalk(owner, peer, root, path):
+    title = "Canonical Crosswalk Fixture"
+    directory = path / title
+    directory.mkdir()
+    names = ["Ch.07", "Ch.08", "Vol.02", "Vol.03", "Vol.04", "Vol.05"]
+    for index, name in enumerate(names):
+        with ZipFile(directory / f"{title} {name}.cbz", "w") as archive:
+            for page in range(3):
+                archive.writestr(f"{page:03}.png", synthetic_png(15 + index, 45 + page, 79))
+    owner.scan(root)
+    query = "?" + urlencode({"search": title})
+    (series,) = owner.series(root, query)["items"]
+    base = f"{LIBRARY_ROOTS}/{root}/series/{series['key']}"
+    model = base + "/chapter-model"
+    published = "?published=true"
+    token = owner.csrf()
+
+    def labels():
+        return json.loads(owner.request(model + published, 200))["items"]
+
+    unlinked = json.loads(owner.request(model, 200))["items"]
+    before = next(row for row in unlinked if row["label"] == "7")
+    owner.request(base + "/metadata", 200, method="PUT", token=token, body={"title": title, "kind": "manga"})
+    assert next(row for row in labels() if row["label"] == "7")["workId"] == before["workId"]
+    files = {Path(file["relativePath"]).stem.removeprefix(title + " "): file for file in owner.files(root, query)["items"]}
+
+    def manifest(edition, volume, chapters, name, absolute=False):
+        content = files[name]["contentId"]
+        owner.request(base + "/edition-volumes" + published, 204, method="PUT", token=token, body={
+            "edition": edition, "volume": volume, "chapters": chapters, "contentIds": [content],
+            "fullVolumeContentId": content, "absoluteNumbering": absolute,
+        })
+
+    manifest("Absolute print", "2", ["7", "7.025", "7.1", "7.1 Part 2", "7.1 Part 10", "12", "Extra: Afterword"], "Vol.02", True)
+    manifest("Original numbering", "3", ["1"], "Vol.03")
+    manifest("Reset numbering", "4", ["1"], "Vol.04")
+    manifest("Other edition", "5", ["9"], "Vol.05", True)
+    refs = labels()
+    standalone = next(row for row in refs if row["id"] == before["id"])
+    in_volume = next(row for row in refs if row["label"] == "7" and row["edition"] == "Absolute print")
+    assert standalone["id"] == in_volume["canonicalId"], (standalone, in_volume)
+    members = [row["label"] for row in refs if row["edition"] == "Absolute print"]
+    assert members == ["7", "7.025", "7.1", "7.1 Part 2", "7.1 Part 10", "12", "Extra: Afterword"], members
+    assert "8" not in members and "9" not in members
+
+    def release_ids(chapter_id, browser=owner):
+        rows = json.loads(browser.request(model + f"/{chapter_id}/releases" + published, 200))
+        return {row["contentId"] for row in rows}
+
+    seven_releases = {files[name]["contentId"] for name in ("Ch.07", "Vol.02")}
+    assert release_ids(in_volume["id"]) == seven_releases
+    for volume in ("", "2"):
+        legacy = base + "/chapter-releases?" + urlencode({"published": "true", "chapter": "7", "volume": volume})
+        assert {row["contentId"] for row in json.loads(owner.request(legacy, 200))} == seven_releases
+
+    owner.request(base + "/chapter-progress" + published, 204, method="PUT", token=token,
+                  body={"chapter": "7", "completed": True})
+    chapter = next(row for row in json.loads(peer.request(base + "/chapters?published=true&volume=2", 200))["items"]
+                   if row["chapter"] == "7")
+    assert chapter["completed"] and chapter["chapterId"] == standalone["id"]
+    book = f"/api/reader/{files['Ch.07']['contentId']}"
+    before_resume = json.loads(owner.request(book + "/progress", 200, method="PUT", token=token,
+                                           body={"updateId": str(uuid4()), "baseRevision": 0, "pageIndex": 1}))
+    assert before_resume["revision"] == 1
+    assert json.loads(peer.request(book, 200))["progress"]["pageIndex"] == 1
+
+    first = next(row for row in refs if row["edition"] == "Original numbering")
+    second = next(row for row in refs if row["edition"] == "Reset numbering")
+    assert first["canonicalId"] != second["canonicalId"]
+    assert release_ids(first["id"]) == {files["Vol.03"]["contentId"]}
+    assert release_ids(second["id"]) == {files["Vol.04"]["contentId"]}
+    owner.request(model + f"/{first['id']}/preference" + published, 204, method="PUT", token=token,
+                  body={"contentId": files["Vol.03"]["contentId"]})
+    owner.request(model + f"/{first['id']}/progress" + published, 204, method="PUT", token=token, body={"completed": True})
+
+    change = {"referenceId": first["id"], "expectedId": first["canonicalId"], "canonicalId": standalone["id"]}
+    owner.request(model + published, 409, method="PUT", token=token, body=change)
+
+    def preview(body):
+        return json.loads(owner.request(model + "/preview" + published, 200, method="POST", token=token, body=body))
+
+    initial = preview(change)
+    assert initial["releases"] == 3 and initial["completionRecords"] == 2 and initial["preferenceRecords"] == 1, initial
+    owner.request(model + f"/{first['id']}/progress" + published, 204, method="PUT", token=token, body={"completed": False})
+    owner.request(model + published, 409, method="PUT", token=token, body={**change, "revision": initial["revision"]})
+    owner.request(model + published, 204, method="PUT", token=token, body={**change, "revision": preview(change)["revision"]})
+    assert release_ids(first["id"], peer) == seven_releases | {files["Vol.03"]["contentId"]}
+    assert next(row for row in labels() if row["id"] == standalone["id"])["completionConflict"]
+    assert release_ids(second["id"]) == {files["Vol.04"]["contentId"]}
+
+    unlink = {"referenceId": first["id"], "expectedId": standalone["id"], "canonicalId": None}
+    owner.request(model + published, 204, method="PUT", token=token, body={**unlink, "revision": preview(unlink)["revision"]})
+    first_after = next(row for row in labels() if row["id"] == first["id"])
+    assert first_after["completed"] is False and first_after["preferredContentId"] == files["Vol.03"]["contentId"]
+    owner.scan(root)
+    assert next(row for row in labels() if row["id"] == standalone["id"])["workId"] == before["workId"]
+    assert json.loads(peer.request(book, 200))["progress"]["revision"] == 1
+
+
+def verify_chapter_work_rename(owner, root, path):
+    directory = path / "Crosswalk folder original"
+    directory.mkdir()
+    for chapter in (1, 2):
+        with ZipFile(directory / f"{chapter:03}.cbz", "w") as archive:
+            archive.writestr("01.png", synthetic_png(44 + chapter, 80, 90))
+
+    def model(search):
+        owner.scan(root)
+        (group,) = owner.series(root, "?" + urlencode({"search": search}))["items"]
+        url = f"{LIBRARY_ROOTS}/{root}/series/{group['key']}"
+        return url, json.loads(owner.request(url + "/chapter-model", 200))["items"]
+
+    previous_url, items = model(directory.name)
+    before = next(row for row in items if row["label"] == "1")
+    owner.request(previous_url + "/chapter-progress", 204, method="PUT", token=owner.csrf(),
+                  body={"chapter": "1", "completed": True})
+    renamed = directory.with_name("Crosswalk folder renamed")
+    directory.rename(renamed)
+    current_url, items = model(renamed.name)
+    assert previous_url != current_url
+    after = next(row for row in items if row["id"] == before["id"])
+    assert after["workId"] == before["workId"] and after["completed"]
+
+
 def verify_library_releases(owner, root, path, *, filesystem_mutations=True):
     directory = path / "Reader Release Fixture"
     directory.mkdir()
@@ -2976,9 +3112,11 @@ def verify_catalog_visibility(owner, root, path):
     assert after[second_edition["id"]]["canonicalId"] == second_edition["id"]
     (matched_release,) = json.loads(owner.request(model + f"/{first_edition['id']}/releases?published=true", 200))
     assert matched_release["contentId"] == release["contentId"]
-    earlier = next(row for row in labels if row["volume"] == "1" and row["label"] == "1")
-    owner.request(model, 204, method="PUT", token=owner.csrf(),
-                  body={"referenceId": earlier["id"], "expectedId": earlier["id"], "canonicalId": extra["id"]})
+    earlier = next(row for row in labels if row["volume"] == "1" and row["label"] == "1" and row["id"] == row["canonicalId"])
+    correction = {"referenceId": earlier["id"], "expectedId": earlier["canonicalId"], "canonicalId": extra["id"]}
+    owner.request(model, 409, method="PUT", token=owner.csrf(), body=correction)
+    impact = json.loads(owner.request(model + "/preview", 200, method="POST", token=owner.csrf(), body=correction))
+    owner.request(model, 204, method="PUT", token=owner.csrf(), body={**correction, "revision": impact["revision"]})
     mapped_releases = json.loads(owner.request(url + "/chapter-releases?published=true&volume=1&chapter=1", 200))
     assert {row["relativePath"] for row in mapped_releases} == {first, later}
     mapped_chapters = json.loads(owner.request(catalog_url + "&availability=multiple", 200))["items"]
@@ -3358,6 +3496,8 @@ def smoke(start, media, *, readonly=False):
         verify_reader(first, second, roots[-1]["id"], media / "intake")
         verify_volume_chapters(first, roots[-1]["id"], media / "intake")
         verify_catalog_visibility(first, roots[-1]["id"], media / "intake")
+        verify_chapter_crosswalk(first, second, roots[-1]["id"], media / "intake")
+        verify_chapter_work_rename(first, roots[-1]["id"], media / "intake")
         verify_library_releases(first, roots[-1]["id"], media / "intake", filesystem_mutations=not readonly)
         verify_series_inventory_defaults(first, roots[-1]["id"], media / "intake")
         verify_intake_file_split(first, roots[-1]["id"], media / "intake")
