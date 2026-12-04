@@ -101,6 +101,27 @@ internal static partial class SeriesSuggestions
             ? BookNumbers.Canonical(number) : null;
     }
 
+    public static (string? Chapter, bool ExactTitle) GroupedChapter(string path, string title)
+    {
+        var stem = DoujinFilename.Parse(Path.GetFileNameWithoutExtension(path))?.Title ?? ChapterReleaseStem(path);
+        var expected = Normalize(DoujinFilename.Parse(title)?.Title ?? CleanReleaseStem(title));
+        if (Normalize(stem) == expected) return (null, true);
+
+        if (ChapterForSelectedTitle(path, title) is { } trailing) return (trailing, false);
+        var ending = BareNumberSuffix().Match(stem);
+        foreach (Match number in GroupedInstallment().Matches(stem))
+        {
+            var chapter = BookNumbers.Canonical(number.Groups["chapter"].Value);
+            if (ReleaseYear().IsMatch(chapter)) continue;
+            if (Normalize(stem[..number.Index]) == expected) return (chapter, false);
+            if (ending.Success && ending.Index > number.Index
+                && BookNumbers.Canonical(ending.Groups["chapter"].Value) == chapter
+                && Normalize(stem[..number.Index] + stem[(number.Index + number.Length)..ending.Index]) == expected)
+                return (chapter, false);
+        }
+        return (null, false);
+    }
+
     public static string? ChapterForKnownTitles(string path, string? savedTitle, IReadOnlyList<string> alternateTitles, string? scannedTitle)
     {
         var titles = alternateTitles.Prepend(savedTitle).OfType<string>().ToArray();
@@ -238,6 +259,9 @@ internal static partial class SeriesSuggestions
 
     [GeneratedRegex(@"[\s._-]+(?<chapter>\d+(?:\.\d+)?)$", MatchOptions)]
     private static partial Regex BareNumberSuffix();
+
+    [GeneratedRegex(@"[\s._-]+(?<chapter>" + BookNumbers.Number + @")(?=$|[\s_–—-])", MatchOptions)]
+    private static partial Regex GroupedInstallment();
 
     [GeneratedRegex(@"(?<=[\])])[\s._-]+(?:fin|end|final|completed)$", MatchOptions)]
     private static partial Regex ReleaseStatusSuffix();

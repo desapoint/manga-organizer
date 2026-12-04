@@ -6,8 +6,10 @@ namespace MangaOrganizer.Server;
 internal sealed partial class LibraryStore
 {
     private static string? ApplyIntakeGroup(SqliteConnection database, SqliteTransaction transaction, Guid root,
-        IntakeGroupPlan group, IntakeFileSnapshot[] files, string? targetMetadata, bool apply)
+        IntakeGroupPlan group, IntakeFileSnapshot[] files, string? targetMetadata, bool apply, out IntakeNumberingRow[] numbering,
+        bool previewNumbering = false)
     {
+        numbering = [];
         var groupKey = group.Target ?? SeriesSuggestions.Key("manual/" + Guid.NewGuid().ToString("N"), null);
         using var command = GroupCommand(database, transaction, root, groupKey);
         command.CommandText = "SELECT " + MetadataIdForGroup;
@@ -32,19 +34,33 @@ internal sealed partial class LibraryStore
         {
             return "The chosen series has no saved metadata. Refresh the inventory and try again.";
         }
+
+        var byFile = files.ToDictionary(file => file.FileId, StringComparer.Ordinal);
+        if (previewNumbering || group.Numbering is { Length: > 0 })
+            numbering = ReadIntakeNumbering(database, transaction, root, groupTitle, files.Select(file => file.FileId).ToArray());
+        if (group.Numbering is { Length: > 0 } edits)
+        {
+            var revisions = numbering.ToDictionary(row => row.FileId, row => row.Revision, StringComparer.Ordinal);
+            if (edits.Any(edit => revisions.GetValueOrDefault(edit.FileId) != edit.Revision) ||
+                edits.Select(edit => byFile[edit.FileId].ContentId).Distinct(StringComparer.Ordinal).Count() != edits.Length)
+                return "The files or their numbering changed. Review the chapter and volume assignments again.";
+        }
         if (!apply) return null;
 
-        database.CreateFunction<string, string, string?>("selected_title_chapter", SeriesSuggestions.ChapterForSelectedTitle, isDeterministic: true);
+        if (group.Numbering is null)
+            database.CreateFunction<string, string, string?>("selected_title_chapter", SeriesSuggestions.ChapterForSelectedTitle, isDeterministic: true);
         command.Parameters.AddWithValue("$groupTitle", groupTitle);
         command.Parameters.AddWithValue("$files", JsonSerializer.Serialize(files.Select(file => file.FileId)));
         command.Parameters.AddWithValue("$sources", JsonSerializer.Serialize(files.Select(file => file.SeriesKey).Distinct()));
-        command.CommandText = """
+        var chapterHint = group.Numbering is null
+            ? ", chapter_hint = COALESCE(chapter_hint, CASE WHEN volume_hint IS NULL THEN selected_title_chapter(relative_path, $groupTitle) END)"
+            : "";
+        command.CommandText = $$"""
             INSERT INTO import_file_split(file_id, content_id)
             SELECT f.id, f.content_id FROM library_file f
             WHERE f.root_id = $root AND f.series_key <> $series AND f.id IN (SELECT value FROM json_each($files))
             ON CONFLICT(file_id) DO UPDATE SET content_id = excluded.content_id;
-            UPDATE library_file SET series_key = $series, series_title = $groupTitle,
-                chapter_hint = COALESCE(chapter_hint, CASE WHEN volume_hint IS NULL THEN selected_title_chapter(relative_path, $groupTitle) END)
+            UPDATE library_file SET series_key = $series, series_title = $groupTitle{{chapterHint}}
             WHERE root_id = $root AND series_key <> $series AND id IN (SELECT value FROM json_each($files));
             DELETE FROM library_series_cover AS cover WHERE root_id = $root AND series_key <> $series
                 AND series_key IN (SELECT value FROM json_each($sources))
@@ -52,6 +68,7 @@ internal sealed partial class LibraryStore
                     AND (cover.archive_entry IS NULL OR cover.relative_path = f.relative_path));
             """;
         command.ExecuteNonQuery();
+        if (group.Numbering is { Length: > 0 } chosen) WriteIntakeNumbering(database, transaction, chosen, byFile);
         foreach (var source in files.Select(file => file.SeriesKey).Append(groupKey).Distinct())
             RefreshManagedArchiveCover(database, transaction, root, source);
 

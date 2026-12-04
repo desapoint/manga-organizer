@@ -74,6 +74,7 @@ internal static class DatabaseMigrations
         new("0060-series-creator-credits"),
         new("0061-reader-page-cache"),
         new("0062-reader-continuous-releases"),
+        new("0063-decensored-release-tags"),
     ];
 
     public static int Apply(string dataDirectory)

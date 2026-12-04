@@ -215,6 +215,8 @@ internal sealed partial class LibraryStore
             + ", c.archive_page_count AS archive_page_count " + sources + scope + " ORDER BY " + ordering + ", f.id LIMIT $limit OFFSET $offset;";
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
+        var groupedChapters = suggestCoverage && view != "library" && seriesKey is not null
+            ? ReadGroupedChapterSuggestions(database, transaction, id, seriesKey) : null;
         var items = new List<CatalogEntry>(limit);
         using var rows = command.ExecuteReader();
         var releaseTagsColumn = namingBlocks is null ? -1 : rows.GetOrdinal("intake_release_tags");
@@ -234,7 +236,8 @@ internal sealed partial class LibraryStore
             if (suggestCoverage && coverage is not null && assigned.Length == 0 && rows.IsDBNull(22))
             {
                 coverage = coverage with { Suggestion = SuggestFileCoverage(path, coverage,
-                    ReadText(rows, 24), ReadAlternateTitles(rows, 25), ReadText(rows, 26)) };
+                    ReadText(rows, 24), ReadAlternateTitles(rows, 25), ReadText(rows, 26),
+                    groupedChapters?.GetValueOrDefault(rows.GetString(0))) };
             }
             string? intakePath = null;
             if (namingBlocks is not null && confirmed && rows.GetBoolean(17) && title is not null)

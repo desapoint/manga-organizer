@@ -34,6 +34,10 @@ Within a folder, a repeated title followed by a bare number supplies a chapter h
 
 Group files by folder and normalized title, then allow series assignment before chapter coverage is complete. Store paths separately from verified content hashes and link content to every chapter it covers. Different hashes associated with the same chapter appear together for owner review. Intake scan cover previews use `cover.png` or a supported first page. [Catalog identity and association](CATALOG-ASSOCIATION.md)
 
+When grouping files in Imports, review missing chapter and volume assignments before applying the group. The selected series title helps recognize a number before a chapter subtitle or the same number repeated across two title variants. The grouping dialog identifies an inferred Chapter 1 so you can confirm or clear it. For existing groups, open **Edit volumes and chapters** and choose **Suggest assignments**. Reviewed assignments persist across scans.
+
+**Decensored** is a distinct release tag. The **Uncensored (includes Decensored)** filter includes both tags, and the **Decensored** filter shows that tag on its own. The evidence panel keeps the filename label, including terms such as `AI Decensored`.
+
 ## Reviewed moves and renames
 
 Folders start read-only. Enable **Allow reviewed file moves and renames** separately from the library and import roles for each writable folder you want to manage. Scan the source and open **Move or rename** on a verified file. Choose the destination folder and a relative path, preview the source and destination, then confirm the change. The same folder can serve as source and destination for an in-place rename or reorganization.
