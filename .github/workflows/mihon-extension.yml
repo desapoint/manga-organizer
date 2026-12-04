@@ -107,9 +107,12 @@ jobs:
       group: yomifold-pages
       cancel-in-progress: false
     permissions:
+      actions: read
       contents: read
       id-token: write
       pages: write
+    env:
+      PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
@@ -127,6 +130,22 @@ jobs:
           python3 extensions/mihon/store.py --repository "$GITHUB_REPOSITORY" --site-url "$SITE_URL" stage site
       - uses: actions/upload-pages-artifact@v4
         with:
+          name: ${{ env.PAGES_ARTIFACT }}
           path: site
+      - name: Wait for Pages artifact visibility
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in {1..12}; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" |
+              jq -e --arg name "$PAGES_ARTIFACT" '.artifacts | any(.name == $name and .expired == false)' >/dev/null; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::The Pages artifact did not appear after upload."
+          exit 1
       - uses: actions/deploy-pages@v4
         id: deploy
+        with:
+          artifact_name: ${{ env.PAGES_ARTIFACT }}
