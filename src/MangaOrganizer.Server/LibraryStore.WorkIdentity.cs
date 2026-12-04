@@ -109,7 +109,7 @@ internal sealed partial class LibraryStore
                 WHERE w.work_id IN (SELECT id FROM identity_scope)
             ), aliases AS (
                 SELECT *, FIRST_VALUE(id) OVER (
-                    PARTITION BY work_id, source, volume, label ORDER BY reviewed_target DESC, reviewed_source, sequence) AS anchor
+                    PARTITION BY work_id, source, volume, label ORDER BY reviewed_target DESC, reviewed_source DESC, sequence) AS anchor
                 FROM scoped
             ), absolute AS MATERIALIZED (
                 SELECT DISTINCT m.work_id, manifest.volume, member.value AS label FROM edition_volume_manifest manifest
