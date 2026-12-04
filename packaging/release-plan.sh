@@ -7,6 +7,16 @@ prerelease=true
 number=''
 merged=''
 
+# Compare the whole push so a batch ending in a documentation merge still builds server changes.
+if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/* && "${PUSH_BEFORE:-}" =~ ^[0-9a-f]{40}$ ]] &&
+  git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null &&
+  git diff --quiet --no-ext-diff "$PUSH_BEFORE" "$GITHUB_SHA" -- \
+    src/ client/ packaging/ Dockerfile .dockerignore LICENSE THIRD-PARTY-NOTICES.txt docs/INSTALL.md .github/workflows/release.yml; then
+  echo 'No server release inputs changed.'
+  echo 'build=false' >> "$GITHUB_OUTPUT"
+  exit 0
+fi
+
 if [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/tags/* ]]; then
   tag=$GITHUB_REF_NAME
   if [[ ! "$tag" =~ $stable_pattern ]]; then

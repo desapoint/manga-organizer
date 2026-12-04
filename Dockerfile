@@ -5,13 +5,17 @@ RUN npm ci
 COPY client/ ./
 RUN npm run build
 
+# Release CI supplies a named web-dist context. Local builds use this stage.
+FROM scratch AS web-dist
+COPY --from=web /build/client/dist/ /
+
 FROM mcr.microsoft.com/dotnet/sdk:10.0 AS publish
 WORKDIR /build
 COPY src/MangaOrganizer.Server/MangaOrganizer.Server.csproj src/MangaOrganizer.Server/packages.lock.json src/MangaOrganizer.Server/
 RUN dotnet restore src/MangaOrganizer.Server --locked-mode
 COPY src/MangaOrganizer.Server/ src/MangaOrganizer.Server/
 COPY LICENSE THIRD-PARTY-NOTICES.txt ./
-COPY --from=web /build/client/dist client/dist
+COPY --from=web-dist / client/dist/
 ARG VERSION=1.0.0
 ARG TARGETARCH
 RUN case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
