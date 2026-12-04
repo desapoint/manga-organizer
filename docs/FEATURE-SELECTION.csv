@@ -63,7 +63,7 @@ F61,Extension repository management install update remove,SW/UC,Defer,Foundation
 F62,Extension search browse latest chapters,SW,Include,Foundation,Manual search and browsing of operator-configured Suwayomi sources. Scheduled latest-chapter checks are deferred.
 F63,Extension settings trust and source identity,SW/UC/MH,Include,Foundation,Retain source identity. Extension trust and source settings are managed in Suwayomi initially.
 F64,Extension engine version and compatibility diagnostics,SW,Include,Foundation,Check the separately installed companion version and capabilities for the approved download path. Broader diagnostics are deferred.
-F65,Mihon connector and progress interoperability,SW/UC,Defer,Later,
+F65,Mihon connector and progress interoperability,SW/UC,Defer,Later,The standalone read-only Mihon source is planned under MO-022. Cross-client progress interoperability remains deferred.
 F66,Additional trackers Shikimori Bangumi Hikka,MH,Defer,Later,
 F67,Mihon mobile reading categories and migration,MH,Defer,Later,
 F68,Single unified download queue and authoritative library,MK/UC,Include,Later,"One primary owns the main library, its progress and one persistent queue. Additional server subscriptions are optional and have separate identities. See REMOTE-READING.md."

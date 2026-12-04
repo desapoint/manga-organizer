@@ -67,6 +67,9 @@ internal static class DatabaseMigrations
         new("0053-update-channel"),
         new("0054-intake-review-queue"),
         new("0055-work-chapter-crosswalk", (database, command, _) => LibraryStore.RecordChapterIdentities(database, command)),
+        new("0056-server-appearance"),
+        new("0057-series-cover-revision"),
+        new("0058-yomi-reader-token"),
     ];
 
     public static int Apply(string dataDirectory)

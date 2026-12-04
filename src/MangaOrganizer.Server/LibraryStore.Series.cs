@@ -19,7 +19,8 @@ internal sealed record CatalogSeries(Guid RootId, string Key, string Title, long
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<SeriesFileReview>? ReviewFiles = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool HasLocalCover = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? LocalCoverCandidateId = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CoverReadingProgress? ReadingProgress = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] CoverReadingProgress? ReadingProgress = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? CoverRevision = null);
 
 internal sealed partial class LibraryStore
 {
@@ -151,7 +152,7 @@ internal sealed partial class LibraryStore
             ), folder_series AS (
                 SELECT root_id, series_key, tags, title, library_count AS file_count,
                     suggested, library_latest AS latest, library_addition_date AS addition_date,
-                    cover_key IS NOT NULL AS has_cover, has_metadata, cover_key, total_chapters, total_volumes, status
+                    cover_key IS NOT NULL AS has_cover, has_metadata, cover_key, total_chapters, total_volumes, status, work_key
                 FROM published_members WHERE series_key = library_key AND ($seriesKey IS NULL OR EXISTS(
                     SELECT 1 FROM published_members member WHERE member.root_id = published_members.root_id
                         AND member.library_key = published_members.library_key AND member.series_key = $seriesKey))
@@ -160,7 +161,8 @@ internal sealed partial class LibraryStore
     }
 
     public CatalogPage<CatalogSeries> ReadSeries(Guid? id, int offset, int limit, SeriesFilters filters, string? sort = null,
-        string? seriesKey = null, Guid? manualCollection = null, string? view = null, LibraryFilters? advanced = null, Guid? owner = null, bool includeReading = false)
+        string? seriesKey = null, Guid? manualCollection = null, string? view = null, LibraryFilters? advanced = null, Guid? owner = null,
+        bool includeReading = false, bool includeCoverRevision = false)
     {
         using var database = view is "cover" or "attention" ? OpenCoverDatabase() : OpenDatabase();
         RegisterTitleSearch(database);
@@ -228,10 +230,16 @@ internal sealed partial class LibraryStore
             """;
         includeReading = includeReading && published && owner.HasValue;
         var readingFields = includeReading ? ", " + CoverReadingFields : "";
+        includeCoverRevision = includeCoverRevision && published;
+        var coverRevision = includeCoverRevision ? """
+            , COALESCE((SELECT revision FROM series_cover_preference WHERE series_id = candidate.work_key),
+                (SELECT lower(hex(sha256)) FROM library_series_cover
+                 WHERE root_id = candidate.root_id AND series_key = candidate.cover_key))
+            """ : "";
         if (includeReading && !command.Parameters.Contains("$readingOwner"))
             command.Parameters.AddWithValue("$readingOwner", owner!.Value);
         command.CommandText = query + " SELECT root_id, series_key, title, file_count, suggested, has_cover, has_metadata"
-            + (includeMatches ? matchFields : ", cover_key") + readingFields + filter +
+            + (includeMatches ? matchFields : ", cover_key") + readingFields + coverRevision + filter +
             " ORDER BY " + order + "title COLLATE NOCASE" + (sort == "title-desc" ? " DESC" : "") +
             ", series_key, root_id LIMIT $limit OFFSET $offset;";
         command.Parameters.AddWithValue("$limit", limit);
@@ -256,7 +264,8 @@ internal sealed partial class LibraryStore
                 hasMetadata, matched, includeMatches && rows.GetBoolean(18) && rows.GetBoolean(17),
                 published ? ReadText(rows, 7) : null, lookupTitle,
                 includeMatches ? JsonSerializer.Deserialize<SeriesFileReview[]>(rows.GetString(20)) ?? [] : null,
-                includeMatches && rows.GetBoolean(23), includeMatches ? ReadText(rows, 24) : null));
+                includeMatches && rows.GetBoolean(23), includeMatches ? ReadText(rows, 24) : null,
+                CoverRevision: includeCoverRevision ? ReadText(rows, rows.FieldCount - 1) : null));
             if (includeReading) coverGroups.Add(ReadCoverReadingGroup(rows, 8));
         }
         rows.Close();

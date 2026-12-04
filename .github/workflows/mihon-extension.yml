@@ -1,0 +1,53 @@
+name: Mihon extension
+
+on:
+  pull_request:
+    paths: ['extensions/mihon/**', '.github/workflows/mihon-extension.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: '9.9.3'
+      - run: sdkmanager 'platforms;android-37.2' 'build-tools;37.0.0'
+      - name: Build and lint the test APK
+        run: gradle -p extensions/mihon assembleDebug lintRelease
+      - name: Build the signed extension
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          MIHON_EXTENSION_SIGNING_KEY: ${{ secrets.MIHON_EXTENSION_SIGNING_KEY }}
+          MIHON_EXTENSION_KEYSTORE_PASSWORD: ${{ secrets.MIHON_EXTENSION_KEYSTORE_PASSWORD }}
+          MIHON_EXTENSION_KEY_ALIAS: ${{ secrets.MIHON_EXTENSION_KEY_ALIAS }}
+          MIHON_EXTENSION_KEY_PASSWORD: ${{ secrets.MIHON_EXTENSION_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$MIHON_EXTENSION_SIGNING_KEY" || { echo 'Set the Mihon extension signing secrets first.'; exit 1; }
+          umask 077
+          export MIHON_EXTENSION_KEYSTORE="$RUNNER_TEMP/yomifold-mihon.keystore"
+          trap 'rm -f "$MIHON_EXTENSION_KEYSTORE"' EXIT
+          printf '%s' "$MIHON_EXTENSION_SIGNING_KEY" | base64 --decode > "$MIHON_EXTENSION_KEYSTORE"
+          gradle -p extensions/mihon assembleRelease
+          apk=$(find extensions/mihon/build/outputs/apk/release -name '*.apk' -print -quit)
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --print-certs "$apk"
+          mkdir mihon-extension
+          cp "$apk" mihon-extension/yomifold-mihon.apk
+          (cd mihon-extension && sha256sum yomifold-mihon.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v6
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          name: yomifold-mihon-signed
+          path: mihon-extension/
+          if-no-files-found: error

@@ -1,32 +1,56 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { getCsrfToken } from './api';
+import { useToast } from './Toast';
 
 export type Appearance = { theme: 'yomi' | 'ink' | 'paper'; accent: 'default' | 'mint' | 'coral' };
 
 const defaults: Appearance = { theme: 'yomi', accent: 'default' };
-const storageKey = 'manga-organizer-appearance';
+const url = '/api/appearance';
 
-function loadAppearance(): Appearance {
-  try {
-    const saved = JSON.parse(localStorage.getItem(storageKey) ?? 'null') as Partial<Appearance> | null;
-    return {
-      theme: saved?.theme === 'ink' || saved?.theme === 'paper' ? saved.theme : defaults.theme,
-      accent: saved?.accent === 'mint' || saved?.accent === 'coral' ? saved.accent : defaults.accent,
-    };
-  } catch {
-    return defaults;
-  }
-}
+export function useAppearance(onSignedOut: () => void) {
+  const [appearance, setAppearance] = useState(defaults);
+  const [saving, setSaving] = useState(false);
+  const pending = useRef(false);
+  const saveRevision = useRef(0);
+  const notify = useToast();
 
-export function useAppearance() {
-  const [appearance, setAppearance] = useState(loadAppearance);
   useEffect(() => {
     document.documentElement.dataset.theme = appearance.theme;
     document.documentElement.dataset.accent = appearance.accent;
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(appearance));
-    } catch {
-      // The current page keeps working when storage is unavailable.
-    }
   }, [appearance]);
-  return { appearance, setAppearance };
+
+  async function refreshAppearance(signal: AbortSignal) {
+    const revision = saveRevision.current;
+    const duringSave = pending.current;
+    const response = await fetch(url, { cache: 'no-store', signal });
+    if (!response.ok) return false;
+    const next = await response.json() as Appearance;
+    if (!signal.aborted && !duringSave && revision === saveRevision.current) {
+      setAppearance(current => current.theme === next.theme && current.accent === next.accent ? current : next);
+    }
+    return true;
+  }
+
+  async function saveAppearance(change: Partial<Appearance>) {
+    if (pending.current) return;
+    pending.current = true;
+    saveRevision.current += 1;
+    setSaving(true);
+    try {
+      const response = await fetch(url, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        body: JSON.stringify(change),
+      });
+      if (response.status === 401) return onSignedOut();
+      if (!response.ok) throw new Error();
+      setAppearance(await response.json() as Appearance);
+    } catch {
+      notify('error', 'Could not save the server appearance.');
+    } finally {
+      pending.current = false;
+      setSaving(false);
+    }
+  }
+
+  return { appearance, saving, refreshAppearance, saveAppearance };
 }

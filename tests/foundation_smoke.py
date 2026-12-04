@@ -38,10 +38,12 @@ class Browser:
         self.opener = build_opener(HTTPCookieProcessor(self.cookies))
         self.headers = None
 
-    def request(self, path, expected, *, method="GET", body=None, token=None, setup_token=None):
+    def request(self, path, expected, *, method="GET", body=None, token=None, setup_token=None, bearer=None):
         headers = {"X-Setup-Token": setup_token} if setup_token is not None else {}
         if token is not None:
             headers["X-CSRF-Token"] = token
+        if bearer is not None:
+            headers["Authorization"] = "Bearer " + bearer
         if isinstance(body, bytes):
             headers["Content-Type"] = "application/octet-stream"
         elif body is not None:
@@ -183,6 +185,7 @@ def verify_web_setup(executable, fixture, media):
         browser = Browser(url)
         assert browser.request("/setup", 200) == browser.request("/", 200)
         assert json.loads(browser.request("/api/setup", 200)) == {"libraryConfigured": False}
+        assert json.loads(browser.request("/api/appearance", 200)) == {"theme": "yomi", "accent": "default"}
         browser.request("/api/server", 401)
         browser.request(LIBRARY_ROOTS, 404)
         browser.request("/healthz", 404)
@@ -248,8 +251,11 @@ def verify_web_setup(executable, fixture, media):
             ALTER TABLE library_settings DROP COLUMN cover_columns;
             ALTER TABLE library_settings DROP COLUMN page_size;
             ALTER TABLE library_settings DROP COLUMN update_channel;
+            ALTER TABLE library_settings DROP COLUMN theme;
+            ALTER TABLE library_settings DROP COLUMN accent;
             ALTER TABLE library_root DROP COLUMN last_scan;
             DROP TABLE series_cover_preference;
+            DROP TABLE yomi_reader_token;
             DROP TABLE series_release_metadata;
             DROP TABLE series_identity_alias;
             DROP TABLE reader_preference;
@@ -1736,8 +1742,13 @@ def verify_yomi_reading(owner, root_id, path):
     pages = (synthetic_png(90, 167, 200), synthetic_png(91, 168, 200))
     for index, label in enumerate(("Vol.01", "Ch.02", "Ch.10")):
         with ZipFile(path / f"{reader_name} {label}.cbz", "w") as archive:
-            archive.writestr("01.png", pages[0] if index == 0 else synthetic_png(90 + index, 167, 200))
-            archive.writestr("02.png", pages[1])
+            if index == 0:
+                archive.writestr("01.png", pages[1])
+                archive.writestr("20.png", pages[0])
+                archive.writestr("ComicInfo.xml", '<ComicInfo><Pages><Page Image="1" Type="FrontCover"/></Pages></ComicInfo>')
+            else:
+                archive.writestr("01.png", synthetic_png(90 + index, 167, 200))
+                archive.writestr("02.png", pages[1])
     owner.scan(root_id)
     query = "?" + urlencode({"search": reader_name, "limit": 1})
     (series,) = owner.series(root_id, query)["items"]
@@ -1745,10 +1756,12 @@ def verify_yomi_reading(owner, root_id, path):
     chapter_url = f"{api}/chapters/{root_id}/{archive['contentId']}"
     series_url = f"{api}/series/{root_id}/{series['key']}"
     anonymous = Browser(owner.url)
-    for url in (api, f"{api}/series", series_url, chapter_url, f"{chapter_url}/pages/0"):
+    cover_url = series_url + "/cover"
+    for url in (api, f"{api}/series", series_url, cover_url, chapter_url, f"{chapter_url}/pages/0"):
         anonymous.request(url, 401)
     assert json.loads(owner.request(api, 200)) == {"id": str(owner.server_id())}
     assert json.loads(owner.request(f"{api}/series{query}", 200)) == {"total": 0, "items": []}
+    owner.request(cover_url, 404)
     owner.request(chapter_url, 422)
     owner.request(f"{chapter_url}/pages/0", 422)
     url = f"{LIBRARY_ROOTS}/{root_id}/series/{series['key']}"
@@ -1762,8 +1775,26 @@ def verify_yomi_reading(owner, root_id, path):
     details = json.loads(owner.request(series_url, 200))
     assert [entry["chapter"] for entry in details["chapters"]] == ["10", "2", None]
     assert details["chapters"][-1]["title"].startswith("Volume 1")
-    if details["hasCover"]:
-        assert owner.request(series_url + "/cover", 200)
+    assert details["hasCover"]
+    automatic = owner.request(cover_url, 200)
+    assert automatic == owner.request(url + "/cover", 200)
+    options = json.loads(owner.request(url + "/cover-options?published=true", 200))
+    selected = next(cover for cover in options["items"] if "Ch.10" in cover["label"])
+    preference = url + "/cover-preference?published=true"
+    owner.request(preference, 204, method="PUT", token=owner.csrf(), body={"candidateId": selected["id"]})
+    chosen = owner.request(url + "/cover", 200)
+    assert chosen != automatic and owner.request(cover_url, 200) == chosen, "Android should receive the selected cover"
+    chosen_details = json.loads(owner.request(series_url, 200))
+    assert chosen_details["coverRevision"] != details["coverRevision"]
+    assert json.loads(owner.request(f"{api}/series{query}", 200))["items"][0]["coverRevision"] == chosen_details["coverRevision"]
+    owner.request(url + "/cover-upload?published=true", 204, method="PUT", token=owner.csrf(),
+                  body=synthetic_png(48, 20, 190, 73, 101))
+    uploaded = owner.request(url + "/cover", 200)
+    assert uploaded != chosen and owner.request(cover_url, 200) == uploaded
+    assert json.loads(owner.request(series_url, 200))["coverRevision"] != chosen_details["coverRevision"]
+    owner.request(preference, 204, method="DELETE", token=owner.csrf())
+    assert owner.request(cover_url, 200) == automatic
+    assert json.loads(owner.request(series_url, 200))["coverRevision"] == details["coverRevision"]
     assert json.loads(owner.request(chapter_url, 200)) == {"pageCount": 2}
     owner.request(f"{api}/chapters/{uuid4()}/{archive['contentId']}/pages/0", 422)
     for index, data in enumerate(pages):
@@ -1771,6 +1802,26 @@ def verify_yomi_reading(owner, root_id, path):
     owner.request(f"{chapter_url}/pages/2", 404)
     browser_book = json.loads(owner.request(f"/api/reader/{archive['contentId']}", 200))
     assert browser_book["progress"]["revision"] == 0
+    token_url = "/api/yomi/reader-token"
+    assert json.loads(owner.request(token_url, 200)) == {"configured": False}
+    owner.request(token_url, 400, method="POST")
+    anonymous.request(token_url, 401, method="POST")
+    bearer = json.loads(owner.request(token_url, 200, method="POST", token=owner.csrf()))["token"]
+    assert len(bearer) == 64
+    assert json.loads(owner.request(token_url, 200)) == {"configured": True}
+    owner.request(token_url, 409, method="POST", token=owner.csrf())
+    anonymous.request(token_url, 401, bearer=bearer)
+    anonymous.request("/api/server", 401, bearer=bearer)
+    assert json.loads(anonymous.request(api, 200, bearer=bearer))["id"] == str(owner.server_id())
+    anonymous.request(api + "?server=" + str(uuid4()), 409, bearer=bearer)
+    assert json.loads(anonymous.request(f"{api}/series{query}", 200, bearer=bearer))["items"]
+    assert json.loads(anonymous.request(f"{api}/series/latest", 200, bearer=bearer))["items"]
+    assert json.loads(anonymous.request(chapter_url, 200, bearer=bearer))["pageCount"] == browser_book["pageCount"]
+    for index, data in enumerate(pages):
+        web = owner.request(f"/api/reader/{archive['contentId']}/pages/{index}", 200)
+        assert anonymous.request(f"{chapter_url}/pages/{index}", 200, bearer=bearer) == web == data
+    owner.request(token_url, 204, method="DELETE", token=owner.csrf())
+    anonymous.request(api, 401, bearer=bearer)
 
 
 def verify_reader(owner, peer, root_id, path):
@@ -3002,6 +3053,19 @@ def verify_catalog_visibility(owner, root, path):
     recent = json.loads(owner.request(recent_url, 200))
     assert [item["title"] for item in recent[:2]] == ["Unillustrated Periodical", "Published Parchment"]
     assert all(item["title"] != "Pending Signal" for item in recent)
+    yomi_series = "/api/yomi/v1/series"
+    yomi_latest = yomi_series + "/latest"
+    Browser(owner.url).request(yomi_latest, 401)
+    owner.request(yomi_latest + "?offset=-1", 400)
+    first_latest = json.loads(owner.request(yomi_latest + "?limit=1", 200))
+    second_latest = json.loads(owner.request(yomi_latest + "?offset=1&limit=1", 200))
+    assert first_latest["total"] == second_latest["total"] >= 2
+    assert [item["title"] for item in first_latest["items"] + second_latest["items"]] == [
+        "Unillustrated Periodical", "Published Parchment",
+    ]
+    alias_search = json.loads(owner.request(yomi_series + "?search=opposite+title", 200))
+    assert alias_search == second_latest | {"total": 1}
+    assert json.loads(owner.request(yomi_series + "?search=Pending+Signal", 200)) == {"total": 0, "items": []}
     original_dates = {item["seriesKey"]: item["addedAt"] for item in recent[:2]}
     added = "?view=library&sort=added"
     owner.request(f"{LIBRARY_ROOTS}/{root}/files?view=all&sort=added", 400)
@@ -3083,6 +3147,7 @@ def verify_catalog_visibility(owner, root, path):
     assert owner.files(root, pending_by_date)["items"][0]["relativePath"] == later
     owner.request(url + "/metadata?published=true", 200, method="PUT", token=owner.csrf(), body={**metadata, "totalChapters": 10})
     assert owner.series(root, added + "&limit=1")["items"][0]["title"] == "Unillustrated Periodical"
+    assert json.loads(owner.request(yomi_latest + "?limit=1", 200)) == first_latest
     assert files("library", f"seriesKey={parchment}", "limit=1")[0] == 1
     assert owner.series(root, f"?seriesKey={parchment}&view=library")["items"][0]["fileCount"] == 1
     assert owner.series(root, f"?seriesKey={parchment}&view=attention")["items"][0]["fileCount"] == 1
@@ -3103,6 +3168,7 @@ def verify_catalog_visibility(owner, root, path):
     owner.request(url + "/association", 204, method="POST", token=owner.csrf(), body=confirmation)
     assert owner.files(root, added + "&limit=1")["items"][0]["relativePath"] == later
     assert owner.series(root, added + "&limit=1")["items"][0]["title"] == "Published Parchment"
+    assert json.loads(owner.request(yomi_latest + "?limit=1", 200)) == second_latest
     renamed = "Published Parchment Vol.01 Ch.01 [Renamed].cbz"
     (path / first).rename(path / renamed)
     owner.scan(root)
@@ -3518,6 +3584,10 @@ def smoke(start, media, *, readonly=False, data_directory=None):
         assert first.request(stylesheet, 200)
         assert first.headers.get_content_type() == "text/css"
         first.request("/api/server", 401)
+        appearance_url = "/api/appearance"
+        default_appearance = {"theme": "yomi", "accent": "default"}
+        assert json.loads(first.request(appearance_url, 200)) == default_appearance
+        first.request(appearance_url, 401, method="PUT", body={"theme": "ink"})
         first.request("/api/updates", 401)
         first.request(LIBRARY_ROOTS, 401)
         first.request(f"{LIBRARY_ROOTS}/{uuid4()}/series", 401)
@@ -3544,6 +3614,16 @@ def smoke(start, media, *, readonly=False, data_directory=None):
         second.request("/api/server", 401)
         second.sign_in(password)
         assert second.server_id() == server_id
+        first.request(appearance_url, 400, method="PUT", body={"theme": "ink"})
+        for invalid in ({}, {"theme": "unknown"}, {"theme": "paper", "accent": "unknown"}):
+            first.request(appearance_url, 400, method="PUT", token=first.csrf(), body=invalid)
+        assert json.loads(second.request(appearance_url, 200)) == default_appearance
+        got = first.request(appearance_url, 200, method="PUT", token=first.csrf(), body={"theme": "paper"})
+        assert json.loads(got) == {"theme": "paper", "accent": "default"}
+        got = second.request(appearance_url, 200, method="PUT", token=second.csrf(), body={"accent": "mint"})
+        saved_appearance = {"theme": "paper", "accent": "mint"}
+        assert json.loads(got) == saved_appearance
+        assert json.loads(first.request(appearance_url, 200)) == saved_appearance
         scan_library(first, media)
         verify_file_identity(first, media)
         roots = verify_folder_settings(first, media, data_directory)
@@ -3568,11 +3648,13 @@ def smoke(start, media, *, readonly=False, data_directory=None):
         first.request("/api/session", 400, method="DELETE")
         first.request("/api/session", 204, method="DELETE", token=first.csrf())
         first.request("/api/server", 401)
+        assert json.loads(first.request(appearance_url, 200)) == saved_appearance
         assert second.server_id() == server_id
 
     with start(None) as url:
         wait_for_server(url)
         browser = Browser(url, second.cookies)
+        assert json.loads(browser.request(appearance_url, 200)) == saved_appearance
         assert browser.server_id() == server_id
         browser.sign_in(password)
         assert browser.server_id() == server_id

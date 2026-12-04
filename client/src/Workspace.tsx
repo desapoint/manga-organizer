@@ -7,6 +7,7 @@ import type { CatalogView } from './Catalog';
 import { PageSizeSetting } from './PageSize';
 import { Reader } from './Reader';
 import { ReaderProfilesSetting } from './ReaderPreferences';
+import { ReaderAccessSettings } from './ReaderAccessSettings';
 import { SoftwareUpdates } from './SoftwareUpdates';
 import { intakeSeriesHref, readerLocation, seriesHref, seriesLocation, toolsLocation } from './library';
 import { toolsNavigation } from './toolsNavigation';
@@ -124,8 +125,9 @@ function MobileNavigation({ location, view, tools, signingOut, onSignOut }: {
   );
 }
 
-function SettingsDetails({ appearance, onAppearanceChange, serverId, onSignedOut }: {
-  appearance: Appearance; onAppearanceChange: (appearance: Appearance) => void; serverId: string; onSignedOut: () => void;
+function SettingsDetails({ appearance, appearanceSaving, onAppearanceChange, serverId, onSignedOut }: {
+  appearance: Appearance; appearanceSaving: boolean; onAppearanceChange: (change: Partial<Appearance>) => void;
+  serverId: string; onSignedOut: () => void;
 }) {
   return (
     <>
@@ -133,17 +135,18 @@ function SettingsDetails({ appearance, onAppearanceChange, serverId, onSignedOut
         <div className="grid gap-4 @min-[42rem]:grid-cols-2 @min-[66rem]:grid-cols-3 @min-[66rem]:items-start">
           <section className="surface grid content-start gap-4 p-4 sm:p-5" aria-labelledby="appearance-heading">
             <SectionHeader id="appearance-heading" title="Appearance" />
+            <p className="m-0 text-sm text-muted">Applies to everyone using this server.</p>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span>Theme</span>
-              <SegmentedControl label="Theme" value={appearance.theme}
+              <SegmentedControl label="Theme" value={appearance.theme} disabled={appearanceSaving}
                 options={[{ value: 'yomi', label: 'Yomi' }, { value: 'ink', label: 'Ink' }, { value: 'paper', label: 'Paper' }]}
-                onChange={theme => onAppearanceChange({ ...appearance, theme })} />
+                onChange={theme => { if (theme !== appearance.theme) onAppearanceChange({ theme }); }} />
             </div>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span>Accent</span>
-              <SegmentedControl label="Accent" value={appearance.accent}
+              <SegmentedControl label="Accent" value={appearance.accent} disabled={appearanceSaving}
                 options={[{ value: 'default', label: 'Theme default' }, { value: 'mint', label: 'Mint' }, { value: 'coral', label: 'Coral' }]}
-                onChange={accent => onAppearanceChange({ ...appearance, accent })} />
+                onChange={accent => { if (accent !== appearance.accent) onAppearanceChange({ accent }); }} />
             </div>
           </section>
           <div className="contents @min-[66rem]:grid @min-[66rem]:gap-4">
@@ -160,6 +163,7 @@ function SettingsDetails({ appearance, onAppearanceChange, serverId, onSignedOut
             </section>
           </div>
           <SoftwareUpdates onSignedOut={onSignedOut} />
+          <ReaderAccessSettings onSignedOut={onSignedOut} />
         </div>
       </div>
       <ReaderProfilesSetting onSignedOut={onSignedOut} />
@@ -167,7 +171,7 @@ function SettingsDetails({ appearance, onAppearanceChange, serverId, onSignedOut
   );
 }
 
-export function Workspace({ location, serverId, signingOut, serverUnavailable, onSignOut, onSignedOut, appearance, onAppearanceChange }: {
+export function Workspace({ location, serverId, signingOut, serverUnavailable, onSignOut, onSignedOut, appearance, appearanceSaving, onAppearanceChange }: {
   location: string;
   serverId: string;
   signingOut: boolean;
@@ -175,7 +179,8 @@ export function Workspace({ location, serverId, signingOut, serverUnavailable, o
   onSignOut: () => void;
   onSignedOut: () => void;
   appearance: Appearance;
-  onAppearanceChange: (appearance: Appearance) => void;
+  appearanceSaving: boolean;
+  onAppearanceChange: (change: Partial<Appearance>) => void;
 }) {
   const [compact, setCompact] = useState(false);
   const queryStart = location.indexOf('?');
@@ -237,7 +242,8 @@ export function Workspace({ location, serverId, signingOut, serverUnavailable, o
         pb-[calc(6rem+env(safe-area-inset-bottom))] wrap-anywhere desktop:pb-10">
         <Catalog view={view.id} title={view.title} section={view.section} onSignedOut={onSignedOut} series={series}
           intakeSeries={intakeSeries} tools={tools} serverUnavailable={serverUnavailable}>
-          {view.id === 'settings' && <SettingsDetails appearance={appearance} onAppearanceChange={onAppearanceChange} serverId={serverId} onSignedOut={onSignedOut} />}
+          {view.id === 'settings' && <SettingsDetails appearance={appearance} appearanceSaving={appearanceSaving}
+            onAppearanceChange={onAppearanceChange} serverId={serverId} onSignedOut={onSignedOut} />}
         </Catalog>
       </main>
       <MobileNavigation location={location} view={view.id} tools={tools?.module} signingOut={signingOut} onSignOut={onSignOut} />

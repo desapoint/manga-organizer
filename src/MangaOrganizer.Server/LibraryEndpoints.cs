@@ -20,6 +20,15 @@ internal static class LibraryEndpoints
         library.MapSeriesReaderProfiles();
         library.MapChapterEditions();
         api.MapCollections();
+        api.MapGet("/appearance", (LibraryStore store) => Results.Ok(store.ReadAppearance()));
+        api.MapPut("/appearance", async (AppearanceChange change, LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!await antiforgery.IsRequestValidAsync(context) || change is { Theme: null, Accent: null } ||
+                change.Theme is not (null or "yomi" or "ink" or "paper") ||
+                change.Accent is not (null or "default" or "mint" or "coral"))
+                return Results.BadRequest();
+            return Results.Ok(store.SaveAppearance(change));
+        }).RequireAuthorization().WithMetadata(new RequestSizeLimitAttribute(4096));
         var preferences = api.MapGroup("/library/preferences").RequireAuthorization();
         preferences.MapGet("", (LibraryStore store) => Results.Ok(store.ReadLibraryPreferences()));
         preferences.MapPut("", async (LibraryPreferenceChange change, LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>

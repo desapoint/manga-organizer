@@ -6,7 +6,9 @@ A documentation-first project for a unified, self-hosted manga library, acquisit
 
 **Status** — primary-server foundation and read-only catalog in development. The audit ledger tracks remaining source, license and device qualification. [Audit ledger](docs/source-audit/COMPLETION-LEDGER.md)
 
-Install the Windows, Linux, Docker or Unraid build from a GitHub development prerelease. A merged pull request to `main` builds and publishes the installers and container image after the package tests pass. [Releases](https://github.com/desapoint/yomifold-server/releases) · [Installation guide](docs/INSTALL.md)
+Install the Windows, Linux, Docker or Unraid build from a GitHub development prerelease. A merged pull request that changes the server release inputs builds and publishes the installers and container image after the package tests pass. [Releases](https://github.com/desapoint/yomifold-server/releases) · [Installation guide](docs/INSTALL.md)
+
+Read your server library in the companion Android app from **Settings → Yomi Server**. A standalone source extension for stock Mihon is available for local beta testing. [Yomifold Android](https://github.com/desapoint/yomifold-android) · [Mihon extension setup](extensions/mihon/README.md)
 
 ## Run the primary-server foundation
 
@@ -55,7 +57,7 @@ Library displays scanned files once their series association and metadata are co
 - [Granular candidate features](docs/source-audit/ATOMIC-FEATURES.csv)
 - [Feature selection matrix](docs/FEATURE-MATRIX.md)
 - [Editable parent selection CSV](docs/FEATURE-SELECTION.csv)
-- [Mihon/Suwayomi extension integration](docs/EXTENSIONS.md)
+- [Acquisition through Mihon-compatible extensions in Suwayomi](docs/EXTENSIONS.md)
 - [File organization and duplicate management (required)](docs/FILE-ORGANIZATION.md)
 - [Remote reading and device sync](docs/REMOTE-READING.md)
 - [Proposed architecture and deployment](docs/ARCHITECTURE.md)

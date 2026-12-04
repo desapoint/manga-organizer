@@ -58,8 +58,15 @@ def drop_work_crosswalk_schema(database):
         """)
 
 
+def drop_server_appearance_schema(database):
+    database.execute("ALTER TABLE library_settings DROP COLUMN theme")
+    database.execute("ALTER TABLE library_settings DROP COLUMN accent")
+
+
 def drop_admission_and_chapter_schema(database):
     drop_work_crosswalk_schema(database)
+    drop_server_appearance_schema(database)
+    database.execute("DROP TABLE yomi_reader_token")
     database.executescript("""
         DROP TABLE intake_review_queue;
         ALTER TABLE library_folder DROP COLUMN allow_deletion;
@@ -146,6 +153,7 @@ def verify_canonical_upgrade(app, fresh, data, target_version):
         assert database.execute("PRAGMA foreign_key_check").fetchall() == []
         assert database.execute("SELECT allow_deletion FROM library_folder").fetchall() == [(0,)]
         assert database.execute("SELECT page_size FROM library_settings").fetchone() == (50,)
+        assert database.execute("SELECT theme, accent FROM library_settings").fetchone() == ("yomi", "default")
         assert database.execute("SELECT edition_name, group_name, source_type FROM release_tag").fetchall() == [
             ("Digital edition", "Confirmed group", "unknown")
         ]
@@ -189,7 +197,10 @@ def verify_work_crosswalk_upgrade(app, fresh, data, target_version, previous_app
             with closing(sqlite3.connect(fresh / "organizer.sqlite")) as source:
                 source.backup(database)
             drop_work_crosswalk_schema(database)
-            database.execute("DELETE FROM schema_migration WHERE version = 55")
+            drop_server_appearance_schema(database)
+            database.execute("ALTER TABLE series_cover_preference DROP COLUMN revision")
+            database.execute("DROP TABLE yomi_reader_token")
+            database.execute("DELETE FROM schema_migration WHERE version >= 55")
         assert database.execute("SELECT MAX(version) FROM schema_migration").fetchone() == (54,)
         database.executescript("""
             INSERT INTO series_metadata(id, series_key, title, kind, updated_at)

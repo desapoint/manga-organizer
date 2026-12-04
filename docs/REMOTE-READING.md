@@ -5,15 +5,19 @@ The owner requires one primary server for the main library and its reading progr
 ## Server and client responsibilities
 
 - The primary serves the main library from its configured storage. It owns the canonical catalog and validates reading-progress updates for that library. Reading on the server machine uses the same client and server contract as remote reading.
-- The WebUI reader uses one owner account. The owner can open the same chapter on Android, Windows and Linux and resume at the position saved by another device. The reader offers right-to-left paging and continuous vertical scrolling for webtoons. Household accounts, managed offline reading and third-party reader integrations are deferred.
+- The WebUI reader uses one owner account. The owner can open the same chapter on Android, Windows and Linux and resume at the position saved by another device. The reader offers right-to-left paging and continuous vertical scrolling for webtoons. Household accounts, managed offline reading and third-party progress sync are deferred.
 - Each server subscription has its own endpoint, credentials and library namespace. Switching servers selects a different library. The client keeps cached item IDs and any progress for that context separate, even when servers use the same title, account name or chapter ID. The selected primary remains the authority for the main library. Progress synchronization for subscribed libraries is deferred pending a separate policy.
 - Use authenticated API access for remote reading. Library access and progress updates are scoped to the account, and each connection uses credentials issued by its server. A server subscription grants access only to what that server exposes to the account.
 
 ## Reader formats
 
-Yomifold Android has an initial native reader connection under **Settings → Yomi Server**. Enter the LAN address and owner password, then choose **Browse server library**. Bare addresses use port 8787. An HTTPS URL can be used for remote access. The app saves connection settings encrypted with the Android Keystore.
+Yomifold Android has a built-in reader connection under **Settings → Yomi Server**. Enter the LAN address and owner password, then choose **Browse server library**. Bare addresses use port 8787. An HTTPS URL can be used for remote access. The app saves connection settings encrypted with the Android Keystore. [Yomifold Android repository](https://github.com/desapoint/yomifold-android)
+
+Use the source’s search to find a series by title or alternate title. **Latest** sorts series by when their newest file was added to the published Library. Adding a chapter or volume brings its series back to the top. Scanning files in Intake leaves that order unchanged.
 
 The authenticated `/api/yomi/v1` catalog lists published Library series and serves their archive pages through the same image validation and conversion as the WebUI. Mihon models reading units as chapters with an ordered page list. The Android source maps one distinct archive to each readable entry, labels numbered chapters and volumes, and keeps the pages of whole volumes together. It uses documented chapter coverage where available to sort the entries. The native reader saves chapter status and resume positions on the device. Android never writes reading progress to the server or sends it to trackers.
+
+The catalog serves the same selected series cover as the Library. Cover URLs change when the artwork changes so a source refresh can replace cached images in Android.
 
 | Stage | Included formats | Acceptance |
 |---|---|---|
@@ -28,6 +32,12 @@ The reader shows the saved chapter or volume title when available, with the seri
 Reflowable EPUB and text annotations are deferred. The format stages are implementation targets. [Current catalog support](FILE-ORGANIZATION.md#read-only-catalog)
 
 Files in the library and import intake are eligible for reading when their format is supported. An unmatched file can open by its catalog identity while its metadata association is pending. [Import intake and association](FILE-ORGANIZATION.md#import-intake-and-association)
+
+## Standalone Mihon extension
+
+The beta extension uses the same published Library catalog, search, Latest, covers, and archive page endpoints as Yomifold Android. In Yomifold Server, use **Settings → Mihon reading access** to create or revoke the read-only token. Enter the server address and token in Mihon’s source settings. The extension keeps series and archive identities distinct per server. Yomifold Android uses its built-in source even if the extension APK is installed. [Build and test the extension](../extensions/mihon/README.md)
+
+Qualify an extension package against supported Mihon and Yomifold Server releases. Cover first-time installation, signer trust, connection and revocation, browsing and page streaming, and an extension update that preserves local data. Cross-device progress sync remains deferred. [Roadmap](ROADMAP.md#planned-mihon-reader-extension) · [MO-022](EXPANDED-BACKLOG.md#implementation-backlog)
 
 ## Progress validation
 
