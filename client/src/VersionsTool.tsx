@@ -20,7 +20,8 @@ type ToolProps = { version: string; onSignedOut: () => void; onChanged: () => vo
 
 const reviews = [{ value: '', label: 'Any review status' }, { value: 'true', label: 'Reviewed' }, { value: 'false', label: 'Awaiting review' }] as const;
 const colors = [{ value: '', label: 'Any color' }, ...colorOptions] as const;
-const censorship = [{ value: '', label: 'Any censorship' }, ...censorshipOptions] as const;
+const censorship = [{ value: '', label: 'Any censorship' }, ...censorshipOptions.map(option =>
+  option.value === 'uncensored' ? { ...option, label: 'Uncensored (includes Decensored)' } : option)] as const;
 const sources = [{ value: '', label: 'Any release source' }, ...sourceTypeOptions] as const;
 
 export function VersionsTool({ roots, series, version, onSignedOut, onChanged }: ToolProps & {

@@ -19,6 +19,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import traceback
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPCookieProcessor, Request, build_opener
@@ -670,8 +671,8 @@ def verify_filename_release_evidence(owner, root, path):
     bracket_example = "[Maker Circle] Harbor Sketch 2nd [English] [Collector Label] [JXL] [1920x1080] {example.com}.zip"
     patterns = {
         bracket_example: {("language", "en")},
-        "Harbor Sketch 2 (ENG) [Decensored].pdf": {("language", "en"), ("censorship", "uncensored")},
-        "Harbor Sketch 3 [English v1.1] [AI Decensored].pdf": {("language", "en"), ("censorship", "uncensored")},
+        "Harbor Sketch 2 (ENG) [Decensored].pdf": {("language", "en"), ("censorship", "decensored")},
+        "Harbor Sketch 3 [English v1.1] [AI Decensored].pdf": {("language", "en"), ("censorship", "decensored")},
         "Harbor Sketch 4 (Digital Color) (FableTeam) [v02].pdf": {
             ("sourceType", "digital"), ("color", "full-color"),
         },
@@ -3486,6 +3487,69 @@ def verify_numbered_and_manual_intake_groups(owner, root, path):
     owner.scan(root)
 
 
+def verify_group_numbering_review(owner, root, path):
+    cases = [
+        ("Eastern Lights City Lanterns",
+         ["[Circle] Eastern Lights City Lanterns [English].pdf", "[Circle] Eastern Lights 2 City Lanterns 2 [English].pdf"],
+         {"[Circle] Eastern Lights City Lanterns [English].pdf": "1", "[Circle] Eastern Lights 2 City Lanterns 2 [English].pdf": "2"}),
+        ("Journal of the Bay",
+         [f"[Circle] Journal of the Bay {number} (x3200).pdf" for number in range(1, 7)]
+         + ["[Circle] Journal of the Bay 7 At the Harbor - Part One (x3200).pdf",
+            "[Circle] Journal of the Bay 8 At the Harbor - Part Two (x3200).pdf"],
+         {"[Circle] Journal of the Bay 7 At the Harbor - Part One (x3200).pdf": "7",
+          "[Circle] Journal of the Bay 8 At the Harbor - Part Two (x3200).pdf": "8"}),
+    ]
+    route = f"{LIBRARY_ROOTS}/{root}/group-series"
+    files = [name for _, names, _ in cases for name in names]
+    for name in files:
+        (path / name).write_bytes(name.encode())
+    owner.scan(root)
+
+    def inventory(title):
+        query = urlencode({"search": title.split()[0], "includeCoverage": "true", "view": "all"})
+        return {row["relativePath"]: row for row in owner.files(root, "?" + query)["items"]}
+
+    for title, names, expected in cases:
+        indexed = inventory(title)
+        snapshots = [indexed[name] for name in names]
+        reviewed = [{"fileId": row["id"], "contentId": row["contentId"], "seriesKey": row["seriesKey"]} for row in snapshots]
+        group = {"seriesKeys": list(dict.fromkeys(row["seriesKey"] for row in reviewed)), "reviewFiles": reviewed, "title": title}
+        before = {name: indexed[name]["chapter"] for name in names}
+        preview = json.loads(owner.request(route, 200, method="POST", token=owner.csrf(), body={**group, "previewNumbering": True}))
+        assert {row["path"]: row["chapter"] for row in preview} == expected, preview
+        assert all(row["volume"] is None and row["inferred"] == (row["chapter"] == "1") for row in preview)
+        after_preview = inventory(title)
+        assert {name: after_preview[name]["chapter"] for name in names} == before
+        edits = [{key: row[key] for key in ("fileId", "revision", "volume", "chapter")} for row in preview]
+        stale = [{**edits[0], "revision": "0" * 64}, *edits[1:]]
+        owner.request(route, 409, method="POST", token=owner.csrf(), body={**group, "numbering": stale})
+        if title == "Journal of the Bay":
+            owner.request(route, 204, method="POST", token=owner.csrf(), body={**group, "numbering": []})
+            key = inventory(title)[names[0]]["seriesKey"]
+            suggestion_query = urlencode({"seriesKey": key, "view": "all", "includeCoverage": "true", "suggestCoverage": "true"})
+            suggested = [row for row in owner.files(root, "?" + suggestion_query)["items"] if row["coverage"].get("suggestion")]
+            assert {row["relativePath"]: row["coverage"]["suggestion"]["chapters"][0] for row in suggested} == expected
+            edits = [{"fileId": row["id"], "contentId": row["contentId"], "seriesKey": key,
+                      "revision": row["coverage"]["revision"], "chapters": row["coverage"]["suggestion"]["chapters"],
+                      "volume": "02" if row["coverage"]["suggestion"]["chapters"] == ["8"] else None} for row in suggested]
+            owner.request(f"{LIBRARY_ROOTS}/{root}/file-coverage", 204, method="PUT", token=owner.csrf(), body={"changes": edits})
+        else:
+            owner.request(route, 204, method="POST", token=owner.csrf(), body={**group, "numbering": edits})
+
+    owner.scan(root)
+    for title, names, expected in cases:
+        indexed = inventory(title)
+        assert len({indexed[name]["seriesKey"] for name in names}) == 1
+        for i, name in enumerate(names):
+            coverage = indexed[name]["coverage"]
+            assert coverage["chapters"] == [expected[name] if name in expected else str(i + 1)], indexed[name]
+            if title == "Journal of the Bay" and expected.get(name) == "8":
+                assert coverage["volume"] == "2"
+    for name in files:
+        (path / name).unlink()
+    owner.scan(root)
+
+
 def verify_intake_folder_bulk_tags(owner, root, path):
     counts = {"Parent A": 52, "Parent B": 2}
     name = "Folder Tags Fixture"
@@ -3760,6 +3824,7 @@ def smoke(start, media, *, readonly=False, data_directory=None):
         verify_series_inventory_defaults(first, roots[-1]["id"], media / "intake")
         verify_intake_file_split(first, roots[-1]["id"], media / "intake")
         verify_numbered_and_manual_intake_groups(first, roots[-1]["id"], media / "intake")
+        verify_group_numbering_review(first, roots[-1]["id"], media / "intake")
         verify_intake_folder_bulk_tags(first, roots[-1]["id"], media / "intake")
         verify_reader_continuation(first, roots[-1]["id"], media / "intake")
         verify_reader_detection(first, roots[-1]["id"], media / "intake")
@@ -4408,6 +4473,16 @@ def review_duplicates(owner, root, directory, *, shared_permissions=False):
         "language": "en-us", "color": "full-color", "censorship": "mixed", "edition": "Digital edition",
         "group": "Fixture group", "revision": 1, "sourceType": "unknown",
     }
+    original = next(file for file in rows if file["fileId"] != release["fileId"])
+    owner.request(f"{versions}/{root}/files/{original['fileId']}", 204, method="PUT", token=owner.csrf(),
+                  body={"contentId": original["contentId"], "revision": 0, "censorship": "uncensored"})
+    owner.request(release_url, 204, method="PUT", token=owner.csrf(),
+                  body={**tags, "revision": 1, "censorship": "decensored"})
+    assert json.loads(owner.request(release_url, 200))["tags"]["censorship"] == "decensored"
+    uncensored = json.loads(owner.request(version_series + "?censorship=uncensored", 200))["items"]
+    assert {item["fileId"] for item in uncensored} == {release["fileId"], original["fileId"]}
+    decensored = json.loads(owner.request(version_series + "?censorship=decensored", 200))["items"]
+    assert [item["fileId"] for item in decensored] == [release["fileId"]]
     assert json.loads(owner.request(f"{operations}/duplicates/series?search=Safety+Fixture&kind=bytes", 200))["total"] == 1
 
     for path in (volume, chapter, copy, alias, unrelated_chapter, unassigned, alternate, translated):
@@ -4930,7 +5005,7 @@ def verify_maintenance_resets(executable, fixture):
         assert any(item["id"] == transfer["id"] for item in json.loads(owner.request(operations, 200)))
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--app", type=Path, help="published executable")
@@ -4968,3 +5043,15 @@ if __name__ == "__main__":
             finally:
                 subprocess.run(["docker", "volume", "rm", managed_volume], check=True, stdout=subprocess.DEVNULL)
     print("Passed WebUI assets, authentication, CSRF, scans, covers, metadata, reader handoff, and reviewed file operations")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as error:
+        if os.environ.get("GITHUB_ACTIONS") == "true":
+            location = traceback.extract_tb(error.__traceback__)[-1]
+            message = f"{location.name}: {type(error).__name__} {error}"
+            message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+            print(f"::error file=tests/foundation_smoke.py,line={location.lineno}::{message}")
+        raise

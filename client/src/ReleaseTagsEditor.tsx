@@ -13,7 +13,7 @@ export const colorOptions = [
 ] as const;
 export const censorshipOptions = [
   { value: 'unknown', label: 'Unknown' }, { value: 'uncensored', label: 'Uncensored' },
-  { value: 'censored', label: 'Censored' }, { value: 'mixed', label: 'Mixed' },
+  { value: 'decensored', label: 'Decensored' }, { value: 'censored', label: 'Censored' }, { value: 'mixed', label: 'Mixed' },
 ] as const;
 export const sourceTypeOptions = [
   { value: 'unknown', label: 'Unknown' }, { value: 'digital', label: 'Digital' }, { value: 'scan', label: 'Scan' },

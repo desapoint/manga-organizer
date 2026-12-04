@@ -5,8 +5,8 @@ namespace MangaOrganizer.Server;
 
 internal sealed record IntakeFileReview(string SeriesKey, string FileId, string ContentId);
 internal sealed record IntakeGroupPlan(string Title, string? Target, bool Confirm, string Kind, SeriesTag[]? Tags,
-    PendingMetadataMatch? PendingMatch);
-internal sealed record IntakeReviewResult(string? Error = null, long? QueuedId = null);
+    PendingMetadataMatch? PendingMatch, IntakeNumberingEdit[]? Numbering = null);
+internal sealed record IntakeReviewResult(string? Error = null, long? QueuedId = null, IntakeNumberingRow[]? Numbering = null);
 internal sealed record IntakeReviewStatus(long Id, string Kind, string Label, int FileCount, string State, string? Problem);
 
 internal sealed partial class LibraryStore
@@ -23,13 +23,14 @@ internal sealed partial class LibraryStore
         WHERE f.root_id = $root AND
         """;
 
-    public IntakeReviewResult GroupIntakeSeries(Guid root, string[] keys, IntakeFileReview[]? reviewed, IntakeGroupPlan group) =>
-        SubmitIntakeReview(root, keys, reviewed, group);
+    public IntakeReviewResult GroupIntakeSeries(Guid root, string[] keys, IntakeFileReview[]? reviewed, IntakeGroupPlan group,
+        bool previewNumbering) => SubmitIntakeReview(root, keys, reviewed, group, previewNumbering);
 
     public IntakeReviewResult SplitIntakeFile(Guid root, string seriesKey, string fileId, string contentId) =>
         SubmitIntakeReview(root, [seriesKey], [new(seriesKey, fileId, contentId)], null);
 
-    private IntakeReviewResult SubmitIntakeReview(Guid root, string[] keys, IntakeFileReview[]? reviewed, IntakeGroupPlan? group)
+    private IntakeReviewResult SubmitIntakeReview(Guid root, string[] keys, IntakeFileReview[]? reviewed, IntakeGroupPlan? group,
+        bool previewNumbering = false)
     {
         using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
@@ -81,6 +82,12 @@ internal sealed partial class LibraryStore
             targetMetadata = targetCommand.ExecuteScalar() as string;
         }
         var plan = new IntakeReviewPlan(group, files.ToArray(), targetMetadata);
+        if (previewNumbering && group is not null)
+        {
+            var previewProblem = ApplyIntakeGroup(database, transaction, root, group, plan.Files, targetMetadata, false, out var numbering,
+                previewNumbering: true);
+            return previewProblem is null ? new(Numbering: numbering) : new(previewProblem);
+        }
         if (ApplyIntakeReview(database, transaction, root, plan, plan.Files, apply: !waiting) is { } problem)
             return new(problem);
         if (!waiting)
@@ -140,7 +147,7 @@ internal sealed partial class LibraryStore
         IntakeReviewPlan plan, IntakeFileSnapshot[] files, bool apply)
     {
         if (plan.Group is null) return ApplyIntakeSplit(database, transaction, root, files[0], apply);
-        return ApplyIntakeGroup(database, transaction, root, plan.Group, files, plan.TargetMetadataId, apply);
+        return ApplyIntakeGroup(database, transaction, root, plan.Group, files, plan.TargetMetadataId, apply, out _);
     }
 
     // Snapshot unique old-to-new path matches before publishing overwrites the old locations.

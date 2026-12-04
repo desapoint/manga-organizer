@@ -92,6 +92,8 @@ export function IntakeChanges({ rootId, version, onSignedOut }: {
   </section>;
 }
 
+type IntakeNumbering = { fileId: string; path: string; revision: string; chapter: string | null; volume: string | null; inferred: boolean };
+
 export function IntakeGroupingDialog({ rootId, series, pendingTargets, onClose, onSaved, onSignedOut }: {
   rootId: string;
   series: Series[];
@@ -105,6 +107,7 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, onClose, 
   const [kind, setKind] = useState<'manga' | 'doujin'>('manga');
   const [confirm, setConfirm] = useState(false);
   const [tags, setTags] = useState(() => draftForTags([]));
+  const [numbering, setNumbering] = useState<IntakeNumbering[] | null>(null);
   const [busy, setBusy] = useState(false);
   const notify = useToast();
   const saved = series.filter(item => item.hasMetadata);
@@ -120,19 +123,35 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, onClose, 
     setBusy(true);
     try {
       const manualTags = confirm && !target ? tagsFromDraft(tags) : [];
-      const response = await fetch(ROOTS_URL + '/' + rootId + '/group-series', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
-        body: JSON.stringify({ seriesKeys: series.map(item => item.key), reviewFiles: reviewed, title: title.trim(), kind,
-          targetSeriesKey: target?.key, confirm: confirm && !pendingTarget,
-          pendingMatch: pendingMatch ? { revision: pendingMatch.revision, providerId: pendingMatch.metadata.providerId } : undefined,
-          tags: manualTags.length > 0 ? manualTags : undefined }),
-      });
-      if (response.status === 401) return onSignedOut();
-      if (!response.ok) {
-        const failure = await response.json().catch(() => null) as { message?: string } | null;
-        throw new Error(failure?.message ?? 'Could not group these entries.');
+      const token = await getCsrfToken();
+      const group = { seriesKeys: series.map(item => item.key), reviewFiles: reviewed, title: title.trim(), kind,
+        targetSeriesKey: target?.key, confirm: confirm && !pendingTarget,
+        pendingMatch: pendingMatch ? { revision: pendingMatch.revision, providerId: pendingMatch.metadata.providerId } : undefined,
+        tags: manualTags.length > 0 ? manualTags : undefined };
+      const send = async (options: { previewNumbering: true } | { numbering: Omit<IntakeNumbering, 'path' | 'inferred'>[] }) => {
+        const response = await fetch(ROOTS_URL + '/' + rootId + '/group-series', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+          body: JSON.stringify({ ...group, ...options }),
+        });
+        if (response.status === 401) { onSignedOut(); return null; }
+        if (!response.ok) {
+          const failure = await response.json().catch(() => null) as { message?: string } | null;
+          throw new Error(failure?.message ?? 'Could not group these entries.');
+        }
+        return response;
+      };
+      if (numbering === null) {
+        const preview = await send({ previewNumbering: true });
+        if (!preview) return;
+        const proposed = await preview.json() as IntakeNumbering[];
+        if (proposed.length) { setNumbering(proposed); return; }
       }
+      const edits = (numbering ?? []).map(({ fileId, revision, chapter, volume }) =>
+        ({ fileId, revision, chapter: chapter?.trim() || null, volume: volume?.trim() || null }))
+        .filter(({ chapter, volume }) => chapter || volume);
+      const response = await send({ numbering: edits });
+      if (!response) return;
       if (response.status === 202) notify('info', `Grouping queued · ${reviewed.length} files.`);
       else notify('success', 'Selected entries grouped.');
       onSaved();
@@ -141,6 +160,10 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, onClose, 
     } finally {
       setBusy(false);
     }
+  }
+
+  function setNumber(row: IntakeNumbering, field: 'chapter' | 'volume', value: string) {
+    setNumbering(current => current?.map(item => item.fileId === row.fileId ? { ...item, [field]: value } : item) ?? null);
   }
 
   return <Modal title="Group selected entries" onClose={() => { if (!busy) onClose(); }}>
@@ -156,10 +179,11 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, onClose, 
         This selection has multiple saved associations. Select at most one saved series as the destination.
       </p> : <>
         {saved.length === 0 && pendingTargets.length > 0 && <Select label="Group into"
-          value={pendingTargetKey} onChange={setPendingTargetKey}
+          value={pendingTargetKey} disabled={busy} onChange={value => { setPendingTargetKey(value); setNumbering(null); }}
           options={[...pendingTargets.map(item => ({ value: item.key, label: item.title })), { value: 'new', label: 'Create a new group' }]} />}
         {target ? <p className="m-0 text-sm">Add the selected files to <strong>{target.title}</strong>.</p> :
-          <label className="grid gap-1">Series title<input required maxLength={300} value={title} onChange={event => setTitle(event.target.value)} /></label>}
+          <label className="grid gap-1">Series title<input required maxLength={300} value={title} disabled={busy}
+            onChange={event => { setTitle(event.target.value); setNumbering(null); }} /></label>}
         {pendingMatch ? <p className="m-0 text-sm text-muted">
           <strong>{pendingMatch.metadata.title}</strong> will stay selected for confirmation on the Import list.
         </p> : <SelectionCheckbox label={target ? 'Confirm the selected files for this series' : 'Confirm with manual metadata'}
@@ -169,9 +193,25 @@ export function IntakeGroupingDialog({ rootId, series, pendingTargets, onClose, 
           <SeriesTagFields draft={tags} onChange={setTags} disabled={busy} />
         </>}
         {!target && <p className="m-0 text-sm text-muted">You can link the grouped series to AniList from its Import row.</p>}
+        {numbering && <section aria-label="Review chapter and volume assignments" className="grid gap-2">
+          <h3 className="m-0 text-sm font-semibold">Review chapter and volume assignments</h3>
+          <p className="m-0 text-sm text-muted">Edit the suggestions or leave the fields blank.</p>
+          <div className="grid max-h-80 gap-2 overflow-auto">
+            {numbering.map(row => <fieldset key={row.fileId} disabled={busy} className="m-0 min-w-0 rounded-lg border border-line p-3">
+              <legend className="max-w-full break-all px-1 text-sm">{row.path}</legend>
+              {row.inferred && <p className="m-0 mb-2 text-xs text-muted">The sequence suggests this is Chapter 1.</p>}
+              <div className="grid grid-cols-2 gap-2">
+                <label className="grid gap-1">Volume<input value={row.volume ?? ''} maxLength={14}
+                  onChange={event => setNumber(row, 'volume', event.currentTarget.value)} /></label>
+                <label className="grid gap-1">Chapter<input value={row.chapter ?? ''} maxLength={80}
+                  onChange={event => setNumber(row, 'chapter', event.currentTarget.value)} /></label>
+              </div>
+            </fieldset>)}
+          </div>
+        </section>}
         <ModalFooter>
           <Button type="submit" form={formId} icon={Group} disabled={busy || !canReview || (!target && !title.trim())}>
-            {busy ? 'Grouping…' : 'Group selected'}
+            {busy ? numbering ? 'Grouping…' : 'Checking numbering…' : numbering ? 'Group selected' : 'Review and group'}
           </Button>
         </ModalFooter>
       </>}

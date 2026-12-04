@@ -73,7 +73,8 @@ def nest_headings(body):
 
 
 def git(*args):
-    return subprocess.check_output(["git", *args], text=True).strip()
+    # Keep the field and record separators when the last commit body is empty.
+    return subprocess.check_output(["git", *args], text=True).rstrip("\r\n")
 
 
 def pull_request(repository, number):
@@ -83,6 +84,15 @@ def pull_request(repository, number):
         print(f"Could not get PR #{number}. Using the commits in the release.", file=sys.stderr)
         return None
     return json.loads(result.stdout)
+
+
+def associated_pull(repository, commit):
+    result = subprocess.run(["gh", "api", f"repos/{repository}/commits/{commit}/pulls"],
+                            text=True, capture_output=True, check=False)
+    if result.returncode or not result.stdout.strip():
+        return None
+    return next((pull for pull in json.loads(result.stdout)
+                 if pull.get("merged_at") and pull.get("merge_commit_sha") == commit), None)
 
 
 def describe_commits(commit, repository_url):
@@ -110,11 +120,14 @@ def notes(commit, previous, repository, repository_url, release_pr=None, paths=(
         sha, subject = entry.split("\x1f", 1)
         match = MERGE.match(subject) or SQUASH.search(subject)
         number = match[1] if match else release_pr if sha == commit else None
+        pull = associated_pull(repository, sha) if not number else None
+        if pull is not None:
+            number = str(pull["number"])
         if number and number in emitted:
             continue
         if number:
             emitted.add(number)
-            pull = pull_request(repository, number)
+            pull = pull or pull_request(repository, number)
             title = (pull or {}).get("title") or subject
             heading = f"### {title}\n\n[PR #{number}]({repository_url}/pull/{number})"
             body = ((pull or {}).get("body") or "").strip()

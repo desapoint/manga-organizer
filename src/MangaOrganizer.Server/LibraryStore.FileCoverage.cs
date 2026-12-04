@@ -49,12 +49,12 @@ internal sealed partial class LibraryStore
     }
 
     private static FileCoverageSuggestion? SuggestFileCoverage(string path, FileCoverageState current,
-        string? savedTitle, string[] alternateTitles, string? scannedTitle)
+        string? savedTitle, string[] alternateTitles, string? scannedTitle, string? groupedChapter)
     {
         var numbers = BookNumbers.FromPath(path);
         var volume = current.Volume ?? numbers.Volume;
         var chapter = current.Chapters.Length == 0
-            ? numbers.Chapter ?? SeriesSuggestions.ChapterForKnownTitles(path, savedTitle, alternateTitles, scannedTitle)
+            ? numbers.Chapter ?? groupedChapter ?? SeriesSuggestions.ChapterForKnownTitles(path, savedTitle, alternateTitles, scannedTitle)
             : null;
         return chapter is not null ? new(volume, [chapter]) :
             volume != current.Volume ? new(volume, current.Chapters) : null;

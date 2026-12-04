@@ -8,7 +8,8 @@ namespace MangaOrganizer.Server;
 internal sealed record IntakeTargetChange(Guid? TargetRoot);
 internal sealed record PendingMetadataMatch(string Revision, int ProviderId);
 internal sealed record IntakeGroupChange(string[]? SeriesKeys, string? Title, string? TargetSeriesKey, bool Confirm, string? Kind,
-    SeriesTag?[]? Tags = null, PendingMetadataMatch? PendingMatch = null, IntakeFileReview[]? ReviewFiles = null);
+    SeriesTag?[]? Tags = null, PendingMetadataMatch? PendingMatch = null, IntakeFileReview[]? ReviewFiles = null,
+    bool PreviewNumbering = false, IntakeNumberingEdit[]? Numbering = null);
 
 internal static class LibraryEndpoints
 {
@@ -159,6 +160,25 @@ internal static class LibraryEndpoints
             if (tags is not null && (!change.Confirm || target is not null)) return Results.BadRequest();
 
             var reviewed = change.ReviewFiles;
+            var numbering = change.Numbering;
+            if (change.PreviewNumbering && numbering is not null) return Results.BadRequest();
+            if (numbering is not null)
+            {
+                var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                for (var index = 0; index < numbering.Length; index++)
+                {
+                    var edit = numbering[index];
+                    if (edit is null || edit.FileId is null || !IsFileId(edit.FileId) || !ids.Add(edit.FileId)
+                        || edit.Revision is not { Length: 64 } coverageRevision || !coverageRevision.All(char.IsAsciiHexDigit)
+                        || edit is { Volume: null, Chapter: null }
+                        || edit.Volume is { } volume && !BookNumbers.IsNumber(volume)
+                        || edit.Chapter is { } chapter && !BookNumbers.IsChapter(chapter))
+                        return Results.BadRequest(new { message = "Review the proposed chapter and volume numbers." });
+                    numbering[index] = new(edit.FileId.ToLowerInvariant(), coverageRevision.ToLowerInvariant(),
+                        edit.Volume is null ? null : BookNumbers.Canonical(edit.Volume),
+                        edit.Chapter is null ? null : BookNumbers.ChapterLabel(edit.Chapter));
+                }
+            }
             if (reviewed is { } files)
             {
                 if (files.Length == 0 || files.Any(file => file is null || file.SeriesKey is null || !IsSeriesKey(file.SeriesKey)
@@ -171,7 +191,8 @@ internal static class LibraryEndpoints
                     return Results.BadRequest();
             }
             var result = store.GroupIntakeSeries(id, selected, reviewed,
-                new(title ?? "", target, change.Confirm, change.Kind ?? "manga", tags, change.PendingMatch));
+                new(title ?? "", target, change.Confirm, change.Kind ?? "manga", tags, change.PendingMatch, numbering),
+                change.PreviewNumbering);
             return IntakeReviewResponse(result);
         }).WithMetadata(new RequestSizeLimitAttribute(4 * 1024 * 1024));
 
@@ -250,6 +271,7 @@ internal static class LibraryEndpoints
     internal static IResult IntakeReviewResponse(IntakeReviewResult result)
     {
         if (result.Error is { } problem) return Results.Conflict(new { message = problem });
+        if (result.Numbering is { } numbering) return Results.Ok(numbering);
         if (result.QueuedId is { } action) return Results.Accepted(value: new { id = action });
         return Results.NoContent();
     }

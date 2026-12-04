@@ -189,8 +189,8 @@ internal static partial class ReleaseEvidence
             AddTag("censorship", key switch
             {
                 "censored" or "censored version" or "mosaic censored" or "修正版" or "有碼" or "有码" => "censored",
-                "uncensored" or "uncensored version" or "decensored" or "ai decensored" or "decensor"
-                    or "uncen" or "無修正" or "無修正版" or "无码" or "無碼" => "uncensored",
+                "decensored" or "ai decensored" or "decensor" => "decensored",
+                "uncensored" or "uncensored version" or "uncen" or "無修正" or "無修正版" or "无码" or "無碼" => "uncensored",
                 "mixed censorship" or "partially censored" => "mixed",
                 _ => null,
             });

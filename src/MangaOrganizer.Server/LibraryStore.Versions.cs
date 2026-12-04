@@ -57,7 +57,8 @@ internal sealed partial class LibraryStore
                     OR title_contains(f.relative_path, $search))
                 AND ($language IS NULL OR tag.language = $language)
                 AND ($color IS NULL OR COALESCE(tag.color, 'unknown') = $color)
-                AND ($censorship IS NULL OR COALESCE(tag.censorship, 'unknown') = $censorship)
+                AND ($censorship IS NULL OR COALESCE(tag.censorship, 'unknown') = $censorship
+                    OR ($censorship = 'uncensored' AND tag.censorship = 'decensored'))
                 AND ($sourceType IS NULL OR COALESCE(tag.source_type, 'unknown') = $sourceType)
                 AND ($edition IS NULL OR title_contains(COALESCE(tag.edition_name, ''), $edition))
                 AND ($group IS NULL OR title_contains(COALESCE(tag.group_name, ''), $group))
