@@ -1,15 +1,19 @@
 using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
 
 internal sealed record ChapterIdentity(string Id, string Label, string Kind, string? Edition, string? Volume, string CanonicalId,
-    string CanonicalLabel, string? CanonicalVolume, string? CanonicalEdition, int Releases, bool? Completed, string? PreferredContentId);
-internal sealed record ChapterMapping(string? ReferenceId, string? ExpectedId, string? CanonicalId);
+    string CanonicalLabel, string? CanonicalVolume, string? CanonicalEdition, int Releases, bool? Completed, string? PreferredContentId,
+    string WorkId, string Resolution, bool CompletionConflict, bool PreferenceConflict, int? EditionPosition);
+internal sealed record ChapterMappingImpact(string Revision, int Releases, int CompletionRecords, int PreferenceRecords);
+internal sealed record ChapterMapping(string? ReferenceId, string? ExpectedId, string? CanonicalId, string? Revision = null);
 
 internal sealed partial class LibraryStore
 {
-    internal static void RecordChapterIdentities(SqliteConnection database, SqliteCommand command, string? workKeys = null)
+    internal static void RecordLegacyChapterIdentities(SqliteConnection database, SqliteCommand command, string? workKeys = null)
     {
         database.CreateFunction<string, string>("chapter_label_kind", ChapterKind, isDeterministic: true);
         command.CommandText = """
@@ -27,7 +31,7 @@ internal sealed partial class LibraryStore
     private static string ChapterKind(string label) => BookNumbers.IsNumber(label) ? "chapter" :
         label.Length > 0 && char.IsAsciiDigit(label[0]) ? "part" : "extra";
 
-    public CatalogPage<ChapterIdentity>? ReadChapterIdentities(Guid root, string series, Guid owner, bool published, string search, int offset, int limit)
+    public CatalogPage<ChapterIdentity>? ReadChapterIdentities(Guid root, string series, Guid owner, bool published, string search, int offset, int limit, bool currentOnly)
     {
         using var database = OpenDatabase();
         RegisterTitleSearch(database);
@@ -37,84 +41,126 @@ internal sealed partial class LibraryStore
         AddWorkKey(command, root);
         command.Parameters.AddWithValue("$owner", owner);
         command.Parameters.AddWithValue("$search", search);
+        command.Parameters.AddWithValue("$currentOnly", currentOnly);
         const string where = """
              AND ($search = '' OR title_contains(c.label, $search) OR title_contains(c.source, $search) OR c.volume = $search)
+                 AND (NOT $currentOnly OR c.resolution <> 'legacy alias')
             """;
         var scope = " WHERE c.work_key IN (" + GroupWorkKeys + ")" + where;
-        command.CommandText = "SELECT COUNT(*) FROM canonical_chapter c" + scope;
+        command.CommandText = "SELECT COUNT(*) FROM chapter_reference c" + scope;
         var total = (long)command.ExecuteScalar()!;
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
-        command.CommandText = """
+        command.CommandText = "WITH coverage AS (" + ScopedGroupCoverage(published) + "), " + ChapterStateQueries
+            + ", covered AS (SELECT * FROM coverage), volume_archives AS (" + GroupVolumeArchives + "), " + ChapterAssets
+            + ", readable AS (" + ReadableGroupFiles + SeriesVisibility(published) + """
+            )
             SELECT c.id, c.label, c.kind, NULLIF(c.source, ''), NULLIF(c.volume, ''),
-                COALESCE(target.id, c.id), COALESCE(target.label, c.label),
-                NULLIF(COALESCE(target.volume, c.volume), ''), NULLIF(COALESCE(target.source, c.source), ''),
-                CASE WHEN c.source = '' THEN (
-                    SELECT COUNT(DISTINCT release.content_id) FROM canonical_legacy_coverage release
-                    WHERE release.volume = c.volume AND release.chapter = c.label AND release.work_key IN (
-            """ + GroupWorkKeys + """
-                    ))
-                ELSE (
-                    SELECT COUNT(DISTINCT release.content_id) FROM edition_volume_manifest edition
-                    JOIN edition_volume_release release ON release.manifest_id = edition.id
-                    JOIN content_chapter coverage ON coverage.content_id = release.content_id
-                        AND coverage.volume = edition.volume AND coverage.chapter = c.label
-                    WHERE edition.work_key = c.work_key AND edition.edition = c.source AND edition.volume = c.volume)
-                END,
-                completion.completed, preference.content_id
-            FROM canonical_chapter c
-            LEFT JOIN canonical_chapter_mapping mapping ON mapping.source_id = c.id
-            LEFT JOIN canonical_chapter target ON target.id = mapping.target_id
-            LEFT JOIN chapter_completion completion ON c.source = '' AND completion.owner_id = $owner
-                AND completion.work_key = c.work_key AND completion.volume = c.volume AND completion.chapter = c.label
-            LEFT JOIN preferred_chapter_release preference ON c.source = '' AND preference.owner_id = $owner
-                AND preference.work_key = c.work_key AND preference.volume = c.volume AND preference.chapter = c.label
+                c.canonical_id, target.label, NULLIF(target.volume, ''), NULLIF(target.source, ''),
+                (SELECT COUNT(DISTINCT asset.content_id) FROM chapter_assets asset
+                    JOIN readable USING(content_id) WHERE asset.canonical_id = c.canonical_id),
+                state.completed, state.preference, c.work_id, c.resolution, state.completion_conflict, state.preference_conflict,
+                (SELECT MIN(ordinal) FROM chapter_edition_member WHERE reference_id = c.id) AS edition_position
+            FROM chapter_refs c JOIN canonical_chapter target ON target.id = c.canonical_id
+            JOIN chapter_state state ON state.canonical_id = c.canonical_id
             """ + scope + """
 
-            ORDER BY c.source <> '', c.source COLLATE NOCASE, CAST(c.volume AS REAL), c.volume,
-                c.kind = 'extra', CAST(c.label AS REAL), c.label COLLATE NOCASE, c.id LIMIT $limit OFFSET $offset;
+            ORDER BY c.source <> '', c.source COLLATE NOCASE, chapter_sort(c.volume), edition_position NULLS LAST, chapter_sort(c.label), c.id LIMIT $limit OFFSET $offset;
             """;
         var items = new List<ChapterIdentity>(limit);
         using var rows = command.ExecuteReader();
         while (rows.Read())
             items.Add(new(rows.GetString(0), rows.GetString(1), rows.GetString(2), ReadText(rows, 3), ReadText(rows, 4),
                 rows.GetString(5), rows.GetString(6), ReadText(rows, 7), ReadText(rows, 8), rows.GetInt32(9),
-                rows.IsDBNull(10) ? null : rows.GetBoolean(10), ReadText(rows, 11)));
+                rows.IsDBNull(10) ? null : rows.GetBoolean(10), ReadText(rows, 11), rows.GetString(12), rows.GetString(13),
+                rows.GetBoolean(14), rows.GetBoolean(15), ReadInt(rows, 16)));
         return new(total, items);
     }
 
-    public bool SaveChapterMapping(Guid root, string series, string reference, string expected, string? target, bool published)
+    public ChapterMappingImpact? PreviewChapterMapping(Guid root, string series, string reference, string expected, string? target,
+        Guid owner, bool published)
+    {
+        using var database = OpenDatabase();
+        using var transaction = database.BeginTransaction(deferred: true);
+        using var command = GroupCommand(database, transaction, root, series, published);
+        if (!GroupExists(command, published)) return null;
+        AddWorkKey(command, root);
+        return ReadChapterMappingImpact(command, reference, expected, target, owner, published);
+    }
+
+    private static ChapterMappingImpact? ReadChapterMappingImpact(SqliteCommand command, string reference, string expected,
+        string? target, Guid owner, bool published)
+    {
+        command.Parameters.AddWithValue("$reference", reference);
+        command.Parameters.AddWithValue("$expected", expected);
+        command.Parameters.AddWithValue("$target", (object?)target ?? DBNull.Value);
+        command.Parameters.AddWithValue("$owner", owner);
+        command.CommandText = "WITH coverage AS (" + ScopedGroupCoverage(published) + "), " + ChapterStateQueries
+            + ", covered AS (SELECT * FROM coverage), volume_archives AS (" + GroupVolumeArchives + "), " + ChapterAssets + """
+            , affected AS (
+                SELECT id, work_key, source, volume, label, canonical_id, resolution FROM chapter_refs
+                WHERE canonical_id IN ($expected, $target) OR id = $reference
+            ), member_state AS (
+                SELECT id AS ref_id, NULL AS content_id, completed, NULL AS preference, NULL AS preference_set
+                FROM affected ref JOIN chapter_completion c ON c.owner_id = $owner AND c.work_key = ref.work_key
+                    AND c.volume = ref.volume AND c.chapter = ref.label WHERE ref.source = ''
+                UNION ALL
+                SELECT ref.id, NULL, NULL, p.content_id, 1
+                FROM affected ref JOIN preferred_chapter_release p ON p.owner_id = $owner AND p.work_key = ref.work_key
+                    AND p.volume = ref.volume AND p.chapter = ref.label WHERE ref.source = ''
+                UNION ALL
+                SELECT id, NULL, state.completed, state.preferred_content_id, state.preference_set
+                FROM affected ref JOIN canonical_chapter_state state ON state.owner_id = $owner AND state.chapter_id = ref.id
+                UNION ALL
+                SELECT canonical_id, content_id, NULL, NULL, NULL FROM chapter_assets WHERE canonical_id IN ($expected, $target)
+            )
+            SELECT
+                (SELECT json_group_array(json_array(id, canonical_id, resolution) ORDER BY id) FROM affected),
+                json_group_array(json_array(ref_id, content_id, completed, preference, preference_set)
+                    ORDER BY ref_id, content_id, completed, preference, preference_set),
+                COUNT(DISTINCT content_id), COUNT(completed), COUNT(CASE WHEN preference_set = 1 THEN 1 END)
+            FROM member_state
+            HAVING EXISTS (SELECT 1 FROM affected WHERE id = $reference AND canonical_id = $expected)
+                AND ($target IS NULL OR (
+                    EXISTS (SELECT 1 FROM chapter_refs WHERE id = $target AND canonical_id = $target)
+                    AND NOT EXISTS (SELECT 1 FROM canonical_chapter_mapping WHERE target_id = $reference)
+                ));
+            """;
+        using var rows = command.ExecuteReader();
+        if (!rows.Read()) return null;
+        var revision = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(
+            $"{reference}:{expected}:{target}:{rows.GetString(0)}:{rows.GetString(1)}")));
+        return new(revision, rows.GetInt32(2), rows.GetInt32(3), rows.GetInt32(4));
+    }
+
+    public bool SaveChapterMapping(Guid root, string series, string reference, string expected, string? target,
+        string? revision, Guid owner, bool published)
     {
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, series, published);
         if (!GroupExists(command, published)) return false;
         AddWorkKey(command, root);
-        command.Parameters.AddWithValue("$reference", reference);
-        command.Parameters.AddWithValue("$expected", expected);
-        command.Parameters.AddWithValue("$target", (object?)target ?? DBNull.Value);
-        var scoped = " work_key IN (" + GroupWorkKeys + ") ";
+        var impact = ReadChapterMappingImpact(command, reference, expected, target, owner, published);
+        if (impact is null || (revision is null ? impact.CompletionRecords + impact.PreferenceRecords > 0 : revision != impact.Revision))
+            return false;
+        command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
         command.CommandText = """
-            SELECT 1 FROM canonical_chapter c LEFT JOIN canonical_chapter_mapping mapping ON c.id = mapping.source_id
-            WHERE c.id = $reference AND COALESCE(mapping.target_id, c.id) = $expected AND
-            """ + scoped + """
-            AND ($target IS NULL OR EXISTS(
-                SELECT 1 FROM canonical_chapter destination WHERE destination.id = $target AND
-            """ + scoped + """
-                AND NOT EXISTS(SELECT 1 FROM canonical_chapter_mapping WHERE source_id = $target)
-                AND NOT EXISTS(SELECT 1 FROM canonical_chapter_mapping WHERE target_id = $reference)
-            ));
-            """;
-        if (command.ExecuteScalar() is null) return false;
-        command.CommandText = target is null ? "DELETE FROM canonical_chapter_mapping WHERE source_id = $reference;" : """
+            INSERT INTO chapter_mapping_history(reference_id, previous_id, target_id, changed_at)
+            VALUES ($reference, $expected, $target, $now);
+            """ + (target is null ? """
+            DELETE FROM canonical_chapter_mapping WHERE source_id = $reference;
+            INSERT OR IGNORE INTO chapter_mapping_exclusion(reference_id) VALUES ($reference);
+            """ : """
+            DELETE FROM chapter_mapping_exclusion WHERE reference_id = $reference;
             INSERT INTO canonical_chapter_mapping(source_id, target_id, updated_at) VALUES ($reference, $target, $now)
             ON CONFLICT(source_id) DO UPDATE SET target_id = excluded.target_id, updated_at = excluded.updated_at;
-            """;
-        command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O", CultureInfo.InvariantCulture));
+            """);
         command.ExecuteNonQuery();
         transaction.Commit();
         return true;
     }
+
     public IReadOnlyList<ChapterRelease>? ReadCanonicalChapterReleases(Guid root, string series, string id, Guid owner, bool published)
     {
         using var database = OpenDatabase();
@@ -126,71 +172,45 @@ internal sealed partial class LibraryStore
         return CanonicalChapterReleases(command, id, published);
     }
 
-    private const string CanonicalReleaseCoverage = """
-        SELECT reference.canonical_id, reference.work_key, reference.volume, reference.label, coverage.content_id
-        FROM references_for_chapter reference JOIN canonical_legacy_coverage coverage
-            ON coverage.volume = reference.volume AND coverage.chapter = reference.label
-        WHERE reference.source = '' AND coverage.work_key IN (
-        """ + GroupWorkKeys + """
+    // Scope generic coverage to the requested group. An archive assigned to an edition
+    // belongs to that edition's resolved chapters, even when another edition reuses its labels.
+    private const string ChapterAssets = """
+        edition_assets AS MATERIALIZED (
+            SELECT DISTINCT member.canonical_id, asset.content_id, member.volume, member.label
+            FROM chapter_edition_member member JOIN chapter_refs ref ON ref.id = member.reference_id
+            JOIN edition_volume_release asset ON asset.manifest_id = member.manifest_id
+            WHERE EXISTS (SELECT 1 FROM coverage c WHERE c.content_id = asset.content_id
+                        AND c.volume = member.volume AND c.chapter = member.label)
+                OR EXISTS (SELECT 1 FROM volume_archives archive WHERE archive.content_id = asset.content_id
+                    AND NOT EXISTS (SELECT 1 FROM coverage c WHERE c.content_id = asset.content_id))
+        ), chapter_assets AS MATERIALIZED (
+            SELECT DISTINCT tuple.canonical_id, c.content_id FROM coverage c JOIN chapter_tuples tuple
+                ON tuple.volume = c.volume AND tuple.label = c.chapter
+            WHERE NOT EXISTS (SELECT 1 FROM edition_assets e WHERE e.content_id = c.content_id
+                AND e.volume = c.volume AND e.label = c.chapter AND e.canonical_id <> tuple.canonical_id)
+            UNION
+            SELECT canonical_id, content_id FROM edition_assets
         )
-        UNION
-        SELECT reference.canonical_id, reference.work_key, reference.volume, reference.label, release.content_id
-        FROM references_for_chapter reference JOIN edition_volume_manifest edition
-            ON edition.work_key = reference.work_key AND edition.edition = reference.source AND edition.volume = reference.volume
-        JOIN edition_volume_release release ON release.manifest_id = edition.id
-        JOIN content_chapter coverage ON coverage.content_id = release.content_id
-            AND coverage.volume = reference.volume AND coverage.chapter = reference.label
         """;
-
-    private static string? FindChapterMapping(SqliteCommand command)
-    {
-        command.CommandText = """
-            SELECT COALESCE(mapping.target_id, chapter.id) FROM canonical_chapter chapter
-            LEFT JOIN canonical_chapter_mapping mapping ON mapping.source_id = chapter.id
-            WHERE chapter.source = '' AND chapter.label = $chapter AND (chapter.volume = $volume OR
-                chapter.volume = '' AND EXISTS(SELECT 1 FROM (
-            """ + VolumeLinks + """
-                ) link WHERE link.chapter = $chapter AND link.volume = $volume))
-                AND chapter.work_key IN (
-            """ + GroupWorkKeys + """
-                ) AND (mapping.target_id IS NOT NULL OR EXISTS(
-                    SELECT 1 FROM canonical_chapter_mapping child WHERE child.target_id = chapter.id))
-            ORDER BY chapter.volume = $volume DESC, chapter.work_key = $work DESC, chapter.work_key LIMIT 1;
-            """;
-        return (string?)command.ExecuteScalar();
-    }
 
     private static IReadOnlyList<ChapterRelease> CanonicalChapterReleases(SqliteCommand command, string id, bool published)
     {
         command.Parameters.AddWithValue("$canonical", id);
-        command.CommandText = """
-            WITH requested AS (
-                SELECT COALESCE(mapping.target_id, chapter.id) AS id FROM canonical_chapter chapter
-                LEFT JOIN canonical_chapter_mapping mapping ON mapping.source_id = chapter.id
-                WHERE chapter.id = $canonical AND chapter.work_key IN (
-            """ + GroupWorkKeys + """
-                )
-            ), references_for_chapter AS (
-                SELECT chapter.*, requested.id AS canonical_id FROM canonical_chapter chapter
-                LEFT JOIN canonical_chapter_mapping mapping ON mapping.source_id = chapter.id
-                JOIN requested ON requested.id = COALESCE(mapping.target_id, chapter.id)
-                WHERE chapter.work_key IN (
-            """ + GroupWorkKeys + """
-                )
-            ), linked AS (
-            """ + CanonicalReleaseCoverage + """
-            ), readable AS (
-            """ + ReadableGroupFiles + SeriesVisibility(published) + $$"""
+        command.CommandText = "WITH coverage AS (" + ScopedGroupCoverage(published) + "), "
+            + ChapterStateQueries + ", covered AS (SELECT * FROM coverage), volume_archives AS ("
+            + GroupVolumeArchives + "), " + ChapterAssets + ", readable AS ("
+            + ReadableGroupFiles + SeriesVisibility(published) + $$"""
             )
-            SELECT file.content_id, MIN(file.relative_path), file.extension, progress.page_index, COALESCE(progress.page_count, content.archive_page_count), 0,
-                MAX(preference.content_id IS NOT NULL) AS preferred
-            FROM linked JOIN readable file USING (content_id)
+            SELECT file.content_id, MIN(file.relative_path), file.extension, progress.page_index,
+                COALESCE(progress.page_count, content.archive_page_count), 0,
+                COALESCE(state.preference = file.content_id, 0) AS preferred
+            FROM chapter_refs ref JOIN chapter_assets asset ON asset.canonical_id = ref.canonical_id
+            JOIN readable file USING (content_id)
             JOIN library_content content ON content.id = file.content_id
+            LEFT JOIN chapter_state state ON state.canonical_id = ref.canonical_id
             LEFT JOIN reading_progress progress ON progress.content_id = file.content_id AND progress.owner_id = $owner
                 AND {{ReadingActivity("progress")}}
-            LEFT JOIN preferred_chapter_release preference ON preference.owner_id = $owner AND preference.content_id = file.content_id
-                AND EXISTS(SELECT 1 FROM references_for_chapter ref WHERE ref.source = '' AND ref.work_key = preference.work_key
-                    AND ref.volume = preference.volume AND ref.label = preference.chapter)
+            WHERE ref.id = $canonical
             GROUP BY file.content_id ORDER BY preferred DESC, MIN(file.relative_path);
             """;
         return ReadReleases(command);

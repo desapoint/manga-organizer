@@ -35,6 +35,20 @@ internal readonly partial record struct BookNumbers(string? Volume, string? Chap
     public static string ChapterLabel(string value) => IsNumber(value) ? Canonical(value) :
         string.Join(' ', value.Trim().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
+    public static string SortKey(string label)
+    {
+        var end = 0;
+        while (end < label.Length && (char.IsAsciiDigit(label[end]) || label[end] == '.')) end++;
+        if (end == 0 || !IsNumber(label[..end])) return "2" + label.ToUpperInvariant();
+        var digits = Canonical(label[..end]).Split('.', 2);
+        var whole = digits[0];
+        var fraction = digits.Length == 2 ? digits[1] : "";
+        var part = label[end..].Trim().ToUpperInvariant();
+        if (part.StartsWith("PART ", StringComparison.Ordinal))
+            part = "PART " + part[5..].PadLeft(4, '0');
+        return "1" + whole.PadLeft(7, '0') + "." + fraction.PadRight(6, '0') + "." + part;
+    }
+
     public static string[]? ExpandChapters(string[]? values)
     {
         const int limit = 500;

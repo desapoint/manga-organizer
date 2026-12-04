@@ -7,11 +7,16 @@ internal sealed record ServerIdentity(Guid InstanceId, Guid OwnerId, string Pass
 
 internal static class ServerStore
 {
-    public static SqliteConnection CreateConnection(string dataDirectory) => new(new SqliteConnectionStringBuilder
+    public static SqliteConnection CreateConnection(string dataDirectory)
     {
-        DataSource = Path.Combine(dataDirectory, "organizer.sqlite"),
-        Pooling = false,
-    }.ToString());
+        var database = new SqliteConnection(new SqliteConnectionStringBuilder
+        {
+            DataSource = Path.Combine(dataDirectory, "organizer.sqlite"),
+            Pooling = false,
+        }.ToString());
+        database.CreateFunction<string, string>("chapter_sort", BookNumbers.SortKey, isDeterministic: true);
+        return database;
+    }
 
     public static bool IsValidPassword([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? password) =>
         password is { Length: >= 12 and <= 256 } && !string.IsNullOrWhiteSpace(password);

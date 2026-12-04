@@ -42,7 +42,23 @@ def verified_snapshot(data, source_schema, target_schema):
     return backup
 
 
+def drop_work_crosswalk_schema(database):
+    database.executescript("""
+        DROP VIEW chapter_edition_member;
+        DROP VIEW chapter_reference;
+        DROP TABLE canonical_chapter_state;
+        DROP TABLE chapter_mapping_history;
+        DROP TABLE chapter_mapping_exclusion;
+        DROP TABLE chapter_automatic_mapping;
+        DROP TABLE catalog_work_redirect;
+        DROP TABLE catalog_work_alias;
+        DROP TABLE catalog_work;
+        ALTER TABLE edition_volume_manifest DROP COLUMN absolute_numbering;
+        """)
+
+
 def drop_admission_and_chapter_schema(database):
+    drop_work_crosswalk_schema(database)
     database.executescript("""
         DROP TABLE intake_review_queue;
         ALTER TABLE library_folder DROP COLUMN allow_deletion;
@@ -163,6 +179,66 @@ def verify_canonical_upgrade(app, fresh, data, target_version):
             raise AssertionError("AniList ID uniqueness was not enforced")
 
 
+def verify_work_crosswalk_upgrade(app, fresh, data, target_version, previous_app):
+    data.mkdir()
+    if previous_app:
+        run_migrations(previous_app, data)
+    with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+        if previous_app is None:
+            with closing(sqlite3.connect(fresh / "organizer.sqlite")) as source:
+                source.backup(database)
+            drop_work_crosswalk_schema(database)
+            database.execute("DELETE FROM schema_migration WHERE version = 55")
+        assert database.execute("SELECT MAX(version) FROM schema_migration").fetchone() == (54,)
+        database.executescript("""
+            INSERT INTO series_metadata(id, series_key, title, kind, updated_at)
+                VALUES ('work', 'group', 'Migration fixture', 'manga', '2026-01-01');
+            INSERT INTO series_identity_alias VALUES ('previous-work', 'work');
+            INSERT INTO library_content (id, sha256) VALUES ('release', zeroblob(32));
+            INSERT INTO canonical_chapter(id, work_key, source, volume, label, kind) VALUES
+                ('reference-a', 'previous-work', '', '', '7', 'chapter'),
+                ('reference-b', 'work', '', '', '7', 'chapter'),
+                ('reference-c', 'work', 'Volume-reset edition', '1', '7', 'chapter'),
+                ('reference-d', 'work', 'Other edition', '2', '7', 'chapter');
+            INSERT INTO canonical_chapter_mapping VALUES ('reference-c', 'reference-b', '2026-01-01');
+            INSERT INTO chapter_completion VALUES ('owner', 'previous-work', '', '7', 1), ('owner', 'work', '', '7', 0);
+            INSERT INTO preferred_chapter_release VALUES ('owner', 'previous-work', '', '7', 'release');
+            INSERT INTO edition_volume_manifest VALUES
+                ('volume-1', 'work', 'Volume-reset edition', '1', '["7", "Extra: Afterword"]'),
+                ('volume-2', 'work', 'Other edition', '2', '["7", "7.05", "7.1 Part 2", "12"]');
+            INSERT INTO edition_volume_release VALUES ('volume-2', 'release');
+            INSERT INTO reading_progress(owner_id, content_id, page_index, page_count, revision, updated_at, scroll_offset)
+                VALUES ('owner', 'release', 6, 21, 14, '2026-01-01', 0.4);
+            """)
+
+    run_migrations(app, data)
+    backup = verified_snapshot(data, 54, target_version)
+    with closing(sqlite3.connect(backup / "organizer.sqlite")) as snapshot:
+        assert snapshot.execute("SELECT COUNT(*) FROM canonical_chapter").fetchone() == (4,)
+        assert snapshot.execute("SELECT MAX(version) FROM schema_migration").fetchone() == (54,)
+    if previous_app:
+        restored = data.parent / "work-crosswalk-restored"
+        restored.mkdir()
+        copyfile(backup / "organizer.sqlite", restored / "organizer.sqlite")
+        run_migrations(previous_app, restored)
+    with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+        assert database.execute("PRAGMA foreign_key_check").fetchall() == []
+        work_ids = database.execute("SELECT DISTINCT work_id FROM catalog_work_alias WHERE work_key IN ('previous-work', 'work')").fetchall()
+        assert len(work_ids) == 1
+        mapped = database.execute("SELECT id, canonical_id FROM chapter_reference WHERE id LIKE 'reference-%' ORDER BY id").fetchall()
+        assert mapped == [('reference-a', 'reference-b'), ('reference-b', 'reference-b'),
+                          ('reference-c', 'reference-b'), ('reference-d', 'reference-d')], mapped
+        assert database.execute("SELECT label, ordinal FROM chapter_edition_member WHERE manifest_id = 'volume-2' ORDER BY ordinal").fetchall() == [
+            ('7', 0), ('7.05', 1), ('7.1 Part 2', 2), ('12', 3)
+        ]
+        assert database.execute("SELECT work_key, completed FROM chapter_completion ORDER BY work_key").fetchall() == [('previous-work', 1), ('work', 0)]
+        assert database.execute("SELECT content_id FROM preferred_chapter_release").fetchall() == [('release',)]
+        assert database.execute("SELECT content_id, page_index, page_count, revision, scroll_offset FROM reading_progress").fetchall() == [('release', 6, 21, 14, 0.4)]
+    run_migrations(app, data)
+    with closing(sqlite3.connect(data / "organizer.sqlite")) as database:
+        assert database.execute("SELECT id, canonical_id FROM chapter_reference WHERE id LIKE 'reference-%' ORDER BY id").fetchall() == mapped
+
+
 def verify(app, fixture, previous_app=None):
     fresh = fixture / "fresh"
     run_migrations(app, fresh)
@@ -172,6 +248,7 @@ def verify(app, fixture, previous_app=None):
     assert entries(fresh) == installed
     assert not (fresh / "upgrade-backups").exists()
     verify_canonical_upgrade(app, fresh, fixture / "pre-canonical", len(installed))
+    verify_work_crosswalk_upgrade(app, fresh, fixture / "work-crosswalk", len(installed), previous_app)
 
     # Exercise the exact schema from the previous managed-file preview with an AniList assignment.
     keys = fresh / "keys"

@@ -70,32 +70,17 @@ internal sealed partial class LibraryStore
         """;
         if (command.ExecuteNonQuery() != volumes.Count) return false;
 
-        command.CommandText = "WITH covered AS (" + ScopedGroupCoverage(true) + "), verified AS (" + VerifiedChapterLabels + $$"""
-        ), linked AS (
+        var targets = "WITH covered AS (" + ScopedGroupCoverage(true) + "), verified AS (" + VerifiedChapterLabels + """
+            )
             SELECT volume, chapter FROM covered WHERE volume IN (SELECT value FROM json_each($volumes))
             UNION SELECT volume, chapter FROM verified WHERE volume IN (SELECT value FROM json_each($volumes))
-        ), refs AS (
-            SELECT ref.*, COALESCE(mapping.target_id, ref.id) AS canonical_id
-            FROM canonical_chapter ref LEFT JOIN canonical_chapter_mapping mapping ON mapping.source_id = ref.id
-            WHERE ref.source = '' AND ref.work_key IN ({{GroupWorkKeys}})
-        ), affected AS (
-            SELECT $work AS work_key, volume, chapter FROM linked
-            UNION
-            SELECT ref.work_key, ref.volume, ref.label
-            FROM refs ref
-            WHERE ref.canonical_id IN (
-                SELECT anchor.canonical_id FROM refs anchor JOIN linked ON anchor.label = linked.chapter
-                WHERE anchor.volume = linked.volume OR anchor.volume = '' AND EXISTS(
-                    SELECT 1 FROM ({{VolumeLinks}}) link WHERE link.volume = linked.volume AND link.chapter = linked.chapter
-                )
-            )
-        )
-        INSERT INTO chapter_completion(owner_id, work_key, volume, chapter, completed)
-        SELECT $owner, work_key, volume, chapter, $completed FROM affected WHERE true
-        ON CONFLICT(owner_id, work_key, volume, chapter) DO UPDATE SET completed = excluded.completed;
-        """;
-        command.ExecuteNonQuery();
-        RecordChapterIdentities(database, command, GroupWorkKeys);
+            """;
+        EnsureChapterReferences(database, command, targets);
+        SaveCanonicalChapterCompletions(command, """
+            SELECT DISTINCT canonical_id FROM chapter_tuples JOIN (
+            """ + targets + """
+            ) target ON chapter_tuples.volume = target.volume AND chapter_tuples.label = target.chapter
+            """);
         transaction.Commit();
         return true;
     }

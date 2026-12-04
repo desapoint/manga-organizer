@@ -133,29 +133,30 @@ internal sealed partial class LibraryStore
         AddWorkKey(command, root);
         var metadata = ReadMetadata(command);
         command.Parameters.AddWithValue("$owner", owner);
-        command.CommandText = "WITH covered AS MATERIALIZED (" + ScopedGroupCoverage(published) + $$"""
-            ), archives AS ({{GroupVolumeArchives}}),
-            reviewed AS (
-                SELECT r.content_id, m.volume, m.chapters
-                FROM edition_volume_release r JOIN edition_volume_manifest m ON m.id = r.manifest_id
-                JOIN archives a ON a.content_id = r.content_id AND a.volume = m.volume
-                WHERE m.work_key IN ({{GroupWorkKeys}})
-                    AND NOT EXISTS (SELECT 1 FROM covered c WHERE c.content_id = r.content_id)
-                GROUP BY r.content_id, m.volume HAVING COUNT(DISTINCT m.chapters) = 1
-            ), chapters AS (
+        command.CommandText = "WITH coverage AS MATERIALIZED (" + ScopedGroupCoverage(published) + "), "
+            + ChapterStateQueries + ", covered AS (SELECT * FROM coverage), archives AS (" + GroupVolumeArchives
+            + "), volume_archives AS (SELECT DISTINCT content_id FROM archives), " + ChapterAssets + $$"""
+            , chapters AS (
                 SELECT content_id, volume, chapter FROM covered
-                UNION SELECT r.content_id, r.volume, label.value FROM reviewed r, json_each(r.chapters) label
+                UNION
+                SELECT content_id, volume, label FROM edition_assets
+            ), logical_numbers AS MATERIALIZED (
+                SELECT DISTINCT asset.content_id, anchor.id, anchor.label AS chapter
+                FROM chapter_assets asset JOIN canonical_chapter anchor ON anchor.id = asset.canonical_id
+                WHERE anchor.kind = 'chapter' AND (anchor.source = '' OR EXISTS (
+                    SELECT 1 FROM chapter_edition_member member
+                    WHERE member.reference_id = anchor.id AND member.absolute_numbering))
             ), known_volumes AS (
                 SELECT content_id, volume FROM archives
                 UNION SELECT content_id, volume FROM chapters WHERE volume <> ''
             )
             SELECT f.content_id, f.id, f.series_key,
                 (SELECT json_group_array(volume) FROM known_volumes v WHERE v.content_id = f.content_id),
-                (SELECT json_group_array(chapter) FROM chapters c WHERE c.content_id = f.content_id),
+                (SELECT json_group_array(chapter ORDER BY chapter_sort(chapter)) FROM chapters c WHERE c.content_id = f.content_id),
                 EXISTS(SELECT 1 FROM archives a WHERE a.content_id = f.content_id),
-                EXISTS(SELECT 1 FROM preferred_chapter_release p JOIN chapters c ON c.volume = p.volume AND c.chapter = p.chapter
-                    WHERE p.owner_id = $owner AND p.content_id = f.content_id AND c.content_id = f.content_id
-                        AND p.work_key IN ({{GroupWorkKeys}}))
+                EXISTS(SELECT 1 FROM chapter_state state JOIN chapter_assets asset USING(canonical_id)
+                    WHERE state.preference = f.content_id AND asset.content_id = f.content_id),
+                (SELECT json_group_array(chapter ORDER BY chapter_sort(chapter)) FROM logical_numbers n WHERE n.content_id = f.content_id)
             FROM library_file f JOIN library_root r ON r.id = f.root_id
             WHERE f.root_id = $root AND {{GroupSeriesKeys}} AND r.state <> 'unavailable'
                 AND f.content_id IS NOT NULL AND f.extension IN ('cbz', 'zip', 'cbr', 'rar'){{SeriesVisibility(published)}}
@@ -172,8 +173,8 @@ internal sealed partial class LibraryStore
                 var volumeArchive = rows.GetBoolean(5) || chapters.Length > 1;
                 var release = new ReaderContinuation(rows.GetString(0), rows.GetString(1), root, rows.GetString(2),
                     volumes is [var volume] ? volume : null, !volumeArchive && chapters is [var chapter] ? chapter : null, volumeArchive);
-                var numbers = chapters.Select(CoverOrder.Parse).Where(number => number.HasValue).Order().ToArray();
-                // Repeated chapter numbering across volumes cannot establish an absolute range.
+                var logical = JsonSerializer.Deserialize<string[]>(rows.GetString(7))!;
+                var numbers = logical.Select(CoverOrder.Parse).Where(number => number.HasValue).ToArray();
                 if (numbers.Length != numbers.Distinct().Count()) numbers = [];
                 var volumeNumbers = volumes.Select(CoverOrder.Parse).OfType<decimal>().Order().ToArray();
                 ranges.Add(new(release, volumeNumbers.Select(number => (decimal?)number).FirstOrDefault(),

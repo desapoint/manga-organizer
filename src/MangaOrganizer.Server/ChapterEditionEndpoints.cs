@@ -21,25 +21,51 @@ internal static class ChapterEditionEndpoints
     public static void MapChapterEditions(this RouteGroupBuilder library)
     {
         var series = library.MapGroup("/{root:guid}/series/{seriesKey}");
-        series.MapGet("/chapter-model", (Guid root, string seriesKey, bool? published, string? search, int? offset, int? limit,
+        series.MapGet("/chapter-model", (Guid root, string seriesKey, bool? published, string? search, int? offset, int? limit, bool? currentOnly,
             LibraryStore store, HttpContext context) =>
         {
             if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
             if (!LibraryEndpoints.IsSeriesKey(seriesKey) || search is { Length: > 80 } || !LibraryEndpoints.IsValidPage(offset, limit))
                 return Results.BadRequest();
             return store.ReadChapterIdentities(root, seriesKey.ToLowerInvariant(), owner, published == true,
-                search?.Trim() ?? "", offset ?? 0, limit ?? 50) is { } page ? Results.Ok(page) : Results.NotFound();
+                search?.Trim() ?? "", offset ?? 0, limit ?? 50, currentOnly == true) is { } page ? Results.Ok(page) : Results.NotFound();
         });
+        series.MapPost("/chapter-model/preview", async (Guid root, string seriesKey, bool? published, ChapterMapping change, LibraryStore store,
+            HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !IsMapping(seriesKey, change)) return Results.BadRequest();
+            return store.PreviewChapterMapping(root, seriesKey.ToLowerInvariant(), change.ReferenceId!.ToLowerInvariant(),
+                change.ExpectedId!.ToLowerInvariant(), change.CanonicalId?.ToLowerInvariant(), owner, published == true)
+                is { } impact ? Results.Ok(impact) : MappingConflict();
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
         series.MapPut("/chapter-model", async (Guid root, string seriesKey, bool? published, ChapterMapping change, LibraryStore store,
             HttpContext context, IAntiforgery antiforgery) =>
         {
-            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) ||
-                !IsId(change.ReferenceId) || !IsId(change.ExpectedId) || change.CanonicalId is { } id &&
-                (!IsId(id) || id.Equals(change.ReferenceId, StringComparison.OrdinalIgnoreCase)))
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !IsMapping(seriesKey, change) || change.Revision is { Length: not 64 })
                 return Results.BadRequest();
             return store.SaveChapterMapping(root, seriesKey.ToLowerInvariant(), change.ReferenceId!.ToLowerInvariant(),
-                change.ExpectedId!.ToLowerInvariant(), change.CanonicalId?.ToLowerInvariant(), published == true)
-                ? Results.NoContent() : Results.Conflict(new { message = "The chapter or mapping changed. Reopen the picker and choose an available chapter." });
+                change.ExpectedId!.ToLowerInvariant(), change.CanonicalId?.ToLowerInvariant(), change.Revision, owner, published == true)
+                ? Results.NoContent() : MappingConflict();
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
+        series.MapPut("/chapter-model/{chapterId}/progress", async (Guid root, string seriesKey, string chapterId, bool? published,
+            ChapterCompletion change, LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) || !IsId(chapterId))
+                return Results.BadRequest();
+            return store.SaveCanonicalChapterCompletion(root, seriesKey.ToLowerInvariant(), chapterId.ToLowerInvariant(), owner,
+                change.Completed, published == true) ? Results.NoContent() : Results.NotFound();
+        }).WithMetadata(new RequestSizeLimitAttribute(4096));
+        series.MapPut("/chapter-model/{chapterId}/preference", async (Guid root, string seriesKey, string chapterId, bool? published,
+            ChapterPreference change, LibraryStore store, HttpContext context, IAntiforgery antiforgery) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context) || !LibraryEndpoints.IsSeriesKey(seriesKey) || !IsId(chapterId)
+                || change.ContentId is not null && !IsId(change.ContentId)) return Results.BadRequest();
+            return store.SaveCanonicalChapterPreference(root, seriesKey.ToLowerInvariant(), chapterId.ToLowerInvariant(), owner,
+                change.ContentId?.ToLowerInvariant(), published == true) ? Results.NoContent() : Results.NotFound();
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
         series.MapGet("/chapter-model/{chapterId}/releases", (Guid root, string seriesKey, string chapterId, bool? published,
             LibraryStore store, HttpContext context) =>
@@ -197,11 +223,18 @@ internal static class ChapterEditionEndpoints
                 return Results.BadRequest(new { message = "Enter a verified volume and up to 500 chapter labels, such as 1-5, 5.5 or Extra: Afterword." });
 
             return store.SaveEditionManifest(root, seriesKey.ToLowerInvariant(), edition, BookNumbers.Canonical(change.Volume),
-                chapters,
+                chapters, change.AbsoluteNumbering,
                 ids.Select(id => id.ToLowerInvariant()).Distinct().ToArray(), change.FullVolumeContentId?.ToLowerInvariant(), published == true)
                 ? Results.NoContent() : Results.Conflict(new { message = "Check the indexed releases. A full-volume assignment requires an unresolved volume file." });
         }).WithMetadata(new RequestSizeLimitAttribute(40 * 1024));
     }
+
+    private static bool IsMapping(string series, ChapterMapping change) => LibraryEndpoints.IsSeriesKey(series)
+        && IsId(change.ReferenceId) && IsId(change.ExpectedId) && (change.CanonicalId is null ||
+            IsId(change.CanonicalId) && !change.CanonicalId.Equals(change.ReferenceId, StringComparison.OrdinalIgnoreCase));
+
+    private static IResult MappingConflict() =>
+        Results.Conflict(new { message = "The chapter mapping or its reading state changed. Review the affected records again." });
 
     private static string? TrimOptional(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 

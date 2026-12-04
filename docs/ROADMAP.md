@@ -42,10 +42,10 @@ Track the responsive series layout, More info dialog, library coverage and chapt
 
 ## Expanded catalog, duplicate and reader work
 
-1. Design stable chapter identity and release records now. Ship and qualify the verified pre-upgrade backup gate before applying the additive chapter and release migrations. [Upgrade recovery](UPGRADE-RECOVERY.md) · [Identity and migration](RELEASE-IDENTITY.md)
+1. Stable work and chapter identity, ordered edition membership and the legacy crosswalk use the existing verified backup gate. Continue Windows, Docker and device qualification under MO-001 and MO-002. [Upgrade recovery](UPGRADE-RECOVERY.md) · [Identity and migration](RELEASE-IDENTITY.md)
 2. Persist release provenance and manual overrides. Add bulk correction, a library-wide duplicate queue, persistent alternatives and full coverage previews. [Duplicate review](DUPLICATE-AND-TRASH.md#findings-and-persistent-alternatives)
 3. Qualify managed-trash admission and restore before enabling configurable expiration and confirmed manual purge on supported storage. [Trash lifecycle](DUPLICATE-AND-TRASH.md#trash-records-and-lifecycle)
-4. Add deterministic release preferences, verified chapter boundaries, cross-release page matching and the in-reader selector. [Selection and continuity](READING-CONTINUITY.md)
+4. Extend the existing file picker, continuation and finish tile with deterministic preferences, verified chapter boundaries and cross-release page matching. [Selection and continuity](READING-CONTINUITY.md)
 
 The backlog defines dependencies, PR boundaries, tests and existing implementation per task. Gather hosted and real-platform evidence as each slice lands. [Implementation backlog](EXPANDED-BACKLOG.md) · [Qualification requirements](EXPANDED-ACCEPTANCE.md)
 
@@ -56,7 +56,7 @@ The backlog defines dependencies, PR boundaries, tests and existing implementati
 - [x] Add a **Viewer mode** dropdown with **Paged**, **Vertical scroll**, and **Horizontal scroll**. Paged mode offers single pages and two-page spreads. Vertical scroll stitches consecutive pages into one strip that can be scrolled up or down. Horizontal scroll stitches pages side by side in the selected reading direction. Both scrolling modes load nearby images as needed and resume at the saved reading position.
 - [x] Add a configurable initial reading width for vertical scroll. The strip starts at 60% of the available reader width and can be adjusted to show more of a tall page at once.
 
-The Tools follow-up starts with playable volume actions and filtered file navigation, followed by the Duplicates and Versions modules, intake eligibility and per-folder target routing, and guarded maintenance actions. The confirmed Library admission and reset rules are documented separately. [Tools and intake](TOOLS-AND-INTAKE.md)
+Tools includes volume navigation, Duplicates, Versions, intake routing, and guarded maintenance. Import grouping and splitting can queue against reviewed files during a scan. The update review shows the release changelog before installation. The confirmed Library admission and reset rules are documented separately. [Tools and intake](TOOLS-AND-INTAKE.md)
 
 ## Planned server operations
 

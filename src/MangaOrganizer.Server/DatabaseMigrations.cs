@@ -47,7 +47,7 @@ internal static class DatabaseMigrations
         new("0033-alternatives-and-trash"),
         new("0034-library-additions", (_, command, _) => LibraryStore.InitializeLibraryAdditions(command)),
         new("0035-intake-naming"),
-        new("0036-canonical-chapters", (database, command, _) => LibraryStore.RecordChapterIdentities(database, command)),
+        new("0036-canonical-chapters", (database, command, _) => LibraryStore.RecordLegacyChapterIdentities(database, command)),
         new("0037-archive-page-count"),
         new("0038-intake-indexed-date"),
         new("0039-library-cover-columns"),
@@ -66,6 +66,7 @@ internal static class DatabaseMigrations
         new("0052-reader-finish-tile"),
         new("0053-update-channel"),
         new("0054-intake-review-queue"),
+        new("0055-work-chapter-crosswalk", (database, command, _) => LibraryStore.RecordChapterIdentities(database, command)),
     ];
 
     public static int Apply(string dataDirectory)

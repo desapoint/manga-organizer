@@ -66,7 +66,7 @@ export type Details = {
   volumeCoverage: Record<string, { chapterCount: number; pageCount?: number; owned: boolean; completed: boolean }>;
   chapters: { volume: string | null; chapter: string; contentId: string | null; readableFiles: number; completed: boolean;
     preferredContentId?: string; missing?: boolean; title?: string; mapped?: boolean; pageCount?: number; pagesRead?: number;
-    fromVolumeArchive?: boolean; volumeLinked?: boolean }[];
+    fromVolumeArchive?: boolean; volumeLinked?: boolean; chapterId?: string }[];
   reading: { contentId: string; relativePath: string; pageIndex: number | null; pageCount: number | null; hasFinishedFile: boolean;
     fileId?: string; seriesKey?: string; atEnding?: boolean } | null;
 };
@@ -701,7 +701,7 @@ export function SeriesInfo({ onChange, suggestion, actions, reviewFiles, lookupT
         onSignedOut={context.onSignedOut} onSaved={onChange} />
       {actions}
       <ChapterMappingEditor rootId={context.rootId} seriesKey={context.seriesKey}
-        version={context.version} onSignedOut={context.onSignedOut} />
+        version={context.version} onSignedOut={context.onSignedOut} onChange={onChange} />
     </div>
   </section>;
 }
