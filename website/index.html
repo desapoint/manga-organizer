@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Host your manga library with Yomifold Server and read with Yomifold for Android or the Yomi Server extension for Mihon.">
+  <meta name="theme-color" content="#101827">
+  <title>Yomifold — Read your own library</title>
+  <link rel="icon" type="image/svg+xml" href="yomifold.svg">
+  <link rel="stylesheet" href="style.css">
+  <script src="extension.js" defer></script>
+</head>
+<body>
+  <header class="wrap masthead">
+    <a class="wordmark" href="./">
+      <img src="yomifold.svg" width="36" height="36" alt="">
+      Yomifold
+    </a>
+    <nav aria-label="Main">
+      <a href="#downloads">Downloads</a>
+      <a href="#mihon">Mihon extension</a>
+    </nav>
+  </header>
+  <main class="wrap">
+    <section class="hero">
+      <div>
+        <h1>Read your own library.</h1>
+        <p>Organize manga, comics, and webtoons on your own server. Read in your browser, in Yomifold for Android, or in Mihon.</p>
+        <div class="actions">
+          <a class="button primary" href="https://github.com/desapoint/yomifold-server/releases">Download server</a>
+          <a class="button" href="https://github.com/desapoint/yomifold-android/releases">Download Android app</a>
+        </div>
+      </div>
+      <img class="hero-mark" src="yomifold.svg" width="224" height="224" alt="">
+    </section>
+    <section class="grid" id="downloads" aria-label="Downloads">
+      <article class="card">
+        <h2>Yomifold Server</h2>
+        <p>Host your library on Windows, Linux, Docker, or Unraid. Import and organize your files and read from the built-in web reader.</p>
+        <a href="https://github.com/desapoint/yomifold-server/blob/main/docs/INSTALL.md">Server installation guide</a>
+      </article>
+      <article class="card">
+        <h2>Yomifold for Android</h2>
+        <p>Connect to your server from the app’s Yomi Server settings. Browse your library, open chapters or volumes, and keep your reading progress on the device.</p>
+        <a href="https://github.com/desapoint/yomifold-android">Android project</a>
+      </article>
+    </section>
+    <section class="card mihon" id="mihon">
+      <div>
+        <h2>Yomi Server for Mihon</h2>
+        <p>Add the Yomifold extension repository to stock Mihon, then install the Yomi Server extension from the app’s Extensions tab.</p>
+        <ol>
+          <li>In Yomifold Server, create a token under <strong>Settings → Mihon reading access</strong>.</li>
+          <li>In Mihon, open the Yomi Server source settings and enter your server address and token.</li>
+        </ol>
+        <a href="https://github.com/desapoint/yomifold-server/tree/main/extensions/mihon">Extension setup guide</a>
+      </div>
+      <div class="install">
+        <p id="extension-status" role="status">Checking extension availability…</p>
+        <div id="extension-downloads" hidden>
+          <div class="actions">
+            <a class="button primary" id="add-mihon">Add repository to Mihon</a>
+            <a class="button" id="download-apk">Download APK</a>
+          </div>
+          <label for="repository-url">Extension repository URL</label>
+          <div class="copy">
+            <input id="repository-url" type="url" readonly>
+            <button id="copy-url" class="button" type="button">Copy URL</button>
+          </div>
+          <p class="help" id="copy-status" role="status">You can paste this URL in Mihon’s Extension Stores settings.</p>
+        </div>
+        <noscript><a href="extension-store.json">Open the extension repository URL</a></noscript>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap"><a href="https://github.com/desapoint/yomifold-server">Yomifold on GitHub</a></footer>
+</body>
+</html>
