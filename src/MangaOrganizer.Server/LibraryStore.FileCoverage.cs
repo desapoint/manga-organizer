@@ -7,7 +7,11 @@ namespace MangaOrganizer.Server;
 
 internal sealed record FileCoverageSuggestion(string? Volume, string[] Chapters);
 internal sealed record FileCoverageState(string? Volume, string[] Chapters, bool MultipleVolumes, string Revision,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FileCoverageSuggestion? Suggestion = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] FileCoverageSuggestion? Suggestion = null)
+{
+    [JsonIgnore]
+    public bool WholeVolume { get; init; }
+}
 internal sealed record FileCoverageEdit(string FileId, string ContentId, string SeriesKey, string Revision,
     string Volume, SeriesChapter[] Chapters);
 
@@ -34,18 +38,19 @@ internal sealed partial class LibraryStore
         {
             volumeHint, chapterHint, oneShot, inferredVolume, assigned, manualVolume, inferredChapters,
         })));
+        var wholeVolume = manualVolume is not null || inferredVolume is not null || volumeHint is not null && chapterHint is null;
         if (assigned.Length > 0)
         {
             var volumes = assigned.Select(pair => pair[0]).Distinct(StringComparer.Ordinal).ToArray();
             var volume = volumes is [var single] && single.Length > 0 ? single : null;
             return new(volume, assigned.Select(pair => volumes.Length > 1 && pair[0].Length > 0 ? pair[0] + ":" + pair[1] : pair[1]).ToArray(),
-                volumes.Length > 1, revision);
+                volumes.Length > 1, revision) { WholeVolume = wholeVolume };
         }
-        if (manualVolume is not null) return new(manualVolume, [], false, revision);
+        if (manualVolume is not null) return new(manualVolume, [], false, revision) { WholeVolume = true };
         if (inferredChapters is not null)
-            return new(inferredVolume, JsonSerializer.Deserialize<string[]>(inferredChapters) ?? [], false, revision);
+            return new(inferredVolume, JsonSerializer.Deserialize<string[]>(inferredChapters) ?? [], false, revision) { WholeVolume = wholeVolume };
         var chapter = chapterHint ?? (oneShot ? "1" : null);
-        return new(volumeHint, chapter is null ? [] : [chapter], false, revision);
+        return new(volumeHint, chapter is null ? [] : [chapter], false, revision) { WholeVolume = wholeVolume };
     }
 
     private static FileCoverageSuggestion? SuggestFileCoverage(string path, FileCoverageState current,

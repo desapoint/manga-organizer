@@ -79,6 +79,7 @@ internal static class DatabaseMigrations
         new("0065-provider-cover-source-digest"),
         new("0066-provider-metadata-cache"),
         new("0067-series-staff-credits"),
+        new("0068-import-revision"),
     ];
 
     public static int Apply(string dataDirectory)

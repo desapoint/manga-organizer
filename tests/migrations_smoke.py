@@ -43,6 +43,8 @@ def verified_snapshot(data, source_schema, target_schema):
 
 
 def drop_work_crosswalk_schema(database):
+    database.execute("ALTER TABLE library_folder DROP COLUMN import_revision")
+    database.execute("ALTER TABLE library_file DROP COLUMN refresh_import_evidence")
     drop_reading_summary_schema(database)
     database.execute("ALTER TABLE series_cover_preference DROP COLUMN source_sha256")
     database.execute("DROP TABLE provider_metadata_cache")

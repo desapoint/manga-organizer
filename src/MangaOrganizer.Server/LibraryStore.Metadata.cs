@@ -348,12 +348,12 @@ internal sealed partial class LibraryStore
 
     public SeriesMetadata? SaveMetadata(Guid root, string seriesKey, SeriesMetadata metadata, bool published, bool useProviderTags, bool linkOnly,
         bool removeAniListLink, int? expectedAniListId, SeriesFileReview[]? reviewFiles, PreparedSeriesCover? cover,
-        SeriesMetadata? providerReference)
+        SeriesMetadata? providerReference, long? importRevision = null)
     {
         using var database = cover is null ? OpenDatabase() : OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, seriesKey, published);
-        if (!GroupExists(command, published) || GroupHasActiveIntakeTransfer(command)) return null;
+        if (!MatchesImportRevision(command, importRevision) || !GroupExists(command, published) || GroupHasActiveIntakeTransfer(command)) return null;
         if (!published && !BindReviewedFiles(command, reviewFiles)) return null;
 
         if (removeAniListLink && ReadMetadata(command)?.ProviderId != expectedAniListId) return null;
@@ -363,8 +363,9 @@ internal sealed partial class LibraryStore
             return null;
 
         var saved = WriteMetadata(command, metadata, attachFiles: !published, useProviderTags: useProviderTags, linkOnly: linkOnly,
-            removeAniListLink: removeAniListLink, scoped: !published && reviewFiles is not null, providerReference: providerReference);
-        if (!WriteReviewedCover(command, root, cover, picture, saved)) return null;
+            removeAniListLink: removeAniListLink, scoped: !published && reviewFiles is not null, providerReference: providerReference,
+            editLinkedProvider: !published && importRevision is not null && !linkOnly);
+        if (!WriteReviewedCover(command, root, cover, picture, saved, providerReference is not null)) return null;
         AddWorkKey(command, root);
         RecordChapterIdentities(database, command, GroupWorkKeys);
         transaction.Commit();
@@ -413,13 +414,13 @@ internal sealed partial class LibraryStore
 
     private static SeriesMetadata WriteMetadata(SqliteCommand command, SeriesMetadata metadata, bool attachFiles = true, bool useProviderTags = false,
         bool linkOnly = false, bool removeAniListLink = false, bool scoped = false, SeriesMetadata? providerReference = null,
-        DateTimeOffset? providerObservedAt = null)
+        DateTimeOffset? providerObservedAt = null, bool editLinkedProvider = false)
     {
         command.CommandText = "SELECT " + MetadataIdForGroup;
         var previousId = command.ExecuteScalar() as string;
         var existing = ReadMetadata(command);
         var existingProviderId = metadata.ProviderId is { } provider ? FindProviderSeriesId(command, provider) : null;
-        if (existingProviderId is { } linkedId && (linkOnly || linkedId != previousId))
+        if (existingProviderId is { } linkedId && (linkOnly || linkedId != previousId && !editLinkedProvider))
         {
             command.Parameters.AddWithValue("$id", linkedId);
             var linked = ReadMetadataById(command, "$id")!;
@@ -427,6 +428,11 @@ internal sealed partial class LibraryStore
             return linked;
         }
 
+        if (editLinkedProvider && existingProviderId is { } target && target != previousId)
+        {
+            command.Parameters.AddWithValue("$linkedMetadata", target);
+            existing = ReadMetadataById(command, "$linkedMetadata");
+        }
         if (!removeAniListLink && metadata.ProviderId is null && existing is not null)
         {
             metadata = metadata with { ProviderId = existing.ProviderId, ProviderDetails = metadata.ProviderDetails ?? existing.ProviderDetails };
@@ -448,7 +454,7 @@ internal sealed partial class LibraryStore
             providerReference ?? (linkOnly ? metadata : null), providerObservedAt ?? (providerReference is not null ? now : null)) };
         if (metadata.SavedStaff is null && metadata.ProviderId is not null && (providerReference is not null || linkOnly))
             metadata = metadata with { SavedStaff = metadata.Staff };
-        var id = previousId ?? Guid.NewGuid().ToString("N");
+        var id = editLinkedProvider && existingProviderId is not null ? existingProviderId : previousId ?? Guid.NewGuid().ToString("N");
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$title", metadata.Title);
         command.Parameters.AddWithValue("$kind", metadata.Kind);
