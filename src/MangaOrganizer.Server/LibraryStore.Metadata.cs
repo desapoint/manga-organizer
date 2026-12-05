@@ -348,12 +348,12 @@ internal sealed partial class LibraryStore
 
     public SeriesMetadata? SaveMetadata(Guid root, string seriesKey, SeriesMetadata metadata, bool published, bool useProviderTags, bool linkOnly,
         bool removeAniListLink, int? expectedAniListId, SeriesFileReview[]? reviewFiles, PreparedSeriesCover? cover,
-        SeriesMetadata? providerReference, long? importRevision = null)
+        SeriesMetadata? providerReference, long? importRevision = null, string? draftRevision = null, DateTimeOffset? providerObservedAt = null)
     {
-        using var database = cover is null ? OpenDatabase() : OpenCoverDatabase();
+        using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, seriesKey, published);
-        if (!MatchesImportRevision(command, importRevision) || !GroupExists(command, published) || GroupHasActiveIntakeTransfer(command)) return null;
+        if (!MatchesImportRevision(command, importRevision) || !MatchesDraftRevision(command, draftRevision) || !GroupExists(command, published) || GroupHasActiveIntakeTransfer(command)) return null;
         if (!published && !BindReviewedFiles(command, reviewFiles)) return null;
 
         if (removeAniListLink && ReadMetadata(command)?.ProviderId != expectedAniListId) return null;
@@ -364,8 +364,13 @@ internal sealed partial class LibraryStore
 
         var saved = WriteMetadata(command, metadata, attachFiles: !published, useProviderTags: useProviderTags, linkOnly: linkOnly,
             removeAniListLink: removeAniListLink, scoped: !published && reviewFiles is not null, providerReference: providerReference,
-            editLinkedProvider: !published && importRevision is not null && !linkOnly);
+            providerObservedAt: providerObservedAt, editLinkedProvider: !published && importRevision is not null && !linkOnly);
         if (!WriteReviewedCover(command, root, cover, picture, saved, providerReference is not null)) return null;
+        if (!published)
+        {
+            PublishImportDecisions(command);
+            ClearImportDraft(command);
+        }
         AddWorkKey(command, root);
         RecordChapterIdentities(database, command, GroupWorkKeys);
         transaction.Commit();
@@ -374,7 +379,7 @@ internal sealed partial class LibraryStore
 
     public bool ConfirmFileAssociation(Guid root, string seriesKey, string fileId, string contentId)
     {
-        using var database = OpenDatabase();
+        using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, seriesKey);
         command.Parameters.AddWithValue("$file", fileId);
@@ -405,6 +410,7 @@ internal sealed partial class LibraryStore
         if (linked) RecordLibraryAdditions(command, "f.content_id = $content");
         if (linked)
         {
+            PublishImportDecisions(command, fileId);
             AddWorkKey(command, root);
             RecordChapterIdentities(database, command, GroupWorkKeys);
         }
@@ -623,6 +629,11 @@ internal sealed partial class LibraryStore
             """;
         if (command.ExecuteScalar() is not null) return false;
 
+        if (!published && StageImportCoverage(command, null, volume, chapters, wholeVolume))
+        {
+            transaction.Commit();
+            return true;
+        }
         WriteCoverage(command, volume, chapters, wholeVolume);
         RefreshCoversForCoverage(database, transaction, [contentId]);
         AddWorkKey(command, root);
@@ -657,6 +668,17 @@ internal sealed partial class LibraryStore
         using var command = GroupCommand(database, transaction, root, seriesKey, published);
         command.Parameters.AddWithValue("$content", contentId);
         if (!ContentInGroup(command, published)) return null;
+
+        if (!published)
+        {
+            command.CommandText = """
+                SELECT draft.chapters FROM import_file_coverage draft JOIN library_file f ON f.id = draft.file_id
+                WHERE f.root_id = $root AND f.series_key = $series AND f.content_id = $content
+                    AND f.content_id = draft.content_id ORDER BY f.id LIMIT 1;
+                """;
+            if (command.ExecuteScalar() is string draft)
+                return (JsonSerializer.Deserialize<SeriesChapter[]>(draft) ?? []).OrderBy(chapter => Numeric(chapter.Chapter)).ToArray();
+        }
 
         command.CommandText = """
             SELECT volume, chapter, NULL FROM content_chapter WHERE content_id = $content

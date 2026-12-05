@@ -931,38 +931,69 @@ export function SeriesPage({ seriesKey, coverVersion, rootPath, onInventoryChang
   );
 }
 
-type IntakeReviewState = Record<string, { selected?: string; drafts?: Record<string, IntakeMetadataDraft>; cover?: CoverChoice }>;
+type IntakeReviewDraft = { selected?: string; drafts?: Record<string, IntakeMetadataDraft>; cover?: CoverChoice };
+type IntakeReviewState = Record<string, { revision: string; draft: IntakeReviewDraft }>;
 type IntakeReview = ReturnType<typeof useIntakeReview>;
 
-function useIntakeReview(rootId: string, importRevision?: number) {
-  const prefix = 'manga-organizer-import-drafts:' + rootId + ':';
-  const storageKey = prefix + importRevision;
-  const [reviews, setReviews] = useState<IntakeReviewState>(() => readIntakeReview<IntakeReviewState>(storageKey) ?? {});
+function useIntakeReview(rootId: string, onSignedOut: () => void, importRevision?: number) {
+  const [reviews, setReviews] = useState<IntakeReviewState>({});
+  const version = useRef(0);
+  const notify = useToast();
+  const url = `${ROOTS_URL}/${rootId}/import-drafts`;
+
   useEffect(() => {
     if (importRevision === undefined) return;
-    try {
-      Object.keys(localStorage).filter(key => key.startsWith(prefix) && key !== storageKey).forEach(key => localStorage.removeItem(key));
-      if (importRevision > 0) {
-        sessionStorage.removeItem('manga-organizer-intake-matches:' + rootId);
-        sessionStorage.removeItem('manga-organizer-intake-cover-drafts:' + rootId);
+    const controller = new AbortController();
+    async function reload() {
+      const current = version.current;
+      try {
+        const response = await fetch(url, { signal: controller.signal });
+        if (response.status === 401) return onSignedOut();
+        if (!response.ok) return;
+        const next = await response.json() as IntakeReviewState;
+        if (!controller.signal.aborted && current === version.current) setReviews(next);
+      } catch {
+        // Keep the last server response until the next refresh.
       }
-      localStorage.setItem(storageKey, JSON.stringify(reviews));
-    } catch {
-      // The current Import view keeps drafts available when browser storage is unavailable.
     }
-  }, [reviews, rootId, prefix, storageKey, importRevision]);
+    void reload();
+    const timer = window.setInterval(reload, 5000);
+    return () => { controller.abort(); window.clearInterval(timer); };
+  }, [url, importRevision, onSignedOut]);
+
+  async function persist(key: string, draft: IntakeReviewDraft) {
+    if (importRevision === undefined) return false;
+    version.current++;
+    try {
+      const response = await fetch(`${url}/${key}`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
+        body: JSON.stringify({ importRevision, revision: reviews[key]?.revision, draft }),
+      });
+      if (response.status === 401) { onSignedOut(); return false; }
+      if (!response.ok) {
+        const problem = await response.json().catch(() => null);
+        throw new Error(problem?.message ?? 'Could not save the Import draft.');
+      }
+      const saved = await response.json() as IntakeReviewState[string];
+      version.current++;
+      setReviews(current => ({ ...current, [key]: saved }));
+      return true;
+    } catch (reason) {
+      notify('error', reason instanceof Error ? reason.message : 'Could not save the Import draft.');
+      return false;
+    }
+  }
 
   function setCover(key: string, cover: CoverChoice | undefined) {
-    setReviews(current => {
-      const state = current[key];
-      const selected = state?.selected;
-      const draft = selected ? state.drafts?.[selected] : undefined;
-      return { ...current, [key]: { ...state, cover,
-        drafts: selected && draft ? { ...state.drafts, [selected]: { ...draft, cover } } : state?.drafts } };
-    });
+    const state = reviews[key]?.draft;
+    const selected = state?.selected;
+    const draft = selected ? state.drafts?.[selected] : undefined;
+    return persist(key, { ...state, cover,
+      drafts: selected && draft ? { ...state.drafts, [selected]: { ...draft, cover } } : state?.drafts });
   }
 
   function clear(key: string) {
+    version.current++;
     setReviews(current => {
       const next = { ...current };
       delete next[key];
@@ -971,30 +1002,20 @@ function useIntakeReview(rootId: string, importRevision?: number) {
   }
 
   function props(key: string): IntakeDraftProps & CoverDraftProps {
-    const state = reviews[key];
+    const state = reviews[key]?.draft;
     const intakeDraft = state?.selected ? state.drafts?.[state.selected] : undefined;
     return {
-      importRevision, intakeDraft,
+      importRevision, intakeDraft, draftRevision: reviews[key]?.revision,
       coverDraft: state?.cover,
       onCoverDraftChange: cover => setCover(key, cover),
       readIntakeDraft: id => state?.drafts?.[id?.toString() ?? 'local'],
       onIntakeDraft: draft => {
         const id = draft.candidate?.providerId?.toString() ?? 'local';
-        setReviews(current => ({ ...current, [key]: { selected: id, cover: draft.cover,
-          drafts: { ...current[key]?.drafts, [id]: draft } } }));
+        return persist(key, { selected: id, cover: draft.cover, drafts: { ...state?.drafts, [id]: draft } });
       },
     };
   }
   return { props, setCover, clear };
-}
-
-function readIntakeReview<T extends object>(storageKey: string): T | undefined {
-  try {
-    const value = JSON.parse(localStorage.getItem(storageKey) ?? 'null');
-    return value && typeof value === 'object' && !Array.isArray(value) ? value as T : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function GroupedInventory({ scanComplete, onInspect, coverVersion, coverGrid, coverColumns, search, sort, filters, catalogView, focusSeriesKey, reading = 'all',
@@ -1187,7 +1208,7 @@ export function CatalogInventory({ scanComplete, intake, rootPath, hasCovers, co
   const [catalogRevision, setCatalogRevision] = useState(0);
   const librarySelection = useInventorySelection(inventory.rootId, [], false, true);
   const notify = useToast();
-  const intakeReview = useIntakeReview(inventory.rootId, intake ? importRevision ?? 0 : undefined);
+  const intakeReview = useIntakeReview(inventory.rootId, inventory.onSignedOut, intake ? importRevision ?? 0 : undefined);
   const catalog = { ...inventory, intakeReview: intake ? intakeReview : undefined, version: `${inventory.version}:${catalogRevision}`, managedFolders, intakeDestinations, allowDeletion,
     intakeRootPath: intake ? rootPath : undefined, onQuickScan,
     onDataChanged: () => {

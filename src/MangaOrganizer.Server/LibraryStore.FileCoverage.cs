@@ -77,8 +77,9 @@ internal sealed partial class LibraryStore
         var series = check.Parameters.Add("$series", SqliteType.Text);
         check.CommandText = $"""
             SELECT f.volume_hint, f.chapter_hint, {FinishedOneShot}, {InferredFileVolume}, {AssignedFileChapters},
-                c.manual_volume, {InferredFileChapters}
+                c.manual_volume, {InferredFileChapters}, {DraftCoverageColumns}
             FROM library_file_numbered f JOIN library_content c ON c.id = f.content_id
+            {DraftCoverageJoin}
             WHERE f.root_id = $root AND f.id = $file AND f.content_id = $content AND f.series_key = $series
             AND NOT EXISTS (SELECT 1 FROM file_operation WHERE content_id = $content AND state IN ('applying', 'restoring'))
             {SeriesVisibility(published)};
@@ -92,19 +93,25 @@ internal sealed partial class LibraryStore
             if (!rows.Read()) return false;
             var current = FileCoverage(ReadText(rows, 0), ReadText(rows, 1), rows.GetBoolean(2), ReadText(rows, 3),
                 JsonSerializer.Deserialize<string[][]>(rows.GetString(4)) ?? [], ReadText(rows, 5), ReadText(rows, 6));
+            if (!published && DraftCoverage(rows, 7) is { } draft) current = draft;
             if (current.Revision != edit.Revision) return false;
         }
 
         using var write = database.CreateCommand();
         write.Transaction = transaction;
+        var committed = new List<string>();
         foreach (var edit in edits)
         {
             write.Parameters.Clear();
+            write.Parameters.AddWithValue("$root", root);
             write.Parameters.AddWithValue("$content", edit.ContentId);
-            WriteCoverage(write, edit.Volume, edit.Chapters, edit.Volume.Length > 0 && edit.Chapters.Length == 0);
+            var whole = edit.Volume.Length > 0 && edit.Chapters.Length == 0;
+            if (!published && StageImportCoverage(write, edit.FileId, edit.Volume, edit.Chapters, whole)) continue;
+            WriteCoverage(write, edit.Volume, edit.Chapters, whole);
+            committed.Add(edit.ContentId);
         }
-        RefreshCoversForCoverage(database, transaction, edits.Select(edit => edit.ContentId));
-        write.Parameters.AddWithValue("$coverageContents", JsonSerializer.Serialize(edits.Select(edit => edit.ContentId)));
+        RefreshCoversForCoverage(database, transaction, committed);
+        write.Parameters.AddWithValue("$coverageContents", JsonSerializer.Serialize(committed));
         RecordChapterIdentities(database, write, """
             SELECT DISTINCT work_key FROM chapter_location_work
             WHERE content_id IN (SELECT value FROM json_each($coverageContents))

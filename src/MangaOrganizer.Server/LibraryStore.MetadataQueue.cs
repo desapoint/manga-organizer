@@ -211,13 +211,13 @@ internal sealed partial class LibraryStore
     }
 
     public SeriesMetadata? ConfirmMetadataSuggestion(Guid root, string series, string revision, int providerId,
-        SeriesFileReview[]? reviewFiles, PreparedSeriesCover? cover, long? importRevision = null)
+        SeriesFileReview[]? reviewFiles, PreparedSeriesCover? cover, long? importRevision = null, string? draftRevision = null)
     {
-        using var database = cover is null ? OpenDatabase() : OpenCoverDatabase();
+        using var database = OpenCoverDatabase();
         database.DefaultTimeout = 2;
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, series);
-        if (!MatchesImportRevision(command, importRevision) || !GroupExists(command) || GroupHasActiveIntakeTransfer(command) || ReadMetadata(command) is not null
+        if (!MatchesImportRevision(command, importRevision) || !MatchesDraftRevision(command, draftRevision) || !GroupExists(command) || GroupHasActiveIntakeTransfer(command) || ReadMetadata(command) is not null
             || !BindReviewedFiles(command, reviewFiles)) return null;
         command.CommandText = """
             SELECT 1 FROM library_file f JOIN content_metadata cm ON cm.content_id = f.content_id
@@ -232,6 +232,8 @@ internal sealed partial class LibraryStore
         var saved = WriteMetadata(command, proposal.Match.ToMetadata(), linkOnly: true, scoped: reviewFiles is not null,
             providerObservedAt: proposal.FetchedAt);
         if (!WriteReviewedCover(command, root, cover, picture, saved, verifiedSource: true)) return null;
+        PublishImportDecisions(command);
+        ClearImportDraft(command);
         AddWorkKey(command, root);
         RecordChapterIdentities(database, command, GroupWorkKeys);
         transaction.Commit();

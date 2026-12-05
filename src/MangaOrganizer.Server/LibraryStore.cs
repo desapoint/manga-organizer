@@ -212,7 +212,8 @@ internal sealed partial class LibraryStore
                 (SELECT json_array(tag.language, tag.color, tag.censorship, tag.edition_name, tag.group_name)
                     FROM release_tag tag WHERE tag.content_id = f.content_id) AS intake_release_tags,
                 """ + IntakeDestination + " AS intake_destination")
-            + ", c.archive_page_count AS archive_page_count " + sources + scope + " ORDER BY " + ordering + ", f.id LIMIT $limit OFFSET $offset;";
+            + ", c.archive_page_count AS archive_page_count, draft.volume AS draft_volume, draft.chapters, draft.whole_volume "
+            + sources + " " + DraftCoverageJoin + scope + " ORDER BY " + ordering + ", f.id LIMIT $limit OFFSET $offset;";
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
         var groupedChapters = suggestCoverage && view != "library" && seriesKey is not null
@@ -221,6 +222,7 @@ internal sealed partial class LibraryStore
         using var rows = command.ExecuteReader();
         var releaseTagsColumn = namingBlocks is null ? -1 : rows.GetOrdinal("intake_release_tags");
         var destinationColumn = namingBlocks is null ? -1 : rows.GetOrdinal("intake_destination");
+        var draftColumn = rows.GetOrdinal("draft_volume");
         var pageCountColumn = rows.GetOrdinal("archive_page_count");
         while (rows.Read())
         {
@@ -233,6 +235,12 @@ internal sealed partial class LibraryStore
             var chapterHint = ReadText(rows, 9);
             var coverage = includeCoverage && verified ? FileCoverage(volumeHint, chapterHint, rows.GetBoolean(18), ReadText(rows, 20),
                 assigned, ReadText(rows, 22), ReadText(rows, 23)) : null;
+            if (view != "library" && DraftCoverage(rows, draftColumn) is { } draftCoverage)
+            {
+                if (includeCoverage) coverage = draftCoverage;
+                volumeHint = draftCoverage.Volume;
+                chapterHint = draftCoverage.Chapters is [var label] ? label : null;
+            }
             if (suggestCoverage && coverage is not null && assigned.Length == 0 && rows.IsDBNull(22))
             {
                 coverage = coverage with { Suggestion = SuggestFileCoverage(path, coverage,
@@ -501,6 +509,7 @@ internal sealed partial class LibraryStore
             command.Parameters.AddWithValue("$skipped", skippedLinks);
             command.Parameters.AddWithValue("$scan", JsonSerializer.Serialize(scan.Snapshot() with { Phase = "complete" }));
             command.ExecuteNonQuery();
+            ConfirmPublishedDuplicates(command);
             if (intakeReviews) CompleteIntakeReviews(database, transaction, rootId, cancellationToken);
             RecordLibraryAdditions(command, "f.root_id = $id");
             RecordChapterIdentities(database, command, """
@@ -513,6 +522,27 @@ internal sealed partial class LibraryStore
         cancellationToken.ThrowIfCancellationRequested();
         transaction.Commit();
         return true;
+    }
+
+    private static void ConfirmPublishedDuplicates(SqliteCommand command)
+    {
+        command.CommandText = """
+            CREATE TEMP TABLE scan_published_duplicates AS
+            SELECT f.id AS file_id, f.content_id FROM library_file f
+            JOIN library_folder folder ON folder.root_id = f.root_id
+            JOIN content_metadata link ON link.content_id = f.content_id
+            JOIN series_metadata metadata ON metadata.id = link.metadata_id
+            WHERE f.root_id = $id AND folder.kind IN ('import', 'both')
+                AND NOT EXISTS (SELECT 1 FROM file_association_review proof WHERE proof.file_id = f.id AND proof.content_id = f.content_id)
+                AND
+            """ + " " + LinkedSeriesScope("f", "metadata") + " AND " + HasPublishedExactCopy + """
+            ;
+            INSERT OR IGNORE INTO file_association_review(file_id, content_id)
+            SELECT file_id, content_id FROM scan_published_duplicates;
+            DELETE FROM import_file_coverage WHERE file_id IN (SELECT file_id FROM scan_published_duplicates);
+            DELETE FROM import_release_draft WHERE file_id IN (SELECT file_id FROM scan_published_duplicates);
+            """;
+        command.ExecuteNonQuery();
     }
 
     private static (long Count, long SkippedLinks) StageFiles(SqliteConnection database, LibraryRoot root, ScanProgress scan,

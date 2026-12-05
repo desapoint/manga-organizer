@@ -238,6 +238,9 @@ def verify_web_setup(executable, fixture, media):
         drop_reading_summary_schema(database)
         database.executescript("""
             DROP TABLE reader_page_delivery;
+            DROP TABLE import_release_draft;
+            DROP TABLE import_file_coverage;
+            DROP TABLE import_series_draft;
             DROP TABLE schema_migration;
             DROP VIEW chapter_edition_member;
             DROP VIEW chapter_reference;
@@ -1090,7 +1093,8 @@ def verify_lowest_owned_cover(owner, root_id, path):
             (volume,) = [file for file in files if file["relativePath"].endswith("/Vol.02.cbz")]
             owner.request(series_url.removesuffix("/cover") + "/coverage", 204, method="PUT", token=owner.csrf(),
                           body={"contentId": volume["contentId"], "volume": "2", "chapters": ["5-8"]})
-            assert webp_dimensions(owner.request(series_url, 200)) == (23, 38)
+            pending = json.loads(owner.request(series_url.removesuffix("/cover") + f"/coverage?contentId={volume['contentId']}", 200))
+            assert [row["chapter"] for row in pending] == ["5", "6", "7", "8"]
     (large,) = owner.files(root_id, "?search=Large+page+fixture")["items"]
     url = f"/api/reader/{large['contentId']}"
     assert large["pageCount"] == json.loads(owner.request(url, 200))["pageCount"] == 4
@@ -1651,12 +1655,21 @@ def verify_external_metadata(executable, fixture):
                 (pending,) = browser.series(root_id, "?view=all&search=Later+grouping+fixture")["items"]
                 reviewed = {"title": "Shared work fixture reviewed", "summary": "Reviewed in Import",
                             "kind": "manga", "providerId": 789, "useEditedFields": True,
-                            "importRevision": root["importRevision"], "reviewFiles": pending["reviewFiles"]}
+                            "totalChapters": 4, "importRevision": root["importRevision"], "reviewFiles": pending["reviewFiles"]}
+                draft_url = f"{LIBRARY_ROOTS}/{root_id}/import-drafts/{pending['key']}"
+                draft = {"selected": "789", "drafts": {"789": {"values": reviewed}}}
+                draft_reply = json.loads(browser.request(draft_url, 200, method="PUT", token=browser.csrf(),
+                    body={"importRevision": root["importRevision"], "draft": draft}))
+                reviewed["draftRevision"] = draft_reply["revision"]
                 saved_review = json.loads(browser.request(f"{LIBRARY_ROOTS}/{root_id}/series/{pending['key']}/metadata", 200,
                     method="PUT", token=browser.csrf(), body=reviewed))
                 assert saved_review["title"] == reviewed["title"] and saved_review["summary"] == reviewed["summary"]
                 (shared,) = browser.series(root_id, "?view=library&search=Shared+work+fixture+reviewed")["items"]
                 assert shared["fileCount"] == 4, shared
+                with closing(sqlite3.connect(fixture / "metadata-data" / "organizer.sqlite")) as database:
+                    (origins,) = database.execute("SELECT field_origins FROM series_metadata WHERE title = ?", (reviewed["title"],)).fetchone()
+                    fields = json.loads(origins)
+                    assert fields["title"]["Source"] == "manual" and fields["chapters"]["Source"] == "anilist", fields
             with start_app(executable, fixture / "metadata-data", media, None) as address:
                 wait_for_server(address)
                 browser = Browser(address)
@@ -5255,7 +5268,8 @@ def verify_import_evidence_reset(executable, fixture):
         (blue,) = owner.series(root, "?view=all&search=Blue+Fixture")["items"]
         base = f"{LIBRARY_ROOTS}/{root}/series/"
         owner.request(base + blue["key"] + "/metadata", 200, method="PUT", token=owner.csrf(),
-                      body={"title": "Blue Fixture", "kind": "manga", "importRevision": folder["importRevision"]})
+                      body={"title": "Blue Fixture", "kind": "manga", "importRevision": folder["importRevision"],
+                            "reviewFiles": blue["reviewFiles"]})
         reader = f"/api/yomi/v1/series/{root}/{blue['key']}"
         chapters = json.loads(owner.request(reader, 200))["chapters"]
         assert [entry["chapter"] for entry in chapters] == ["26", None, None, None], chapters
@@ -5281,6 +5295,25 @@ def verify_import_evidence_reset(executable, fixture):
         owner.request(base_group + "/split-file", 204, method="POST", token=owner.csrf(),
                       body={"fileId": outlier["id"], "contentId": outlier["contentId"]})
         assert owner.files(root, f"?view=all&seriesKey={group['key']}")["total"] == 4
+        draft_url = f"{LIBRARY_ROOTS}/{root}/import-drafts"
+        draft = {"selected": "local", "drafts": {"local": {"values": {"title": "Draft only"}}},
+                 "cover": {"kind": "automatic"}}
+        draft_change = {"importRevision": folder["importRevision"], "draft": draft}
+        draft_reply = json.loads(owner.request(draft_url + "/" + group["key"], 200, method="PUT",
+                                              token=owner.csrf(), body=draft_change))
+        second = Browser(address)
+        second.sign_in(password)
+        assert json.loads(second.request(draft_url, 200))[group["key"]] == draft_reply
+        owner.request(draft_url + "/" + group["key"], 409, method="PUT", token=owner.csrf(), body=draft_change)
+        pending_file = next(file for file in group_files if file["id"] != outlier["id"])
+        coverage = base_group + "/coverage"
+        version = f"/api/versions/{root}/files/{pending_file['id']}"
+        owner.request(coverage, 204, method="PUT", token=owner.csrf(),
+                      body={"contentId": pending_file["contentId"], "volume": "4", "chapters": ["61"]})
+        owner.request(version, 204, method="PUT", token=owner.csrf(),
+                      body={"contentId": pending_file["contentId"], "language": "fr", "revision": 0})
+        assert json.loads(second.request(version, 200))["tags"]["language"] == "fr"
+        assert json.loads(second.request(coverage + f"?contentId={pending_file['contentId']}", 200))[0]["chapter"] == "61"
         before_hashes = {file["relativePath"]: file["sha256"] for file in owner.files(root)["items"]}
         payload = {"rootIds": [root]}
         Browser(address).request(reset, 401, method="POST", body=payload)
@@ -5302,6 +5335,14 @@ def verify_import_evidence_reset(executable, fixture):
         assert json.loads(owner.request(reader, 200))["chapters"] == chapters
         assert owner.files(root, f"?view=all&seriesKey={group['key']}")["total"] == 5
         assert {file["relativePath"]: file["sha256"] for file in owner.files(root)["items"]} == before_hashes
+        assert json.loads(second.request(draft_url, 200)) == {}
+        assert json.loads(second.request(version, 200))["tags"]["language"] is None
+        assert not any(row["chapter"] == "61" for row in json.loads(second.request(
+            coverage + f"?contentId={pending_file['contentId']}", 200)))
+        owner.request(draft_url + "/" + group["key"], 409, method="PUT", token=owner.csrf(),
+                      body={**draft_change, "revision": draft_reply["revision"]})
+        owner.request(coverage, 204, method="PUT", token=owner.csrf(),
+                      body={"contentId": pending_file["contentId"], "volume": "3", "chapters": ["42"]})
         metadata = base + group["key"] + "/metadata"
         edit = {"title": group["title"], "kind": "manga", "summary": "Reviewed locally", "reviewFiles": group["reviewFiles"]}
         owner.request(metadata, 409, method="PUT", token=owner.csrf(), body={**edit, "importRevision": folder["importRevision"]})
@@ -5309,6 +5350,23 @@ def verify_import_evidence_reset(executable, fixture):
                                          body={**edit, "importRevision": status["importRevision"]}))
         assert saved["providerId"] is None and saved["summary"] == edit["summary"]
         assert owner.series(root, "?view=library&search=Dirty+Deeds")["total"] == 1
+
+        published = json.loads(owner.request(coverage + f"?contentId={pending_file['contentId']}&published=true", 200))
+        assert published == [{"volume": "3", "chapter": "42"}]
+
+        copy = media / "archive" / "Identical copy.cbz"
+        copy.write_bytes((source / "Blue Fixture v02.cbz").read_bytes())
+        owner.request(f"{LIBRARY_ROOTS}/{other['id']}", 200, method="PUT", token=owner.csrf(),
+                      body={"path": other["path"], "kind": "import"})
+        owner.scan(other["id"])
+        (duplicate,) = owner.files(other["id"], "?view=all")["items"]
+        assert duplicate["associationConfirmed"] and duplicate["seriesKey"] == blue["key"], duplicate
+        assert duplicate["indexedLocations"] == 2
+        matches = json.loads(owner.request(f"/api/file-operations/duplicates/{other['id']}/series/{blue['key']}/group?kind=bytes", 200))
+        assert copy.name in {match["relativePath"] for match in matches}, matches
+        assert owner.files(other["id"], "?view=pending")["total"] == 0
+        assert owner.files(other["id"], "?view=ready")["total"] == 0
+        assert json.loads(owner.request(reader, 200))["chapters"] == chapters
 
 
 def verify_maintenance_resets(executable, fixture):

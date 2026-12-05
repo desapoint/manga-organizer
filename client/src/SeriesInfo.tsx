@@ -188,8 +188,8 @@ export type IntakeMetadataDraft = {
   cover?: CoverChoice; reviewFiles?: ReviewedFile[];
 };
 export type IntakeDraftProps = {
-  importRevision?: number; intakeDraft?: IntakeMetadataDraft;
-  onIntakeDraft?: (draft: IntakeMetadataDraft) => void;
+  importRevision?: number; draftRevision?: string; intakeDraft?: IntakeMetadataDraft;
+  onIntakeDraft?: (draft: IntakeMetadataDraft) => void | Promise<boolean>;
   readIntakeDraft?: (providerId: number | null) => IntakeMetadataDraft | undefined;
 };
 
@@ -407,10 +407,12 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
           <Button variant="secondary" disabled={busy} onClick={() => void applyProvider('fill')}>Fill missing from AniList</Button>
           <Button variant="secondary" disabled={busy} onClick={() => void applyProvider('replace')}>Replace from AniList</Button>
         </>}
-        {context.onIntakeDraft && <Button variant="secondary" icon={Bookmark} disabled={busy} onClick={() =>
-          context.onIntakeDraft?.({ candidate, values: reviewedValues(), reviewFiles: context.intakeDraft?.reviewFiles ?? context.reviewFiles,
+        {context.onIntakeDraft && <Button variant="secondary" icon={Bookmark} disabled={busy} onClick={async () => {
+          setBusy(true);
+          try { await context.onIntakeDraft?.({ candidate, values: reviewedValues(), reviewFiles: context.intakeDraft?.reviewFiles ?? context.reviewFiles,
             cover: coverForMatch(context.coverDraft, candidate?.providerId ?? null),
-            snapshot: { fields, staff, staffEdited, hasKind, tagDraft, tagMode, draftLink, removeMatch } })}>
+            snapshot: { fields, staff, staffEdited, hasKind, tagDraft, tagMode, draftLink, removeMatch } }); } finally { setBusy(false); }
+        }}>
           Select for later
         </Button>}
         <Button type="submit" form={formId} icon={context.intake ? Check : Save} disabled={busy || !fields.title.trim()}>
@@ -475,7 +477,7 @@ export function MetadataDialogAction({ actionLabel = 'Edit metadata', iconOnly, 
       className="justify-self-start" onClick={() => { if (!props.onCoverDraftChange) cover.onCoverDraftChange(undefined); setDraft(props); }}>
       {!iconOnly && actionLabel}
     </Button>
-    {draft && <MetadataDraftDialog {...draft} {...cover} onClose={() => setDraft(null)} />}
+    {draft && <MetadataDraftDialog {...draft} {...cover} draftRevision={props.draftRevision} onIntakeDraft={props.onIntakeDraft} onClose={() => setDraft(null)} />}
   </>;
 }
 
@@ -490,16 +492,17 @@ export function MetadataDraftDialog({ onClose, suggestion, linkSuggestion, ...pr
   }
 
   return <Modal title="Edit series metadata" wide onClose={onClose}>
-    <SeriesMetadataForm context={{ ...props, ...cover, onIntakeDraft: props.onIntakeDraft && (draft => {
-      props.onIntakeDraft?.(draft);
-      onClose();
+    <SeriesMetadataForm context={{ ...props, ...cover, onIntakeDraft: props.onIntakeDraft && (async draft => {
+      const saved = await props.onIntakeDraft?.(draft);
+      if (saved !== false) onClose();
+      return saved !== false;
     }) }} metadata={props.metadata} suggestion={suggestion} linkSuggestion={linkSuggestion} loadProvider={loadProvider}
       save={async values => {
         const saved = await saveMetadata({ ...props, reviewFiles: props.intakeDraft?.reviewFiles ?? props.reviewFiles }, values);
         const linked = saved.providerId && saved.providerId !== props.metadata?.providerId;
         notify('success', linked ? `Linked ${saved.title} to AniList.` : 'Series metadata saved.',
           props.intake ? linkedSeriesAction(props.rootId, props.seriesKey) : undefined);
-        cover.onCoverDraftChange(undefined);
+        if (!props.onCoverDraftChange) cover.onCoverDraftChange(undefined);
         onClose();
         props.onChange();
       }} />
@@ -519,6 +522,7 @@ export function AniListSearchAction({ iconOnly, compact, disabled, onAssigningCh
       size={compact ? 'icon' : 'regular'} className={iconOnly && !compact ? 'size-11 px-0 py-0' : undefined}
       onClick={() => setSearch(props)}>{!iconOnly && 'Find on AniList'}</Button>
     {search && <AniListSearchDialog {...search} coverDraft={props.coverDraft} onCoverDraftChange={props.onCoverDraftChange}
+      draftRevision={props.draftRevision} onIntakeDraft={props.onIntakeDraft} readIntakeDraft={props.readIntakeDraft}
       onAssigningChange={value => { setAssigning(value); onAssigningChange?.(value); }} onClose={() => setSearch(null)} />}
   </>;
 }
@@ -539,7 +543,7 @@ export function AniListSearchDialog({ onClose, onAssigningChange, ...props }: An
     <AniListSearch {...props} {...cover} onCoverSaved={props.onChange} onChange={() => { onClose(); props.onChange(); }}
       onAssigningChange={value => { setAssigning(value); onAssigningChange?.(value); }}
       onReview={(metadata, suggestion) => setDraft({ metadata, suggestion })}
-      onIntakeDraft={props.onIntakeDraft && (draft => { props.onIntakeDraft?.(draft); onClose(); })} />
+      onIntakeDraft={props.onIntakeDraft && (async draft => { const saved = await props.onIntakeDraft?.(draft); if (saved !== false) onClose(); return saved !== false; })} />
   </Modal>;
 }
 
@@ -565,10 +569,10 @@ async function metadataResponse(response: Response, onSignedOut: () => void, fal
   return response.json();
 }
 
-export async function saveMetadata(props: Pick<EditorProps, 'rootId' | 'seriesKey' | 'onSignedOut' | 'published' | 'reviewFiles' | 'importRevision'>, body: object) {
+export async function saveMetadata(props: Pick<EditorProps, 'rootId' | 'seriesKey' | 'onSignedOut' | 'published' | 'reviewFiles' | 'importRevision' | 'draftRevision'>, body: object) {
   const response = await fetch(metadataUrl(props) + '/metadata' + (props.published ? '?published=true' : ''), {
     method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': await getCsrfToken() },
-    body: JSON.stringify({ ...body, reviewFiles: props.reviewFiles, importRevision: props.importRevision }),
+    body: JSON.stringify({ ...body, reviewFiles: props.reviewFiles, importRevision: props.importRevision, draftRevision: props.draftRevision }),
   });
   return metadataResponse(response, props.onSignedOut, 'Could not save series metadata.');
 }
@@ -623,7 +627,6 @@ function AniListSearch({ onPick, onReview, onAssigningChange, lookupTitle, autoS
         cover: coverForMatch(cover, candidate.providerId) ?? draft?.cover });
       notify('success', `Linked ${saved.title} to AniList.`,
         props.intake ? linkedSeriesAction(props.rootId, props.seriesKey) : undefined);
-      props.onCoverDraftChange?.(undefined);
       onChange();
     } catch (reason) {
       notify('error', reason instanceof Error ? reason.message : 'Could not save series metadata.');
@@ -633,11 +636,11 @@ function AniListSearch({ onPick, onReview, onAssigningChange, lookupTitle, autoS
     }
   }
 
-  function defer(candidate: Metadata, cover = props.coverDraft) {
+  async function defer(candidate: Metadata, cover = props.coverDraft) {
     const saved = props.readIntakeDraft?.(candidate.providerId);
-    props.onIntakeDraft?.({ ...saved, candidate, suggestionRevision: undefined, reviewFiles: saved?.reviewFiles ?? props.reviewFiles,
+    const applied = await props.onIntakeDraft?.({ ...saved, candidate, suggestionRevision: undefined, reviewFiles: saved?.reviewFiles ?? props.reviewFiles,
       cover: coverForMatch(cover, candidate.providerId) ?? saved?.cover });
-    notify('success', `Selected ${candidate.title} for later confirmation.`);
+    if (applied !== false) notify('success', `Selected ${candidate.title} for later confirmation.`);
   }
 
   async function review(candidate?: Metadata) {

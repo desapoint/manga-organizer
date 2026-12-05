@@ -22,7 +22,7 @@ export function hasIntakeSuggestion(series: Series) {
 }
 
 async function confirmMatch(series: Series, candidate: Metadata, onSignedOut: () => void,
-  reviewed?: IntakeMetadataDraft, cover?: CoverChoice, importRevision?: number) {
+  reviewed?: IntakeMetadataDraft, cover?: CoverChoice, importRevision?: number, draftRevision?: string) {
   const match = series.aniList;
   const reviewFiles = reviewed?.reviewFiles ?? series.reviewFiles;
   const choice = coverForMatch(cover, candidate.providerId) ?? reviewed?.cover;
@@ -30,7 +30,7 @@ async function confirmMatch(series: Series, candidate: Metadata, onSignedOut: ()
   if (revision && !reviewed?.values && revision !== match?.revision)
     throw new Error('This AniList suggestion changed. Review the current suggestion or search again before confirming.');
   if (!revision || candidate.providerId === null || reviewed?.values) {
-    return saveMetadata({ rootId: series.rootId, seriesKey: series.key, onSignedOut, reviewFiles, importRevision }, {
+    return saveMetadata({ rootId: series.rootId, seriesKey: series.key, onSignedOut, reviewFiles, importRevision, draftRevision }, {
       ...(reviewed?.values ?? { providerId: candidate.providerId, kind: candidate.kind }), cover: choice,
     });
   }
@@ -38,7 +38,7 @@ async function confirmMatch(series: Series, candidate: Metadata, onSignedOut: ()
   const response = await fetch(`/api/metadata-suggestions/${series.rootId}/${series.key}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
-    body: JSON.stringify({ revision, importRevision, providerId: candidate.providerId, reviewFiles, cover: choice }),
+    body: JSON.stringify({ revision, importRevision, draftRevision, providerId: candidate.providerId, reviewFiles, cover: choice }),
   });
   if (response.status === 401) {
     onSignedOut();
@@ -59,7 +59,7 @@ function LocalIntakeEditor({ version, ...editor }: React.ComponentProps<typeof M
   return <MetadataDraftDialog {...editor} metadata={details.metadata} />;
 }
 
-export function IntakeSeriesMatch({ series, metadata, importRevision, intakeDraft, onIntakeDraft, readIntakeDraft,
+export function IntakeSeriesMatch({ series, metadata, importRevision, draftRevision, intakeDraft, onIntakeDraft, readIntakeDraft,
   onSignedOut, onSaved, disabled = false, coverVersion, ...draft }: Props & CoverDraftProps & IntakeDraftProps & {
   metadata?: Metadata; disabled?: boolean; coverVersion: string;
 }) {
@@ -80,11 +80,11 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, intakeDraf
   const saving = busy || assigning;
   const coverCandidateId = draft.coverDraft?.kind === 'local' ? draft.coverDraft.candidateId : undefined;
   const context = { rootId: series.rootId, seriesKey: series.key, title: series.title, lookupTitle: series.lookupTitle, intake: true,
-    importRevision, reviewFiles: series.reviewFiles, onSignedOut, onChange: onSaved };
+    importRevision, draftRevision, reviewFiles: series.reviewFiles, onSignedOut, onChange: onSaved };
 
-  function select(candidate: Metadata, cover?: CoverChoice) {
+  async function select(candidate: Metadata, cover?: CoverChoice) {
     const saved = readIntakeDraft?.(candidate.providerId);
-    onIntakeDraft?.({ ...saved, candidate: candidate.providerId === null ? undefined : candidate,
+    return onIntakeDraft?.({ ...saved, candidate: candidate.providerId === null ? undefined : candidate,
       suggestionRevision: suggested.includes(candidate) ? match?.revision ?? undefined : saved?.suggestionRevision,
       reviewFiles: saved?.reviewFiles ?? series.reviewFiles,
       cover: coverForMatch(cover, candidate.providerId) ?? saved?.cover ?? coverForMatch(draft.coverDraft, candidate.providerId) });
@@ -93,10 +93,9 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, intakeDraf
   async function apply(candidate: Metadata = provider ?? local, cover = draft.coverDraft) {
     setBusy(true);
     try {
-      const saved = await confirmMatch(series, candidate, onSignedOut, readIntakeDraft?.(candidate.providerId), cover, importRevision);
+      const saved = await confirmMatch(series, candidate, onSignedOut, readIntakeDraft?.(candidate.providerId), cover, importRevision, draftRevision);
       if (saved) {
         setPreview(null);
-        draft.onCoverDraftChange?.(undefined);
         notify('success', saved.providerId ? `Linked ${saved.title} to AniList.` : `Confirmed ${saved.title} with local metadata.`,
           linkedSeriesAction(series.rootId, series.key));
         onSaved();
@@ -149,9 +148,8 @@ export function IntakeSeriesMatch({ series, metadata, importRevision, intakeDraf
     {preview && <AniListCandidateReview {...context} {...draft} review={preview} matches={matches}
       stage={!series.hasMetadata} reviewedFileCount={!series.hasMetadata ? series.reviewFiles?.length : undefined}
       onClose={() => setPreview(null)}
-      onSelectForLater={!series.hasMetadata ? (candidate, cover) => {
-        select(candidate, cover);
-        notify('success', `Selected ${candidate.title} for later confirmation.`);
+      onSelectForLater={!series.hasMetadata ? async (candidate, cover) => {
+        if (await select(candidate, cover) !== false) notify('success', `Selected ${candidate.title} for later confirmation.`);
       } : undefined}
       onConfirm={!series.hasMetadata || match?.revision ? apply : undefined} />}
   </>;
@@ -181,7 +179,7 @@ export function LinkIntakeMatches({
     try {
       for (const { item, candidate, review } of matches) {
         try {
-          const metadata = await confirmMatch(item, candidate, onSignedOut, review?.intakeDraft, review?.coverDraft, review?.importRevision);
+          const metadata = await confirmMatch(item, candidate, onSignedOut, review?.intakeDraft, review?.coverDraft, review?.importRevision, review?.draftRevision);
           if (!metadata) break;
           saved.push({ ...item, title: metadata.title });
           onConfirmed(item.key);
@@ -219,7 +217,7 @@ export function LinkIntakeMatches({
 export type IntakeCoverSource = 'anilist' | 'local';
 
 export function IntakeCoverActions({ series, onSignedOut, onSaved, onCoverDraftChange, active, disabled, onChangeActive }: Omit<Props, 'series'> & {
-  series: Series[]; onCoverDraftChange: (seriesKey: string, choice: CoverChoice | undefined) => void;
+  series: Series[]; onCoverDraftChange: (seriesKey: string, choice: CoverChoice | undefined) => void | Promise<boolean>;
   active: IntakeCoverSource | null; disabled: boolean; onChangeActive: (source: IntakeCoverSource | null) => void;
 }) {
   const notify = useToast();
@@ -243,8 +241,7 @@ export function IntakeCoverActions({ series, onSignedOut, onSaved, onCoverDraftC
     try {
       for (const { item, choice } of covers) {
         if (!item.hasMetadata || item.aniList?.revision) {
-          onCoverDraftChange(item.key, choice);
-          applied++;
+          if (await onCoverDraftChange(item.key, choice) !== false) applied++;
           continue;
         }
         try {
