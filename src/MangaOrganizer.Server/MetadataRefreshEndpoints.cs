@@ -3,7 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record MetadataRefreshRequest(string? Mode, string?[]? SeriesKeys, string?[]? Sources);
+internal sealed record MetadataRefreshRequest(string? Mode, string?[]? SeriesKeys, string?[]? Sources, bool IncludeArtwork, bool Unattended);
 internal sealed record MetadataRefreshSelection(string? SeriesKey, Dictionary<string, string>? Fields, bool Link);
 internal sealed record MetadataRefreshApply(MetadataRefreshSelection[]? Selections);
 internal sealed record MetadataRefreshMatch(int? ProviderId);
@@ -28,7 +28,8 @@ internal static class MetadataRefreshEndpoints
             if (!await antiforgery.IsRequestValidAsync(context) || request.Mode is not ("missing" or "all") ||
                 !LibraryEndpoints.TrySeriesKeys(request.SeriesKeys, out var keys) || !batches.ValidSources(request.Sources)) return Results.BadRequest();
             if (!store.TryGetRoot(root, out _)) return Results.NotFound();
-            return batches.Start(owner, root, request.Mode, keys, request.Sources!.Select(id => id!).ToArray()) is { } status
+            return batches.Start(owner, root, request.Mode, keys, request.Sources!.Select(id => id!).ToArray(),
+                request.IncludeArtwork, request.Unattended) is { } status
                 ? Results.Accepted(value: status) : Results.Conflict(new { message = "A metadata update is already running for this folder." });
         }).WithMetadata(new RequestSizeLimitAttribute(512 * 1024));
         refresh.MapPost("/{id:guid}/series/{key}/anilist", async (Guid root, Guid id, string key, MetadataRefreshMatch match,
@@ -39,6 +40,14 @@ internal static class MetadataRefreshEndpoints
             return batches.ChangeMatch(owner, root, id, key.ToLowerInvariant(), match.ProviderId) is { } status ? Results.Accepted(value: status) :
                 Results.Conflict(new { message = "The preview changed. Open the active review and try again." });
         }).WithMetadata(new RequestSizeLimitAttribute(4096));
+        refresh.MapPost("/{id:guid}/sources/{sourceId}/refresh", async (Guid root, Guid id, string sourceId,
+            HttpContext context, IAntiforgery antiforgery, LibraryMetadataRefresh batches) =>
+        {
+            if (!ReaderEndpoints.TryOwner(context, out var owner)) return Results.Unauthorized();
+            if (!await antiforgery.IsRequestValidAsync(context)) return Results.BadRequest();
+            return batches.RefreshSource(owner, root, id, sourceId) is { } status ? Results.Accepted(value: status) :
+                Results.Conflict(new { message = "The preview or provider changed. Open the active review and try again." });
+        });
         refresh.MapPost("/{id:guid}/apply", async (Guid root, Guid id, MetadataRefreshApply request,
             HttpContext context, IAntiforgery antiforgery, LibraryMetadataRefresh batches) =>
         {

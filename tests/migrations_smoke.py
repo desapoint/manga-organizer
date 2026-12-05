@@ -44,6 +44,8 @@ def verified_snapshot(data, source_schema, target_schema):
 
 def drop_work_crosswalk_schema(database):
     drop_reading_summary_schema(database)
+    database.execute("ALTER TABLE series_cover_preference DROP COLUMN source_sha256")
+    database.execute("DROP TABLE provider_metadata_cache")
     legacy_chapters = (MIGRATIONS / "0036-canonical-chapters.sql").read_text(encoding="utf-8")
     legacy_coverage = legacy_chapters.split("CREATE VIEW canonical_legacy_coverage AS", 1)[1].split("CREATE VIEW existing_chapter_labels", 1)[0]
     database.executescript("""
@@ -60,6 +62,7 @@ def drop_work_crosswalk_schema(database):
     database.executescript("""
         DROP TABLE reader_page_delivery;
         ALTER TABLE reader_preference DROP COLUMN continuous_releases;
+        ALTER TABLE series_metadata DROP COLUMN staff_credits;
         ALTER TABLE series_metadata DROP COLUMN manual_author;
         ALTER TABLE series_metadata DROP COLUMN manual_artist;
         DROP VIEW chapter_edition_member;

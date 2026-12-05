@@ -3,12 +3,21 @@ using System.Text.Json;
 namespace MangaOrganizer.Server;
 
 internal sealed record MetadataFieldOrigin(string Source, DateTimeOffset? ObservedAt = null, string? Reference = null);
-internal sealed record MetadataArtwork(string Thumbnail, string? Large);
-internal sealed record MetadataFieldValue(string? Text, MetadataFieldOrigin Origin, MetadataArtwork? Artwork = null);
+internal sealed record MetadataArtwork(string Thumbnail, string? Large, int? Width = null, int? Height = null);
+internal sealed record MetadataFieldValue(string? Text, MetadataFieldOrigin Origin, MetadataArtwork? Artwork = null,
+    SeriesStaffCredit[]? Staff = null);
 internal sealed record MetadataRefreshField(string Key, string Label, MetadataFieldValue Current,
     Dictionary<string, MetadataFieldValue> Candidates, string Recommended, bool NeedsReview);
 internal sealed record MetadataSourceReading(SeriesMetadata Metadata, MetadataFieldOrigin Origin);
-internal sealed record MetadataCoverSnapshot(string? PreferenceRevision, string? Label, bool HasCover);
+internal sealed record MetadataCoverSnapshot(string? PreferenceRevision, string? Label, string? ProviderUrl,
+    string? LocalKey, string? LocalRevision, EncodedCoverFingerprint? Image, string? SourceSha256)
+{
+    public bool HasCover => Label is not null || LocalKey is not null;
+    public bool Matches(ProviderCoverDownload cover, EncodedCoverFingerprint fingerprint) =>
+        Matches(Convert.ToHexStringLower(cover.SourceSha256), fingerprint);
+    public bool Matches(string sourceSha256, EncodedCoverFingerprint fingerprint) =>
+        SourceSha256 == sourceSha256 || Image?.Sha256 == fingerprint.Sha256;
+}
 
 internal static class MetadataRefreshPlan
 {
@@ -27,8 +36,8 @@ internal static class MetadataRefreshPlan
         new("status", "Status", m => Blank(m.Status), (m, p) => m with { Status = p.Status }),
         new("chapters", "Chapters", m => m.TotalChapters, (m, p) => m with { TotalChapters = p.TotalChapters }),
         new("volumes", "Volumes", m => m.TotalVolumes, (m, p) => m with { TotalVolumes = p.TotalVolumes }),
-        new("author", "Author", m => m.Author, (m, p) => ReplaceCredits(m, p, "author") with { ManualAuthor = "" }),
-        new("artist", "Artist", m => m.Artist, (m, p) => ReplaceCredits(m, p, "artist") with { ManualArtist = "" }),
+        new("author", "Writing credits", m => Credits(m, StaffGroup.Author), (m, _) => m),
+        new("artist", "Art credits", m => Credits(m, StaffGroup.Artist), (m, _) => m),
         new("format", "Format", m => Blank(m.ProviderDetails?.Format), (m, p) => Details(m, d => d with { Format = p.ProviderDetails?.Format })),
         new("country", "Country of origin", m => Blank(m.ProviderDetails?.CountryOfOrigin),
             (m, p) => Details(m, d => d with { CountryOfOrigin = p.ProviderDetails?.CountryOfOrigin })),
@@ -36,7 +45,7 @@ internal static class MetadataRefreshPlan
         new("endYear", "End year", m => m.ProviderDetails?.EndYear, (m, p) => Details(m, d => d with { EndYear = p.ProviderDetails?.EndYear })),
         new("genres", "Genres", m => Nonempty(m.ProviderDetails?.Genres), (m, p) => Details(m, d => d with { Genres = p.ProviderDetails?.Genres ?? [] })),
         new("tags", "Tags", m => Nonempty(m.Tags), (m, p) => Details(m, d => d with { Tags = p.Tags }) with { ManualTags = null }),
-        new("credits", "Other credits", m => Nonempty(Credits(m, "credits")), (m, p) => ReplaceCredits(m, p, "credits")),
+        new("credits", "Other credits", m => Credits(m, StaffGroup.Other), (m, _) => m),
         new("cover", "Cover image", m => MetadataAgent.CoverUrl(m.ProviderDetails?.CoverUrl) is { } thumbnail
             ? new MetadataArtwork(thumbnail, MetadataAgent.CoverUrl(m.ProviderDetails?.CoverLargeUrl)) : null,
             (m, p) => Details(m, d => d with { CoverUrl = p.ProviderDetails?.CoverUrl, CoverLargeUrl = p.ProviderDetails?.CoverLargeUrl })),
@@ -70,47 +79,59 @@ internal static class MetadataRefreshPlan
     }
 
     public static MetadataRefreshField[] Compare(LinkedMetadata original, IReadOnlyList<MetadataSourceReading> sources, bool fill,
-        string currentCoverUrl)
+        string currentCoverUrl, EncodedCoverFingerprint? proposedArtwork)
     {
         var current = original.Metadata;
         var changes = new List<MetadataRefreshField>();
         foreach (var field in Fields)
         {
+            if (field.Key == "cover" && proposedArtwork is null) continue;
             var before = field.Read(current);
-            var origin = Origin(current, field.Key);
-            var unchangedCover = field.Key == "cover" && original.Cover.Label == "AniList cover";
+            var currentStaff = SeriesStaff.Fields.TryGetValue(field.Key, out var staffGroup) ?
+                SeriesStaff.Select(current.Staff, staffGroup).ToArray() : null;
+            var staffOrigins = currentStaff?.Select(credit => credit.Origin).Distinct().ToArray() ?? [];
+            var origin = staffOrigins.Length switch
+            {
+                0 => Origin(current, field.Key),
+                1 => staffOrigins[0],
+                _ => new("mixed"),
+            };
+            var replacesArtwork = field.Key == "cover" && original.Cover?.HasCover == true;
             if (field.Key == "cover")
             {
-                origin = original.Cover.Label switch
+                origin = original.Cover?.Label switch
                 {
                     "AniList cover" when current.ProviderId is { } id => current.FieldOrigins?.GetValueOrDefault(field.Key) ?? AniList(id, null),
                     not null => Manual,
                     _ => new("automatic"),
                 };
-                if (!unchangedCover) before = original.Cover.HasCover ? original.Cover.Label ?? "Automatic cover" : null;
+                before = replacesArtwork ? original.Cover?.Label ?? "Automatic cover" : null;
             }
             var candidates = sources.Select(source => (source.Origin, Value: field.Read(source.Metadata)))
                 .Where(item => item.Value is not null).ToArray();
             if (!candidates.Any(item => !Same(before, item.Value))) continue;
             var disagreement = candidates.Skip(1).Any(item => !Same(candidates[0].Value, item.Value));
-            var differentSource = before is not null && origin.Source is not ("manual" or "legacy" or "automatic") &&
-                !candidates.Any(item => item.Origin.Source == origin.Source &&
-                    (origin.Reference?.StartsWith("https://", StringComparison.Ordinal) != true || item.Origin.Reference == origin.Reference));
-            var protectedValue = origin.Source == "manual" || (before is not null && origin.Source == "legacy");
+            var currentOrigins = staffOrigins.Length == 0 ? [origin] : staffOrigins;
+            var differentSource = before is not null && currentOrigins.Any(saved => saved.Source is not ("manual" or "legacy" or "automatic") &&
+                !candidates.Any(item => item.Origin.Source == saved.Source &&
+                    (saved.Reference?.StartsWith("https://", StringComparison.Ordinal) != true || item.Origin.Reference == saved.Reference)));
+            var protectedValue = currentOrigins.Any(saved => saved.Source == "manual" || before is not null && saved.Source == "legacy");
             var recommended = "current";
-            if (!protectedValue && !disagreement && !differentSource && (before is null || !fill))
+            if (!replacesArtwork && !protectedValue && !disagreement && !differentSource && (before is null || !fill))
             {
                 // Prefer the source of the saved value when the selected sources agree.
                 recommended = candidates.FirstOrDefault(item => item.Origin.Source == origin.Source).Origin?.Source
                     ?? candidates[0].Origin.Source;
             }
             var display = field.Key == "cover"
-                ? new MetadataFieldValue(original.Cover.Label ?? (original.Cover.HasCover ? "Automatic cover" : null), origin,
-                    original.Cover.HasCover ? new(currentCoverUrl, currentCoverUrl + "?highResolution=true") : null)
-                : Display(before, origin);
+                ? new MetadataFieldValue((string?)before, origin, replacesArtwork
+                    ? new(currentCoverUrl, currentCoverUrl + "?highResolution=true", original.Cover?.Image?.Width, original.Cover?.Image?.Height) : null)
+                : Display(before, origin) with { Staff = currentStaff };
             changes.Add(new(field.Key, field.Label, display,
-                candidates.ToDictionary(item => item.Origin.Source, item => Display(item.Value, item.Origin)),
-                recommended, disagreement || differentSource || (protectedValue && (!fill || before is null))));
+                candidates.ToDictionary(item => item.Origin.Source, item => Display(
+                    item.Value is MetadataArtwork artwork && proposedArtwork is not null
+                        ? artwork with { Width = proposedArtwork.Width, Height = proposedArtwork.Height } : item.Value, item.Origin)),
+                recommended, replacesArtwork || disagreement || differentSource || (protectedValue && (!fill || before is null))));
         }
         return changes.ToArray();
     }
@@ -118,6 +139,23 @@ internal static class MetadataRefreshPlan
     public static SeriesMetadata Apply(SeriesMetadata current, IReadOnlyDictionary<string, MetadataSourceReading> choices)
     {
         var origins = new Dictionary<string, MetadataFieldOrigin>(current.FieldOrigins ?? []);
+        var staffChoices = SeriesStaff.Fields.Where(field => choices.ContainsKey(field.Key)).ToArray();
+        if (staffChoices.Length > 0)
+        {
+            var replaced = staffChoices.Aggregate((StaffGroup)0, (groups, field) => groups | field.Value);
+            var staff = SeriesStaff.Select(current.Staff, StaffGroup.All & ~replaced).ToList();
+            foreach (var source in staffChoices.GroupBy(field => choices[field.Key]))
+            {
+                var groups = source.Aggregate((StaffGroup)0, (selected, field) => selected | field.Value);
+                staff.AddRange(SeriesStaff.Select(source.Key.Metadata.Staff, groups).Select(credit => credit with { Origin = source.Key.Origin }));
+            }
+            current = current with
+            {
+                SavedStaff = staff.Distinct().ToArray(),
+                ManualAuthor = replaced.HasFlag(StaffGroup.Author) ? "" : current.ManualAuthor,
+                ManualArtist = replaced.HasFlag(StaffGroup.Artist) ? "" : current.ManualArtist,
+            };
+        }
         foreach (var field in Fields)
         {
             if (!choices.TryGetValue(field.Key, out var value)) continue;
@@ -131,13 +169,9 @@ internal static class MetadataRefreshPlan
     {
         foreach (var field in Fields)
         {
-            if (field.Key is not ("author" or "artist" or "format" or "country" or "startYear" or "endYear" or "genres" or "credits")) continue;
+            if (field.Key is not ("format" or "country" or "startYear" or "endYear" or "genres")) continue;
             if (original.FieldOrigins?.GetValueOrDefault(field.Key)?.Source is null or "anilist" or "manual" or "legacy") continue;
-            if (field.Read(original) is not null) edited = field.Set(edited, original) with
-            {
-                ManualAuthor = edited.ManualAuthor,
-                ManualArtist = edited.ManualArtist,
-            };
+            if (field.Read(original) is not null) edited = field.Set(edited, original);
         }
         return edited;
     }
@@ -161,21 +195,9 @@ internal static class MetadataRefreshPlan
         ProviderDetails = update(m.ProviderDetails ?? new(null, null, null, null, null, [], [], [])),
     };
 
-    private static SeriesMetadata ReplaceCredits(SeriesMetadata current, SeriesMetadata provider, string field)
-    {
-        var credits = new[] { "author", "artist", "credits" }.SelectMany(role => Credits(role == field ? provider : current, role));
-        return Details(current, details => details with { Credits = credits.Distinct().ToArray() });
-    }
-
-    private static AniListCredit[] Credits(SeriesMetadata metadata, string field) => (metadata.ProviderDetails?.Credits ?? [])
-        .Where(credit => field switch
-        {
-            "author" => SeriesMetadata.IsAuthor(credit),
-            "artist" => SeriesMetadata.IsArtist(credit),
-            _ => !SeriesMetadata.IsAuthor(credit) && !SeriesMetadata.IsArtist(credit),
-        })
-        .Select(credit => SeriesMetadata.IsAuthor(credit) && SeriesMetadata.IsArtist(credit)
-            ? credit with { Role = field == "author" ? "Story" : "Art" } : credit).ToArray();
+    private static AniListCredit[]? Credits(SeriesMetadata metadata, StaffGroup group) => Nonempty(SeriesStaff.Select(metadata.Staff, group)
+        .Select(credit => new AniListCredit(credit.Name, credit.Role)).OrderBy(credit => credit.Name, StringComparer.OrdinalIgnoreCase)
+        .ThenBy(credit => credit.Role, StringComparer.OrdinalIgnoreCase).ToArray());
 
     private static T[]? Nonempty<T>(T[]? items) => items is { Length: > 0 } ? items : null;
     private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;

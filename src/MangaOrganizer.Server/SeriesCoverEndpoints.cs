@@ -25,11 +25,11 @@ internal sealed record ReviewedCoverChoice(string? Kind, string? CandidateId = n
             return (null, Results.Conflict(new { message = "The AniList cover changed. Review the match again." }));
 
         var large = MetadataAgent.CoverUrl(details?.CoverLargeUrl);
-        var bytes = await agent.DownloadCover(large, thumbnail, cancellationToken);
-        if (bytes is null)
+        var cover = await agent.DownloadCover(large, thumbnail, cancellationToken);
+        if (cover is null)
             return (null, Results.Json(new { message = "Could not save a local copy of the AniList cover. Try again." }, statusCode: 502));
 
-        return (new(null, new(bytes, null, "AniList cover"), ProviderId, thumbnail, large), null);
+        return (new(null, new(cover.Encoded, null, "AniList cover", cover.SourceSha256), ProviderId, thumbnail, large), null);
     }
 }
 
@@ -38,6 +38,7 @@ internal static class SeriesCoverEndpoints
     public static void MapSeriesCovers(this RouteGroupBuilder library)
     {
         var series = library.MapGroup("/{root:guid}/series/{seriesKey}");
+        series.MapAniListCoverRefresh();
         series.MapGet("/cover-options", (Guid root, string seriesKey, bool? published, int? offset, int? limit, string? fileId, LibraryStore store) =>
         {
             if (!LibraryEndpoints.IsSeriesKey(seriesKey) || !LibraryEndpoints.IsValidPage(offset, limit) || (fileId is not null && !LibraryEndpoints.IsFileId(fileId))) return Results.BadRequest();
@@ -68,7 +69,7 @@ internal static class SeriesCoverEndpoints
                 if (cover is null)
                     return Results.Json(new { message = "Could not save a local copy of the AniList cover. Try again." }, statusCode: 502);
 
-                return store.SetSeriesCover(root, key, published == true, upload: cover, expectedProvider: source)
+                return store.SetSeriesCover(root, key, published == true, upload: cover.Encoded, expectedProvider: source, sourceSha256: cover.SourceSha256)
                     ? Results.NoContent() : Results.Conflict(new { message = "The AniList cover changed while downloading. Reopen the cover options." });
             }
             return store.SetSeriesCover(root, key, published == true, change.CandidateId)

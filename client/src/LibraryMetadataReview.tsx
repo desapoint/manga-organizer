@@ -7,18 +7,21 @@ import { ROOTS_URL } from './library';
 import { CoverPreview } from './SeriesCover';
 import { AniListMatchSearchDialog, type Metadata } from './SeriesInfo';
 import { useToast } from './Toast';
-import { Button, Modal, ModalFooter } from './ui';
+import { Button, Modal, ModalFooter, ProgressBar } from './ui';
+import { creditSourceName } from './SeriesStaffFields';
+import type { CreditOrigin, StaffCredit } from './SeriesStaffFields';
 
 type Mode = 'missing' | 'all';
-type Source = { id: string; label: string; description: string; canLink: boolean };
-type Artwork = { thumbnail: string; large?: string };
-type Origin = { source: string; observedAt?: string; reference?: string };
-type Value = { text: string | null; origin: Origin; artwork?: Artwork };
+type Source = { id: string; label: string; description: string; canLink: boolean; canRefresh: boolean };
+type Artwork = { thumbnail: string; large?: string; width?: number; height?: number };
+type Value = { text: string | null; origin: CreditOrigin; artwork?: Artwork; staff?: StaffCredit[] };
 type Field = { key: string; label: string; current: Value; candidates: Record<string, Value>; recommended: string; needsReview: boolean };
 type Row = { seriesKey: string; title?: string; status: 'skipped' | 'failed' | 'ready' | 'unchanged' | 'updated'; fields: Field[];
-  link?: { providerId: number; title: string; artwork?: Artwork; pending: boolean }; message?: string };
+  link?: { providerId: number; title: string; artwork?: Artwork; pending: boolean }; message?: string;
+  fieldsUpdated: number; fieldsHeld: number; linkUpdated: boolean };
 type Batch = { id: string; mode: Mode; state: 'checking' | 'ready' | 'applying' | 'complete' | 'failed'; total: number;
-  sources: Source[]; rows: Row[]; error?: string };
+  sources: Source[]; rows: Row[]; error?: string;
+  progress?: { stage: 'scan' | 'match' | 'source' | 'apply'; processed: number; total: number } };
 type Choices = Record<string, Record<string, string>>;
 const currentValue = 'current';
 
@@ -34,23 +37,26 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
   const [batch, setBatch] = useState<Batch | null>(null);
   const [sources, setSources] = useState<Source[] | null>(null);
   const [allowed, setAllowed] = useState<string[]>(['anilist']);
+  const [includeArtwork, setIncludeArtwork] = useState(false);
+  const [unattended, setUnattended] = useState(false);
   const [open, setOpen] = useState(!action);
-  const [prepare, setPrepare] = useState(true);
+  const [reviewId, setReviewId] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [choices, setChoices] = useState<Choices>({});
   const [reviewOnly, setReviewOnly] = useState(false);
   const notify = useToast();
   const active = batch?.state === 'checking' || batch?.state === 'applying';
-  const applied = batch?.rows.filter(row => row.status === 'updated').length ?? 0;
-  const failed = batch?.rows.filter(row => row.status === 'failed').length ?? 0;
-  const pending = batch?.rows.flatMap(row => {
+  const review = batch && batch.id === reviewId ? batch : null;
+  const reviewing = review?.state === 'ready';
+  const complete = review?.state === 'complete' || review?.state === 'failed';
+  const pending = reviewing ? review.rows.flatMap(row => {
     const fields = Object.fromEntries(row.fields.flatMap(field => {
       const source = selectedSource(choices, row, field);
       return source !== currentValue && field.candidates[source] ? [[field.key, source]] : [];
     }));
     return Object.keys(fields).length || row.link?.pending ? [{seriesKey: row.seriesKey, fields, link: !!row.link?.pending}] : [];
-  }) ?? [];
+  }) : [];
   const fieldCount = pending.reduce((sum, row) => sum + Object.keys(row.fields).length, 0);
   const linkCount = pending.filter(row => row.link).length;
   const refreshDone = useEffectEvent((status: Batch) => {
@@ -74,9 +80,8 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
         if (request.signal.aborted) return;
         if (status?.id !== batch?.id) setChoices({});
         setBatch(status);
-        if (batch?.state === 'applying' && (status?.state === 'complete' || status?.state === 'failed')) refreshDone(status);
+        if (active && status?.id === batch?.id && (status?.state === 'complete' || status?.state === 'failed')) refreshDone(status);
         if (status?.state === 'checking' || status?.state === 'applying') {
-          setPrepare(false);
           timer = window.setTimeout(poll, 1000);
         }
       } catch {
@@ -88,7 +93,7 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
   }, [url, visible, active, batch?.id, batch?.state, open, sending, onSignedOut]);
 
   useEffect(() => {
-    if (!open || !prepare) return;
+    if (!open || review || sources !== null) return;
     const request = new AbortController();
     void fetch(`${url}/sources`, { signal: request.signal }).then(async response => {
       if (response.status === 401) return onSignedOut();
@@ -97,9 +102,9 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
       if (!request.signal.aborted) setSources(available);
     }).catch(() => { if (!request.signal.aborted) setError('Could not load metadata sources.'); });
     return () => request.abort();
-  }, [open, prepare, url, onSignedOut]);
+  }, [open, review, sources, url, onSignedOut]);
 
-  async function send(path: string, data: object, target?: string) {
+  async function send(path: string, data: object, target?: string, refreshedSource?: string) {
     setSending(true);
     setError('');
     try {
@@ -112,9 +117,11 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
       }
       const next = await response.json() as Batch;
       if (target) setChoices(previous => { const updated = {...previous}; delete updated[target]; return updated; });
+      if (refreshedSource) setChoices(previous => Object.fromEntries(Object.entries(previous).map(([key, fields]) =>
+        [key, Object.fromEntries(Object.entries(fields).filter(([, source]) => source !== refreshedSource))])));
       if (!path) { setChoices({}); setReviewOnly(false); }
       setBatch(next);
-      setPrepare(false);
+      setReviewId(next.id);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not update library metadata.');
     } finally {
@@ -123,9 +130,11 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
   }
 
   function show() {
-    setPrepare(!batch || (!active && keys.length > 0 &&
-      (batch.state === 'complete' && !batch.rows.some(row => row.status === 'failed') ||
-        batch.state === 'ready' && batch.rows.some(row => !keys.includes(row.seriesKey)))));
+    setReviewId(null);
+    setIncludeArtwork(false);
+    setUnattended(false);
+    setChoices({});
+    setReviewOnly(false);
     setError('');
     setOpen(true);
   }
@@ -136,21 +145,20 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
     onClose?.();
   }
 
-  function start(mode: Mode) { void send('', {mode, sources: allowed, seriesKeys: keys}); }
-  const reviewCount = batch?.rows.flatMap(row => row.fields).filter(field => field.needsReview).length ?? 0;
+  function start(mode: Mode) { void send('', {mode, sources: allowed, seriesKeys: keys, includeArtwork, unattended}); }
+  const reviewCount = review?.rows.flatMap(row => row.fields).filter(field => field.needsReview).length ?? 0;
   const allowStart = !sending && !active && keys.length > 0 && sources?.some(source => allowed.includes(source.id));
-  const status = !batch ? '' : batch.state === 'checking' ? (batch.rows.length === batch.total ? 'Refreshing match…' : `Checked ${batch.rows.length} of ${batch.total} series…`)
-    : batch.state === 'applying' ? `Applying updates · ${applied} series saved…` : batch.state === 'complete' ? `${applied} updated · ${failed} failed`
-    : batch.state === 'failed' ? 'The batch stopped. Start a new preview to continue.'
-    : `${batch.rows.length} series · ${fieldCount} field ${fieldCount === 1 ? 'change' : 'changes'}${linkCount ? ` · ${linkCount} pending ${linkCount === 1 ? 'link' : 'links'}` : ''}`;
+  const finished = batch?.state === 'complete' || batch?.state === 'failed';
 
   return <>
     {action?.(<Button variant="secondary" icon={RefreshCw} disabled={!keys.length && !batch} onClick={show}>
       {active ? 'Metadata update in progress' : 'Update metadata'}
     </Button>)}
-    {open && <Modal title="Update series metadata" wide className={!prepare ? 'w-[min(76rem,calc(100%-2rem))]' : undefined} onClose={close}>
-      {(error || batch?.error && !prepare) && <p role="alert" className="my-1 text-sm text-danger">{error || batch?.error}</p>}
-      {prepare ? <fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0">
+    {open && <Modal title={complete ? 'Metadata update results' : 'Update series metadata'} wide
+      className={reviewing ? 'w-[min(76rem,calc(100%-2rem))]' : undefined}
+      bodyClassName={reviewing ? 'flex flex-col overflow-y-hidden!' : undefined} onClose={close}>
+      {(error || review?.error) && <p role="alert" className="my-1 shrink-0 text-sm text-danger">{error || review?.error}</p>}
+      {!review ? <fieldset className="m-0 grid min-w-0 gap-2 border-0 p-0">
         <legend className="mb-2 font-semibold">Metadata sources <span className="ms-2 text-sm font-normal text-muted">{keys.length} selected series</span></legend>
         {!sources && !error && <p role="status" className="m-0 text-sm text-muted">Loading sources…</p>}
         {sources?.map(source => <SelectionCheckbox key={source.id} label={source.label} checked={allowed.includes(source.id)} showLabel
@@ -158,38 +166,103 @@ export function MetadataRefreshAction({ rootId, keys, visible, onSignedOut, onCh
           className="grid min-h-12 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 gap-y-0.5 rounded-lg border border-line bg-inset px-3 py-2 hover:border-control">
           <span className="col-start-2 text-xs text-muted">{source.description}</span>
         </SelectionCheckbox>)}
-      </fieldset> : batch && <>
-        <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-          <p role="status" className="m-0 text-sm text-muted">{status}</p>
-          {reviewCount > 0 && batch.state === 'ready' && <Button size="compact" variant={reviewOnly ? 'secondary' : 'ghost'}
+        <div className="mt-2 grid gap-1 border-t border-line pt-2">
+          <SelectionCheckbox label="Include cover artwork" checked={includeArtwork} showLabel onChange={() => setIncludeArtwork(value => !value)} />
+          <SelectionCheckbox label="Run unattended" checked={unattended} showLabel onChange={() => setUnattended(value => !value)} />
+          <p className="m-0 text-xs text-muted">Apply recommended updates automatically and leave conflicting or protected values for review later.</p>
+        </div>
+        {batch && (active || finished) && <Button variant="ghost" className="mt-1 justify-self-start" onClick={() => setReviewId(batch.id)}>
+          {active ? 'View running update' : 'View last results'}
+        </Button>}
+      </fieldset> : reviewing ? <>
+        <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
+          <p role="status" className="m-0 text-sm text-muted">{review.rows.length} series · {fieldCount} field {fieldCount === 1 ? 'change' : 'changes'}
+            {linkCount > 0 && ` · ${linkCount} pending ${linkCount === 1 ? 'link' : 'links'}`}</p>
+          {reviewCount > 0 && <Button size="compact" variant={reviewOnly ? 'secondary' : 'ghost'}
             aria-pressed={reviewOnly} onClick={() => setReviewOnly(value => !value)}>Needs review ({reviewCount})</Button>}
         </div>
-        {batch.rows.length > 0 && <MetadataComparison key={`${batch.id}/${reviewOnly}`} rootId={rootId} batch={batch} choices={choices} onChoose={setChoices}
-          reviewOnly={reviewOnly} locked={batch.state !== 'ready' || sending} onSignedOut={onSignedOut}
-          onMatch={(row, providerId) => void send(`/${batch.id}/series/${row.seriesKey}/anilist`, {providerId}, row.seriesKey)} />}
-      </>}
+        <MetadataComparison key={`${review.id}/${reviewOnly}`} rootId={rootId} batch={review} choices={choices} onChoose={setChoices}
+          reviewOnly={reviewOnly} locked={sending} onSignedOut={onSignedOut}
+          onRefresh={source => void send(`/${review.id}/sources/${source}/refresh`, {}, undefined, source)}
+          onMatch={(row, providerId) => void send(`/${review.id}/series/${row.seriesKey}/anilist`, {providerId}, row.seriesKey)} />
+      </> : complete ? <MetadataResults batch={review} /> : <MetadataProgress batch={review} />}
       <ModalFooter>
         <Button variant="ghost" disabled={sending || batch?.state === 'applying' && !action} onClick={close}>Close</Button>
-        {prepare ? <>
+        {!review ? <>
           <Button variant="secondary" disabled={!allowStart} onClick={() => start('all')}>Refresh all</Button>
           <Button disabled={!allowStart} onClick={() => start('missing')}>Fill in missing</Button>
-        </> : batch && !active && <>
-          <Button variant="secondary" icon={ArrowLeft} disabled={!keys.length || sending} onClick={() => { setError(''); setPrepare(true); }}>Sources</Button>
-          {batch.state === 'ready' && <Button disabled={sending || pending.length === 0}
-            onClick={() => void send(`/${batch.id}/apply`, {selections: pending})}>Apply updates</Button>}
+        </> : !active && <>
+          <Button variant="secondary" icon={ArrowLeft} disabled={!keys.length || sending} onClick={() => { setError(''); setReviewId(null); }}>Sources</Button>
+          {reviewing && <Button disabled={sending || pending.length === 0}
+            onClick={() => void send(`/${review.id}/apply`, {selections: pending})}>Apply updates</Button>}
         </>}
       </ModalFooter>
     </Modal>}
   </>;
 }
 
-function MetadataComparison({ rootId, batch, choices, onChoose, reviewOnly, locked, onSignedOut, onMatch }: {
+function MetadataProgress({ batch }: { batch: Batch }) {
+  const progress = batch.progress;
+  const message = !progress ? 'Starting update…' : progress.stage === 'match' ? 'Refreshing match…'
+    : `${{ scan: 'Checked', apply: 'Processed', source: 'Refreshed' }[progress.stage]} ${progress.processed.toLocaleString()} of ${progress.total.toLocaleString()} ${progress.stage === 'apply' ? 'updates' : 'series'}…`;
+  return <div className="grid gap-2 py-4">
+    <p role="status" className="m-0 text-sm text-muted">{message}</p>
+    <ProgressBar aria-label="Metadata update progress" variant="striped" animated
+      value={progress?.stage !== 'match' && progress?.total ? progress.processed : undefined} max={progress?.total || 1} />
+  </div>;
+}
+
+function MetadataResults({ batch }: { batch: Batch }) {
+  const counts = { updated: 0, unchanged: 0, skipped: 0, failed: 0 };
+  let fields = 0;
+  let held = 0;
+  let links = 0;
+  for (const row of batch.rows) {
+    if (row.status !== 'ready') counts[row.status]++;
+    fields += row.fieldsUpdated;
+    held += row.fieldsHeld;
+    if (row.linkUpdated) links++;
+  }
+  const unprocessed = batch.total - Object.values(counts).reduce((sum, count) => sum + count, 0);
+  const stats = [
+    { label: 'Updated', count: counts.updated }, { label: 'Unchanged', count: counts.unchanged },
+    { label: 'Missed', count: counts.skipped }, { label: 'Failed', count: counts.failed },
+  ];
+  const details = batch.rows.filter(row => row.message || row.fieldsHeld > 0);
+  return <div className="grid gap-3">
+    <dl className="m-0 grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="Series results">
+      {stats.map(({label, count}) => <div key={label} className="grid gap-0.5 rounded-lg border border-line bg-inset px-3 py-2">
+        <dt className="text-sm text-muted">{label}</dt><dd className="m-0 text-lg font-semibold tabular-nums">{count.toLocaleString()}</dd>
+      </div>)}
+    </dl>
+    <p role="status" className="m-0 text-sm text-muted">
+      {fields.toLocaleString()} {fields === 1 ? 'field' : 'fields'} updated
+      {links > 0 && ` · ${links.toLocaleString()} ${links === 1 ? 'link' : 'links'} updated`}
+      {held > 0 && ` · ${held.toLocaleString()} ${held === 1 ? 'field' : 'fields'} held for review`}
+      {unprocessed > 0 && ` · ${unprocessed.toLocaleString()} series left unprocessed`}
+    </p>
+    {batch.state === 'failed' && <p role="alert" className="m-0 text-sm text-danger">The update stopped before finishing.</p>}
+    {details.length > 0 && <details className="rounded-lg border border-line bg-inset p-3">
+      <summary className="cursor-pointer text-sm font-semibold">Result details ({details.length.toLocaleString()})</summary>
+      <ul className="m-0 mt-2 grid list-none gap-2 p-0 text-sm">
+        {details.map(row => <li key={row.seriesKey} className="grid gap-0.5 wrap-anywhere">
+          <strong>{row.title ?? 'Series unavailable'}</strong>
+          {row.message && <span className={row.status === 'failed' ? 'text-danger' : 'text-muted'}>{row.message}</span>}
+          {row.fieldsHeld > 0 && <span className="text-muted">{row.fieldsHeld.toLocaleString()} {row.fieldsHeld === 1 ? 'field' : 'fields'} held for review</span>}
+        </li>)}
+      </ul>
+    </details>}
+  </div>;
+}
+
+function MetadataComparison({ rootId, batch, choices, onChoose, reviewOnly, locked, onSignedOut, onMatch, onRefresh }: {
   rootId: string; batch: Batch; choices: Choices; onChoose: (update: (previous: Choices) => Choices) => void;
   reviewOnly: boolean; locked: boolean; onSignedOut: () => void; onMatch: (row: Row, id: number | null) => void;
+  onRefresh: (source: string) => void;
 }) {
   const [expanded, setExpanded] = useState<{ title: string; value: string } | null>(null);
   const [page, setPage] = useState(0);
-  const columns = [{id: currentValue, label: 'Current value'}, ...batch.sources];
+  const columns = [{id: currentValue, label: 'Current value', canRefresh: false}, ...batch.sources];
   const rows = reviewOnly ? batch.rows.filter(row => row.fields.some(field => field.needsReview)) : batch.rows;
   const fieldsFor = (row: Row) => reviewOnly ? row.fields.filter(field => field.needsReview) : row.fields;
   const visible = rows.flatMap(row => fieldsFor(row).map(field => ({row, field})));
@@ -209,12 +282,12 @@ function MetadataComparison({ rootId, batch, choices, onChoose, reviewOnly, lock
   }
 
   return <>
-    {lastPage > 0 && <nav aria-label="Metadata review pages" className="mb-2 flex flex-wrap items-center justify-end gap-2 text-sm">
+    {lastPage > 0 && <nav aria-label="Metadata review pages" className="mb-2 flex shrink-0 flex-wrap items-center justify-end gap-2 text-sm">
       <span className="mr-auto text-muted">{pageNumber * pageSize + 1}–{Math.min((pageNumber + 1) * pageSize, rows.length)} of {rows.length} series</span>
       <Button size="compact" variant="secondary" disabled={pageNumber === 0} onClick={() => setPage(pageNumber - 1)}>Previous</Button>
       <Button size="compact" variant="secondary" disabled={pageNumber === lastPage} onClick={() => setPage(pageNumber + 1)}>Next</Button>
     </nav>}
-    <div className="max-h-[58dvh] overflow-auto overscroll-contain rounded-lg border border-line" tabIndex={0} aria-label="Metadata comparison table">
+    <div className="min-h-0 flex-1 overflow-auto overscroll-contain rounded-lg border border-line" tabIndex={0} aria-label="Metadata comparison table">
       <table className="w-full table-fixed border-separate border-spacing-0 text-sm" style={{minWidth: `${9 + columns.length * 11}rem`}}>
         <thead className="sticky top-0 z-10 bg-elevated text-start">
           <tr>
@@ -224,8 +297,13 @@ function MetadataComparison({ rootId, batch, choices, onChoose, reviewOnly, lock
               const selected = eligible.filter(({row, field}) => selectedSource(choices, row, field) === column.id).length;
               const all = selected > 0 && selected === eligible.length;
               return <th key={column.id} scope="col" className="border-b border-s border-line px-2 text-start">
-                <SelectionCheckbox label={column.label} showLabel checked={all ? true : selected ? 'mixed' : false}
-                  disabled={locked || eligible.length === 0} onChange={() => choose(column.id, eligible, all && column.id !== currentValue)} />
+                <div className="flex items-center justify-between gap-1">
+                  <SelectionCheckbox label={column.label} showLabel checked={all ? true : selected ? 'mixed' : false}
+                    disabled={locked || eligible.length === 0} onChange={() => choose(column.id, eligible, all && column.id !== currentValue)} />
+                  {column.canRefresh && <Button variant="ghost" size="icon" icon={RefreshCw} disabled={locked}
+                    aria-label={`Refresh ${column.label} results`} title={`Refresh ${column.label} results`}
+                    onClick={() => onRefresh(column.id)} />}
+                </div>
               </th>;
             })}
           </tr>
@@ -257,12 +335,23 @@ function MetadataComparison({ rootId, batch, choices, onChoose, reviewOnly, lock
                   <SelectionCheckbox label={`${row.title} · ${field.label} · ${column.label}`} checked={selected} disabled={locked}
                     onChange={() => choose(column.id, [{row, field}])} className="grid size-8 shrink-0 place-items-center" />
                   <div className="grid min-w-0 flex-1 gap-1 py-1">
-                    {value.artwork ? <CoverPreview title={row.title ?? field.label} source={column.label} src={value.artwork.thumbnail}
-                      largeSrc={value.artwork.large} className="h-16 w-11 rounded" />
-                      : <span className="line-clamp-3 wrap-anywhere">{value.text ?? 'Empty'}</span>}
-                    {!value.artwork && (value.text?.length ?? 0) > 100 && <Button variant="ghost" size="compact" className="justify-self-start px-1"
+                    {value.artwork ? <>
+                      <CoverPreview title={row.title ?? field.label} source={column.label} src={value.artwork.thumbnail}
+                        largeSrc={value.artwork.large} className="h-16 w-11 rounded" />
+                      {value.artwork.width && value.artwork.height && <span className="text-xs text-muted">
+                        {value.artwork.width} × {value.artwork.height}
+                      </span>}
+                    </>
+                      : value.staff?.length ? <ul className="m-0 grid gap-1.5 p-0">
+                        {value.staff.map((credit, index) => <li key={index}>
+                          <span className="wrap-anywhere">{credit.role ? `${credit.name} (${credit.role})` : credit.name}</span>
+                          <ValueOrigin origin={credit.origin} sources={batch.sources} />
+                        </li>)}
+                      </ul> : <span className="line-clamp-3 wrap-anywhere">{value.text ?? 'Empty'}</span>}
+                    {!value.artwork && !value.staff?.length && (value.text?.length ?? 0) > 100 && <Button variant="ghost" size="compact" className="justify-self-start px-1"
                       onClick={() => setExpanded({title: `${field.label} · ${column.label}`, value: value.text!})}>View full value</Button>}
-                    {(value.text || value.artwork || value.origin.source === 'manual') && <ValueOrigin origin={value.origin} sources={batch.sources} />}
+                    {!value.staff?.length && (value.text || value.artwork || value.origin.source === 'manual') &&
+                      <ValueOrigin origin={value.origin} sources={batch.sources} />}
                   </div>
                 </div> : <span className="block px-1 py-2 text-xs text-muted">Unavailable</span>}
               </td>;
@@ -277,9 +366,9 @@ function MetadataComparison({ rootId, batch, choices, onChoose, reviewOnly, lock
   </>;
 }
 
-function ValueOrigin({ origin, sources }: { origin: Origin; sources: Source[] }) {
+function ValueOrigin({ origin, sources }: { origin: CreditOrigin; sources: Source[] }) {
   const name = sources.find(source => source.id === origin.source)?.label ??
-    ({anilist:'AniList', comicinfo:'ComicInfo', manual:'Manual', legacy:'Source unknown', automatic:'Automatic cover'} as Record<string, string>)[origin.source];
+    (origin.source === 'automatic' ? 'Automatic cover' : creditSourceName(origin.source));
   const date = origin.observedAt ? new Date(origin.observedAt) : null;
   return <div className="text-xs text-muted wrap-anywhere">
     {origin.reference?.startsWith('https://anilist.co/manga/') ? <a className="text-accent-readable" href={origin.reference} target="_blank" rel="noreferrer">{name}</a>

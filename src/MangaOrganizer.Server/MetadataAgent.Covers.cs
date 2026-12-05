@@ -1,10 +1,14 @@
+using System.Security.Cryptography;
+
 namespace MangaOrganizer.Server;
+
+internal sealed record ProviderCoverDownload(byte[] Encoded, byte[] SourceSha256);
 
 internal sealed partial class MetadataAgent
 {
     private const int MaxProviderCoverBytes = 8 * 1024 * 1024;
 
-    public async Task<byte[]?> DownloadCover(string? large, string thumbnail, CancellationToken cancellationToken)
+    public async Task<ProviderCoverDownload?> DownloadCover(string? large, string thumbnail, CancellationToken cancellationToken)
     {
         foreach (var source in new[] { large, thumbnail }.OfType<string>().Distinct(StringComparer.Ordinal))
         {
@@ -28,7 +32,7 @@ internal sealed partial class MetadataAgent
                 }
                 data.Position = 0;
                 if (RasterImage.Read(data, data.Length, MaxProviderCoverBytes) is { } image &&
-                    CoverCache.Encode(image) is { } encoded) return encoded;
+                    CoverCache.Encode(image) is { } encoded) return new(encoded, SHA256.HashData(image.Bytes));
             }
             catch (Exception error) when (error is HttpRequestException or IOException ||
                 error is OperationCanceledException && !cancellationToken.IsCancellationRequested)

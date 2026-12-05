@@ -302,6 +302,7 @@ def verify_web_setup(executable, fixture, media):
             DROP TABLE content_metadata;
             DROP TABLE series_metadata_binding;
             DROP TABLE series_metadata_provider;
+            DROP TABLE provider_metadata_cache;
             DROP TABLE series_metadata;
             DROP INDEX library_file_content;
             DROP INDEX library_file_series;
@@ -1386,7 +1387,9 @@ def verify_external_metadata(executable, fixture):
                     "coverImage": {"medium": cover, "extraLarge": larger_cover}, "staff": {"edges": [
                         {"role": "Story & Art", "node": {"name": {"full": "Fixture Author"}}}]},
                     "tags": [{"name": "Doujinshi"}, {"name": "Hidden outcome", "isMediaSpoiler": True}]}
-    no_cover = {"id": 456, "title": {"romaji": "Cover fallback"}, "status": "FINISHED", "chapters": 1,
+    no_cover = {"id": 456, "title": {"romaji": "Cover fallback", "native": "表紙"}, "status": "FINISHED", "chapters": 1,
+                "synonyms": ["One-shot alias", "Another one-shot title", "one-shot alias"],
+                "staff": {"edges": [{"role": "Story & Art", "node": {"name": {"full": "One-shot creator"}}}]},
                 "coverImage": {"medium": "https://s4.anilist.co.invalid/file/anilistcdn/media/manga/cover/fake.jpg"}}
 
     shared_work = {"id": 789, "title": {"english": "Shared work fixture"}, "chapters": 4, "volumes": 2}
@@ -1395,15 +1398,21 @@ def verify_external_metadata(executable, fixture):
                   for identifier, label in ((142, "North"), (143, "South"), (144, "Matched Local"))}
     release_progress = {"id": 123, "status": "FINISHED", "chapters": 15, "volumes": 4}
     cover_requests = []
+    bulk_reads = []
+    intake_cover_requests = []
+    cover_prefix = "/file/anilistcdn/media/manga/cover/"
+    artwork = {cover_prefix + "large/fixture.jpg": synthetic_png(35, 65, 120)}
+    intake_artwork = {cover_prefix + "large/intake.jpg": synthetic_png(190, 80, 42, 98, 160),
+                      cover_prefix + "medium/intake.jpg": synthetic_png(190, 80, 42, 20, 30)}
     reject_cover = threading.Event()
 
     class Provider(BaseHTTPRequestHandler):
         def do_GET(self):
-            cover_requests.append(self.path)
-            if reject_cover.is_set() or not self.path.endswith("/large/fixture.jpg"):
+            (intake_cover_requests if self.path in intake_artwork else cover_requests).append(self.path)
+            data = intake_artwork.get(self.path) or artwork.get(self.path)
+            if reject_cover.is_set() or data is None:
                 self.send_error(404)
                 return
-            data = synthetic_png(35, 65, 120)
             self.send_response(200)
             self.send_header("Content-Type", "image/png")
             self.send_header("Content-Length", str(len(data)))
@@ -1420,7 +1429,9 @@ def verify_external_metadata(executable, fixture):
             elif variables == {"title": "Issue 01"}:
                 response = {"data": {"Page": {"media": [media_result, no_cover]}}}
             elif variables == {"title": "One Lucky Day"}:
-                response = {"data": {"Page": {"media": [no_cover]}}}
+                intake = {**no_cover, "coverImage": {"medium": "https://s4.anilist.co" + cover_prefix + "medium/intake.jpg",
+                                                    "extraLarge": "https://s4.anilist.co" + cover_prefix + "large/intake.jpg"}}
+                response = {"data": {"Page": {"media": [intake]}}}
             elif variables == {"id": 123}:
                 response = {"data": {"Media": media_result}}
             elif variables == {"id": 456}:
@@ -1428,6 +1439,7 @@ def verify_external_metadata(executable, fixture):
             elif variables == {"id": 789}:
                 response = {"data": {"Media": shared_work}}
             elif variables.get("id") in bulk_works:
+                bulk_reads.append(variables["id"])
                 response = {"data": {"Media": bulk_works[variables["id"]]}}
             elif variables.get("title", "").endswith(" grouping fixture"):
                 response = {"data": {"Page": {"media": []}}}
@@ -1496,8 +1508,13 @@ def verify_external_metadata(executable, fixture):
                 cover_requests.clear()
                 saved = json.loads(browser.request(endpoint, 200, method="PUT", token=browser.csrf(),
                     body={"providerId": 123, "cover": {"kind": "anilist", "providerId": 123}}))
-                assert saved == result and json.loads(browser.request(f"{url}/details", 200))["metadata"] == result
+                assert {key: value for key, value in saved.items() if key != "staff"} == {
+                    key: value for key, value in result.items() if key != "staff"}
+                assert json.loads(browser.request(f"{url}/details", 200))["metadata"] == saved
                 assert saved["author"] == saved["artist"] == "Fixture Author"
+                (provider_credit,) = saved["staff"]
+                assert (provider_credit["name"], provider_credit["role"]) == ("Fixture Author", "Story & Art")
+                assert provider_credit["origin"]["source"] == "anilist" and provider_credit["origin"]["observedAt"]
                 assert json.loads(browser.request(url + "/cover-options", 200))["hasCachedAniListCover"]
                 cached_cover = browser.request(url + "/cover", 200)
                 assert cached_cover.startswith(b"RIFF") and cached_cover[8:12] == b"WEBP"
@@ -1524,6 +1541,16 @@ def verify_external_metadata(executable, fixture):
                 (association_target,) = json.loads(browser.request("/api/file-associations/series?search=different%2C+local", 200))["items"]
                 assert association_target["alternateTitles"] == aliases
                 assert json.loads(browser.request(f"{url}/details", 200))["metadata"] == corrected
+                browser.request(endpoint, 400, method="PUT", token=browser.csrf(), body={**edit, "staff": [{"name": " "}]})
+                browser.request(endpoint, 409, method="PUT", token=browser.csrf(), body={**edit, "providerId": 123,
+                    "useEditedFields": True, "staff": [{"name": "Unverified provider credit", "fromAniList": True}]})
+                staff = [{"name": "Fixture Author", "role": "Story & Art"}, {"name": "Local letterer", "role": "Lettering"}]
+                updated_staff = json.loads(browser.request(endpoint, 200, method="PUT", token=browser.csrf(),
+                    body={**edit, "staff": staff}))["staff"]
+                assert updated_staff[0] == provider_credit
+                assert (updated_staff[1]["name"], updated_staff[1]["role"], updated_staff[1]["origin"]["source"]) == (
+                    "Local letterer", "Lettering", "manual")
+                assert json.loads(browser.request(f"{url}/details", 200))["metadata"]["staff"] == updated_staff
                 collections = "/api/library/collections"
                 assert json.loads(browser.request(f"{LIBRARY_ROOTS}/{root_id}/tags", 200)) == ["Doujinshi"]
                 tagged = browser.series(root_id, "?includeTag=doujinshi")
@@ -1586,8 +1613,23 @@ def verify_external_metadata(executable, fixture):
                         break
                     time.sleep(0.1)
                 assert proposal["candidates"] and proposal["candidates"][0]["match"]["providerId"] == 456
-                browser.request(f"/api/metadata-suggestions/{root_id}/{one_shot['key']}", 200, method="POST", token=browser.csrf(),
-                                body={"providerId": 456, "revision": proposal["revision"]})
+                confirmed = json.loads(browser.request(f"/api/metadata-suggestions/{root_id}/{one_shot['key']}", 200,
+                    method="POST", token=browser.csrf(), body={"providerId": 456, "revision": proposal["revision"],
+                                                               "cover": {"kind": "anilist", "providerId": 456}}))
+                imported_titles = ["表紙", "One-shot alias", "Another one-shot title"]
+                assert confirmed["alternateTitles"] == imported_titles
+                (intake_credit,) = confirmed["staff"]
+                assert confirmed["author"] == confirmed["artist"] == "One-shot creator"
+                assert intake_credit["origin"]["source"] == "anilist" and intake_credit["origin"]["observedAt"]
+                assert intake_cover_requests == [cover_prefix + "large/intake.jpg"]
+                assert webp_dimensions(browser.request(single + "/cover", 200)) == (98, 160)
+                with closing(sqlite3.connect(fixture / "metadata-data" / "organizer.sqlite")) as database:
+                    stored_source = database.execute("""
+                        SELECT preference.source_sha256 FROM series_cover_preference preference
+                        JOIN series_metadata_provider link ON link.series_id = preference.series_id
+                        WHERE link.provider = 'anilist' AND link.external_id = '456'
+                        """).fetchone()
+                    assert stored_source == (sha256(intake_artwork[cover_prefix + "large/intake.jpg"]).digest(),)
                 (item,) = json.loads(browser.request(single + "/chapters?published=true", 200))["items"]
                 assert item["chapter"] == "1" and item["contentId"] and item["readableFiles"] == 1
                 assert json.loads(browser.request(single + "/chapter-releases?chapter=1&published=true", 200))[0]["contentId"] == item["contentId"]
@@ -1596,6 +1638,8 @@ def verify_external_metadata(executable, fixture):
                 wait_for_server(address)
                 browser = Browser(address)
                 browser.sign_in(password)
+                assert json.loads(browser.request(single + "/details?published=true", 200))["metadata"]["alternateTitles"] == imported_titles
+                assert browser.series(root_id, "?view=library&search=Another+one-shot+title")["items"][0]["key"] == one_shot["key"]
                 for collection in (manual, dynamic):
                     items = json.loads(browser.request(f"{collections}/{collection['id']}/series", 200))["items"]
                     assert [(item["rootId"], item["key"]) for item in items] == [(root_id, series["key"])]
@@ -1625,6 +1669,7 @@ def verify_external_metadata(executable, fixture):
                 assert removed["providerId"] is None and removed["providerDetails"] is None
                 assert removed["tags"] == original_tags and removed["title"] == edit["title"]
                 assert removed["alternateTitles"] == aliases
+                assert removed["staff"] == [updated_staff[1]]
                 browser.scan(root_id)
                 (published,) = browser.series(root_id, "?view=library&search=My+corrected+title")["items"]
                 assert published["fileCount"] == 1 and "aniList" not in published
@@ -1634,13 +1679,24 @@ def verify_external_metadata(executable, fixture):
                 wait_for_server(address)
                 browser = Browser(address)
                 browser.sign_in(password)
-                verify_library_series_batch(browser, root_id, media / "primary", bulk_works, dynamic)
+                verify_library_series_batch(browser, root_id, media / "primary", bulk_works, dynamic,
+                                            fixture / "metadata-data" / "organizer.sqlite", bulk_reads, artwork, cover_requests)
+            database_path = fixture / "metadata-data" / "organizer.sqlite"
+            with closing(sqlite3.connect(database_path)) as database, database:
+                database.execute("UPDATE provider_metadata_cache SET fetched_at = ? WHERE external_id = '142'",
+                                 (int(time.time() * 1000) - 8 * 60 * 60 * 1000,))
+                assert database.execute("SELECT COUNT(*) FROM provider_metadata_cache WHERE external_id = '142'").fetchone()[0] > 1
+            with start_app(executable, fixture / "metadata-data", media, None) as address:
+                wait_for_server(address)
+                with closing(sqlite3.connect(database_path)) as database:
+                    assert database.execute("SELECT COUNT(*) FROM provider_metadata_cache WHERE external_id = '142'").fetchone() == (0,)
+                    assert database.execute("SELECT COUNT(*) FROM provider_metadata_cache WHERE external_id = '144'").fetchone()[0] > 1
         finally:
             service.shutdown()
             server.join(timeout=5)
 
 
-def verify_library_series_batch(browser, root, path, works, dynamic_collection):
+def verify_library_series_batch(browser, root, path, works, dynamic_collection, database_path, bulk_reads, artwork_assets, cover_requests):
     titles = ("Batch refresh fixture North", "Batch refresh fixture South", "Batch refresh fixture Local")
     for i, title in enumerate(titles):
         with ZipFile(path / f"{title} Ch.1.cbz", "w") as archive:
@@ -1661,7 +1717,8 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection):
     north_edit = {"title": "Reviewed northern title", "kind": "manga", "author": "Manual author",
                   "summary": "Reviewed synopsis", "tags": [{"name": "Local tag", "spoiler": False}]}
     browser.request(urls[0] + "/metadata?published=true", 200, method="PUT", token=token, body=north_edit)
-    changed = {"staff": {"edges": [{"role": "Story", "node": {"name": {"full": "Provider author"}}}]},
+    changed = {"staff": {"edges": [{"role": "Story", "node": {"name": {"full": "Provider author"}}},
+                                  {"role": "Translator (English)", "node": {"name": {"full": "Provider translator"}}}]},
                "chapters": 8, "tags": [{"name": "New genre tag"}]}
     for identifier, work in works.items():
         works[identifier] = {**work, **changed}
@@ -1670,6 +1727,11 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection):
         return json.loads(browser.request(urls[index] + "/details?published=true", 200))["metadata"]
 
     refresh = base + "/metadata-refresh"
+    def expire(identifier):
+        with closing(sqlite3.connect(database_path)) as database, database:
+            database.execute("UPDATE provider_metadata_cache SET fetched_at = ? WHERE provider = 'anilist' AND external_id = ?",
+                             (int(time.time() * 1000) - 8 * 60 * 60 * 1000, str(identifier)))
+
     Browser(browser.url).request(refresh, 401)
     browser.request(refresh, 204)
     assert [source["id"] for source in json.loads(browser.request(refresh + "/sources", 200))] == ["anilist", "comicinfo"]
@@ -1711,6 +1773,15 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection):
     assert fields(batch["rows"][1])["author"]["needsReview"]
     assert fields(batch["rows"][1])["author"]["recommended"] == "current"
     assert set(fields(batch["rows"][1])["author"]["candidates"]) == {"anilist", "comicinfo"}
+    cached_at = fields(batch["rows"][0])["chapters"]["candidates"]["anilist"]["origin"]["observedAt"]
+    previous_calls = len(bulk_reads)
+    batch = preview("missing")
+    assert len(bulk_reads) == previous_calls
+    assert fields(batch["rows"][0])["chapters"]["candidates"]["anilist"]["origin"]["observedAt"] == cached_at
+    browser.request(f"{refresh}/{batch['id']}/sources/anilist/refresh", 202, method="POST", token=token)
+    batch = wait_batch("ready")
+    assert bulk_reads[previous_calls:] == [142, 143]
+    assert fields(batch["rows"][0])["chapters"]["candidates"]["anilist"]["origin"]["observedAt"] != cached_at
     assert details(0)["totalChapters"] is None and details(1)["author"] is None
     selected = choices(batch)
     selected[1]["fields"]["author"] = "comicinfo"
@@ -1721,8 +1792,11 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection):
     north = details(0)
     assert north["totalChapters"] == 8 and north["author"] == north_edit["author"] and north["tags"] == north_edit["tags"]
     assert north["providerDetails"]["genres"] == [] and details(1)["author"] == "Embedded writer"
+    assert {credit["role"]: credit["origin"]["source"] for credit in details(1)["staff"]} == {
+        "Story": "comicinfo", "Translator (English)": "anilist"}
 
     works[143] = {**works[143], "chapters": 9}
+    expire(143)
     batch = preview("all")
     north = fields(batch["rows"][0])
     south = fields(batch["rows"][1])
@@ -1736,6 +1810,8 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection):
     assert [row["status"] for row in apply(batch, selected)["rows"]] == ["updated", "failed", "skipped"]
     north = details(0)
     assert north["title"] == titles[0] and north["author"] == "Provider author" and not north.get("hasManualTags")
+    assert {credit["role"]: credit["origin"]["source"] for credit in north["staff"]} == {
+        "Story": "anilist", "Translator (English)": "anilist"}
     assert details(1)["title"] == south_edit["title"]
 
     batch = preview("all")
@@ -1754,9 +1830,69 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection):
     browser.request(urls[1] + "/metadata?published=true", 200, method="PUT", token=token,
                     body={**south_edit, "removeAniListLink": True, "expectedAniListId": 143})
     assert details(1)["providerId"] is None and details(1)["author"] == "Embedded writer"
+    assert [credit["origin"]["source"] for credit in details(1)["staff"]] == ["comicinfo"]
     assert details(1)["providerDetails"]["genres"] == ["Drama"]
     browser.request(urls[1] + "/metadata?published=true", 200, method="PUT", token=token, body=south_edit)
     assert details(1)["author"] == "Embedded writer"
+
+    artwork = "https://s4.anilist.co/file/anilistcdn/media/manga/cover/large/fixture.jpg"
+    works[142] = {**works[142], "chapters": 15, "coverImage": {"medium": artwork}}
+    expire(142)
+    cover_before = browser.request(urls[0] + "/cover", 200)
+    unattended = {"seriesKeys": keys[:2], "mode": "all", "sources": ["anilist"], "unattended": True}
+    browser.request(refresh, 202, method="POST", token=token, body=unattended)
+    north_row, south_row = wait_batch("complete")["rows"]
+    assert north_row["status"] == "updated" and north_row["fieldsUpdated"] == 1 and north_row["fieldsHeld"] == 1, north_row
+    assert south_row["status"] == "skipped" and details(1)["providerId"] is None
+    assert details(0)["totalChapters"] == 15 and details(0)["summary"] == north_edit["summary"]
+    assert details(0)["providerDetails"]["coverUrl"] is None and browser.request(urls[0] + "/cover", 200) == cover_before
+
+    resolved = {"seriesKeys": keys[:1], "mode": "missing", "sources": ["anilist"]}
+    works[142] = {**works[142], "volumes": 2}
+    expire(142)
+    browser.request(refresh, 202, method="POST", token=token, body=resolved)
+    (north_row,) = wait_batch("complete")["rows"]
+    assert north_row["status"] == "updated" and north_row["fieldsUpdated"] == 1 and details(0)["totalVolumes"] == 2
+    browser.request(refresh, 202, method="POST", token=token, body=resolved)
+    assert wait_batch("complete")["rows"][0]["status"] == "unchanged"
+
+    browser.request(refresh, 202, method="POST", token=token, body={**resolved, "mode": "all", "includeArtwork": True})
+    batch = wait_batch("ready")
+    cover_field = fields(batch["rows"][0])["cover"]
+    assert cover_field["needsReview"] and cover_field["recommended"] == "current"
+    assert cover_field["candidates"]["anilist"]["artwork"]["thumbnail"] == artwork
+    requests_before = len(cover_requests)
+    browser.request(refresh, 202, method="POST", token=token, body={**resolved, "mode": "all", "includeArtwork": True})
+    batch = wait_batch("ready")
+    assert len(cover_requests) == requests_before and fields(batch["rows"][0])["cover"]["needsReview"]
+    assert apply(batch, [{"seriesKey": keys[0], "fields": {"cover": "anilist"}, "link": False}])["rows"][0]["fieldsUpdated"] == 1
+    assert details(0)["providerDetails"]["coverUrl"] == artwork and browser.request(urls[0] + "/cover", 200) != cover_before
+
+    moved_path = "/file/anilistcdn/media/manga/cover/large/fixture-moved.jpg"
+    original_bytes = artwork_assets["/file/anilistcdn/media/manga/cover/large/fixture.jpg"]
+    artwork_assets[moved_path] = original_bytes
+    works[142] = {**works[142], "coverImage": {"medium": "https://s4.anilist.co" + moved_path}}
+    expire(142)
+    request = {**resolved, "mode": "all", "includeArtwork": True}
+    browser.request(refresh, 202, method="POST", token=token, body=request)
+    assert "cover" not in fields(wait_batch("ready")["rows"][0])
+    artwork_assets[moved_path] = synthetic_png(35, 65, 120, 130, 200)
+    expire(142)
+    browser.request(refresh, 202, method="POST", token=token, body=request)
+    batch = wait_batch("ready")
+    cover_field = fields(batch["rows"][0])["cover"]
+    assert cover_field["needsReview"] and cover_field["candidates"]["anilist"]["artwork"]["width"] == 130
+    artwork_assets[moved_path] = synthetic_png(75, 65, 120, 140, 210)
+    assert apply(batch, [{"seriesKey": keys[0], "fields": {"cover": "anilist"}, "link": False}])["rows"][0]["status"] == "failed"
+
+    cover_check = urls[0] + "/cover-preference/anilist"
+    reviewed = browser.request(cover_check, 200, method="POST", token=token)
+    assert webp_dimensions(reviewed) == (140, 210) and browser.headers["X-Cover-Matches"] == "false"
+    choice = {"revision": browser.headers["X-Cover-Revision"], "digest": browser.headers["X-Cover-Digest"]}
+    assert browser.request(urls[0] + "/cover", 200) != reviewed
+    browser.request(cover_check, 204, method="PUT", token=token, body=choice)
+    assert browser.request(urls[0] + "/cover", 200) == reviewed
+    browser.request(cover_check, 409, method="PUT", token=token, body=choice)
 
     collections = "/api/library/collections"
     manual = json.loads(browser.request(collections, 200, method="POST", token=token, body={"name": "Batch collection fixture"}))
@@ -1953,6 +2089,10 @@ def verify_yomi_reading(owner, root_id, path):
     assert json.loads(owner.request(series_url, 200))["author"] == "Fixture Writer"
     owner.request(f"{url}/metadata?published=true", 200, method="PUT", token=owner.csrf(), body={**unchanged, "author": ""})
     assert json.loads(owner.request(series_url, 200))["author"] is None
+    owner.request(f"{url}/metadata?published=true", 200, method="PUT", token=owner.csrf(), body={**unchanged,
+        "staff": [{"name": "New creator", "role": "Story & Art"}, {"name": "New editor", "role": "Editing"}]})
+    revised = json.loads(owner.request(series_url, 200))
+    assert revised["author"] == revised["artist"] == "New creator"
     assert [entry["chapter"] for entry in details["chapters"]] == ["10", "2", None]
     assert details["chapters"][-1]["title"].startswith("Volume 1")
     assert details["hasCover"]

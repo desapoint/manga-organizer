@@ -1,5 +1,5 @@
 import { ExternalLink, Eye, EyeOff, Link2, Pencil, Search, Save, Undo2, Unlink2 } from 'lucide-react';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { AniListCandidateReview } from './AniListCandidateReview';
 import type { CandidateReview } from './AniListCandidateReview';
@@ -13,6 +13,8 @@ import { CoverPreview, ProviderCoverPreview } from './SeriesCover';
 import { SeriesCoverEditor } from './SeriesCoverEditor';
 import { ChooseSeriesCover, coverForMatch, seriesCoverUrl } from './SeriesCoverPicker';
 import type { CoverChoice, CoverDraftProps } from './SeriesCoverPicker';
+import { SeriesStaffFields } from './SeriesStaffFields';
+import type { StaffCredit, StaffDraft } from './SeriesStaffFields';
 import { draftForTags, SeriesTagFields, tagsFromDraft } from './SeriesTags';
 import type { SeriesTag, TagDraft } from './SeriesTags';
 import { SummaryEditor, summaryStyle } from './SummaryEditor';
@@ -29,8 +31,7 @@ export type Metadata = {
   alternateTitles: string[];
   summary: string | null;
   summaryMarkup?: string | null;
-  manualAuthor?: string | null;
-  manualArtist?: string | null;
+  staff?: StaffCredit[];
   author?: string | null;
   artist?: string | null;
   status: string | null;
@@ -115,15 +116,17 @@ export function publicationType(metadata: Metadata) {
   return format === 'Light novel' ? format : metadata.kind === 'doujin' ? 'Doujin' : format ?? 'Manga';
 }
 
-function ProviderFacts({ details, tiles = false }: { details: AniListDetails; tiles?: boolean }) {
-  const years = publicationYears(details);
+function ProviderFacts({ metadata, tiles = false }: { metadata: Metadata; tiles?: boolean }) {
+  const details = metadata.providerDetails;
+  const years = details ? publicationYears(details) : undefined;
+  const genres = details?.genres ?? [];
   const facts = [
-    { label: 'Format', value: publicationFormat(details.format) },
+    { label: 'Format', value: publicationFormat(details?.format) },
     { label: 'Publication years', value: years },
-    { label: 'Country of origin', value: details.countryOfOrigin },
-    { label: 'Credits', value: details.credits.map(credit => credit.role ? `${credit.name} (${credit.role})` : credit.name).join(' · ') },
+    { label: 'Country of origin', value: details?.countryOfOrigin },
+    { label: 'Credits', value: staffCredits(metadata).map(credit => credit.role ? `${credit.name} (${credit.role})` : credit.name).join(' · ') },
   ].filter(fact => fact.value);
-  if (!facts.length && !details.genres.length) return null;
+  if (!facts.length && !genres.length) return null;
   return (
     <dl className={`m-0 grid gap-2 border-t border-line pt-3 text-sm wrap-anywhere ${tiles ? 'grid-cols-2' : ''}`}>
       {facts.map(({ label, value }) => <div key={label}
@@ -131,8 +134,8 @@ function ProviderFacts({ details, tiles = false }: { details: AniListDetails; ti
         <dt className={`font-semibold ${tiles ? '' : 'inline'}`}>{label}</dt>{' '}
         <dd className={`text-muted ${tiles ? '' : 'inline'}`}>{value}</dd>
       </div>)}
-      {details.genres.length > 0 && <div className="col-span-full">
-        <dt className="mb-1 font-semibold">Genres</dt><dd><MetadataTags names={details.genres} /></dd>
+      {genres.length > 0 && <div className="col-span-full">
+        <dt className="mb-1 font-semibold">Genres</dt><dd><MetadataTags names={genres} /></dd>
       </div>}
     </dl>
   );
@@ -161,14 +164,18 @@ function metadataFields(metadata: Metadata | null, title: string) {
     title: metadata?.title ?? title,
     kind,
     alternateTitles: alternateTitles(metadata),
-    author: metadata?.manualAuthor ?? '',
-    artist: metadata?.manualArtist ?? '',
     totalChapters: metadata?.totalChapters?.toString() ?? '',
     totalVolumes: metadata?.totalVolumes?.toString() ?? '',
     status: metadata?.status ?? '',
     summary: metadata?.summary ?? '',
     summaryMarkup: metadata?.summaryMarkup ?? '',
   };
+}
+
+function staffCredits(metadata: Metadata | null): StaffCredit[] {
+  return metadata?.staff ?? (metadata?.providerDetails?.credits ?? []).map(credit => ({
+    ...credit, origin: { source: metadata?.providerId ? 'anilist' : 'legacy' },
+  }));
 }
 
 function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loadProvider, save }: {
@@ -180,6 +187,10 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
   const titleId = useId();
   const formId = useId();
   const [fields, setFields] = useState(() => metadataFields(metadata, title));
+  const nextStaffId = useRef(0);
+  const [staff, setStaff] = useState<StaffDraft[]>(() => staffCredits(metadata ?? (linkSuggestion ? suggestion ?? null : null))
+    .map((credit, id) => ({ ...credit, id, fromAniList: !metadata && credit.origin.source === 'anilist' })));
+  const [staffEdited, setStaffEdited] = useState(false);
   const [hasKind, setHasKind] = useState(metadata !== null);
   const [draftLink, setDraftLink] = useState<Metadata | undefined>(() => linkSuggestion ? suggestion : undefined);
   const [removeMatch, setRemoveMatch] = useState(false);
@@ -200,6 +211,11 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
     suggestion && !removeMatch ? 'Suggested AniList match · Unlinked' : 'Unlinked from AniList';
   const statuses = fields.status && !metadataStatuses.some(option => option.value === fields.status)
     ? [...metadataStatuses, { value: fields.status, label: fields.status }] : metadataStatuses;
+  const visibleStaff = removeMatch ? staff.filter(row => row.origin.source !== 'anilist') : staff;
+
+  function addStaffIds(credits: StaffCredit[]): StaffDraft[] {
+    return credits.map(credit => ({ ...credit, id: --nextStaffId.current, fromAniList: credit.origin.source === 'anilist' }));
+  }
 
   function openSearch() {
     const unchanged = fields.title === (metadata?.title ?? title);
@@ -224,6 +240,12 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
     setSearchTitle(null);
     setRemoveMatch(false);
     setDraftLink(candidate);
+    if (staff.some(row => row.fromAniList) || staff.length === 0 && !staffEdited && !linked) {
+      const local = staff.filter(row => !row.fromAniList);
+      const proposed = staffCredits(candidate).filter(credit => !local.some(row => row.name === credit.name && row.role === credit.role));
+      setStaff([...local, ...addStaffIds(proposed)].slice(0, 200));
+      setStaffEdited(true);
+    }
     if (candidate.providerId !== match?.providerId && tagsFromDraft(tagDraft).length > 0) setTagMode('manual');
   }
 
@@ -243,8 +265,6 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
           kind: hasKind ? current.kind : incoming.kind,
           alternateTitles: [...current.alternateTitles, ...incoming.alternateTitles
             .filter(value => !existingTitles.has(value.toLowerCase()))].slice(0, 32),
-          author: current.author || incoming.author,
-          artist: current.artist || incoming.artist,
           totalChapters: current.totalChapters || incoming.totalChapters,
           totalVolumes: current.totalVolumes || incoming.totalVolumes,
           status: current.status.trim() ? current.status : incoming.status,
@@ -252,6 +272,12 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
           summaryMarkup: hasSummary ? current.summaryMarkup : incoming.summaryMarkup,
         };
       });
+      if (action !== 'tags') {
+        const credits = addStaffIds(staffCredits(source));
+        setStaff(current => action === 'replace' ? credits : [...current, ...credits.filter(credit =>
+          !current.some(saved => saved.name === credit.name && saved.role === credit.role))].slice(0, 200));
+        setStaffEdited(true);
+      }
       const sourceTags = source.providerDetails?.tags ?? [];
       const currentTags = tagsFromDraft(tagDraft);
       if (action !== 'fill' || currentTags.length === 0) {
@@ -275,6 +301,7 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
     try {
       await save({
         ...fields,
+        staff: staffEdited ? visibleStaff.map(({ name, role, fromAniList }) => ({ name, role, fromAniList })) : undefined,
         totalChapters: Number(fields.totalChapters) || null,
         totalVolumes: Number(fields.totalVolumes) || null,
         providerId: removeMatch ? null : draftLink?.providerId ?? null,
@@ -322,14 +349,14 @@ function SeriesMetadataForm({ context, metadata, suggestion, linkSuggestion, loa
       </div>
       <MultiValueField label="Alternate titles" itemLabel="alternate title" values={fields.alternateTitles} limit={32} maxLength={300}
         onChange={value => update('alternateTitles', value)} disabled={busy} />
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="grid gap-1">Author<input name="author" maxLength={300}
-          placeholder={(match ?? metadata)?.author ?? undefined}
-          value={fields.author} onChange={event => update('author', event.target.value)} /></label>
-        <label className="grid gap-1">Artist<input name="artist" maxLength={300}
-          placeholder={(match ?? metadata)?.artist ?? undefined}
-          value={fields.artist} onChange={event => update('artist', event.target.value)} /></label>
-      </div>
+      <SeriesStaffFields rows={visibleStaff} disabled={busy}
+        onChange={row => { setStaffEdited(true); setStaff(current => current.map(item => item.id === row.id ? row : item)); }}
+        onAdd={() => {
+          const row: StaffDraft = { id: --nextStaffId.current, name: '', role: null, origin: { source: 'manual' } };
+          setStaffEdited(true);
+          setStaff(current => [...current, row]);
+        }}
+        onRemove={id => { setStaffEdited(true); setStaff(current => current.filter(row => row.id !== id)); }} />
       <div className="grid items-end gap-3 sm:grid-cols-3">
         {novelLink ? <div className="grid gap-1">
           <span>Publication type</span><span className="rounded-lg border border-line bg-inset p-3 text-sm">Light novel</span>
@@ -671,7 +698,7 @@ export function MetadataDescription({ metadata, layout = 'standard' }: { metadat
       <h3 className="m-0 font-semibold text-ink">Synopsis</h3>
       <div className={summaryStyle} dangerouslySetInnerHTML={{ __html: summary }} />
     </section>}
-    {metadata.providerDetails && <ProviderFacts details={metadata.providerDetails} tiles={preview} />}
+    <ProviderFacts metadata={metadata} tiles={preview} />
     <SeriesTagDetails tags={metadata.tags} />
   </div>;
 }

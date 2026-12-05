@@ -76,6 +76,9 @@ internal static class DatabaseMigrations
         new("0062-reader-continuous-releases"),
         new("0063-decensored-release-tags"),
         new("0064-metadata-field-origins"),
+        new("0065-provider-cover-source-digest"),
+        new("0066-provider-metadata-cache"),
+        new("0067-series-staff-credits"),
     ];
 
     public static int Apply(string dataDirectory)
