@@ -57,7 +57,17 @@ internal sealed partial class LibraryStore
                         lower(shared.root_id) NOT IN (SELECT value FROM json_each($roots)) OR NOT shared.refresh_import_evidence
                     ))
                 AND NOT EXISTS (SELECT 1 FROM content_metadata cm WHERE cm.content_id = inferred_volume_chapters.content_id);
-            DELETE FROM intake_review_queue WHERE lower(root_id) IN (SELECT value FROM json_each($roots)) AND state IN ('queued', 'review');
+            DELETE FROM import_file_split AS split WHERE EXISTS (
+                SELECT 1 FROM library_file f WHERE f.id = split.file_id AND f.content_id = split.content_id
+                    AND lower(f.root_id) IN (SELECT value FROM json_each($roots))
+                    AND NOT EXISTS (SELECT 1 FROM content_metadata cm WHERE cm.content_id = f.content_id)
+                    AND NOT EXISTS (SELECT 1 FROM series_metadata_binding binding WHERE binding.root_id = f.root_id
+                        AND binding.series_key = f.series_key)
+                    AND NOT EXISTS (SELECT 1 FROM file_association_review review WHERE review.file_id = f.id
+                        AND review.content_id = f.content_id)
+            );
+            DELETE FROM intake_review_queue WHERE lower(root_id) IN (SELECT value FROM json_each($roots))
+                AND state IN ('queued', 'review');
             """;
         command.ExecuteNonQuery();
         transaction.Commit();

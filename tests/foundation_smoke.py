@@ -3763,7 +3763,7 @@ def verify_numbered_and_manual_intake_groups(owner, root, path):
     assert {file["seriesKey"] for file in selected} == {key}
     assert [file["chapter"] for file in selected] == ["1", "2", "8"]
     assert all(file["seriesTitle"] == "Paper Lantern" and not file["associationConfirmed"] for file in selected)
-    assert inferred[releases[3]]["seriesKey"] != key and inferred[releases[3]]["chapter"] is None
+    assert inferred[releases[3]]["seriesKey"] == key and inferred[releases[3]]["chapter"] is None
     assert owner.files(root, "?view=library&search=Paper+Lantern")["total"] == 0
 
     manual = owner.files(root, "?search=Frost+Path")["items"]
@@ -5276,6 +5276,11 @@ def verify_import_evidence_reset(executable, fixture):
         assert proposed["revision"] != "f" * 32 and not proposed["candidates"], proposed
         legacy_proposal()
 
+        outlier = next(file for file in group_files if "[Oouso]" in file["relativePath"])
+        base_group = base + group["key"]
+        owner.request(base_group + "/split-file", 204, method="POST", token=owner.csrf(),
+                      body={"fileId": outlier["id"], "contentId": outlier["contentId"]})
+        assert owner.files(root, f"?view=all&seriesKey={group['key']}")["total"] == 4
         before_hashes = {file["relativePath"]: file["sha256"] for file in owner.files(root)["items"]}
         payload = {"rootIds": [root]}
         Browser(address).request(reset, 401, method="POST", body=payload)
@@ -5295,6 +5300,7 @@ def verify_import_evidence_reset(executable, fixture):
         (proposed,) = json.loads(owner.request("/api/metadata-suggestions?search=Dirty+Deeds", 200))["items"]
         assert proposed["revision"] != "f" * 32 and not proposed["candidates"]
         assert json.loads(owner.request(reader, 200))["chapters"] == chapters
+        assert owner.files(root, f"?view=all&seriesKey={group['key']}")["total"] == 5
         assert {file["relativePath"]: file["sha256"] for file in owner.files(root)["items"]} == before_hashes
         metadata = base + group["key"] + "/metadata"
         edit = {"title": group["title"], "kind": "manga", "summary": "Reviewed locally", "reviewFiles": group["reviewFiles"]}
