@@ -130,7 +130,9 @@ internal sealed partial class LibraryStore
                     SELECT 1 FROM series_cover_preference pref
                     WHERE pref.series_id = m.id
                 ) AS has_cover, m.id IS NOT NULL AS has_metadata,
-                m.kind, m.summary, m.summary_markup, m.status, m.total_chapters, m.total_volumes, m.provider_id, g.linked_metadata AS shared_work,
+                m.kind, m.summary, m.summary_markup, m.status, m.total_chapters, m.total_volumes,
+                (SELECT CAST(external_id AS INTEGER) FROM series_metadata_provider WHERE series_id = m.id AND provider = 'anilist') AS provider_id,
+                g.linked_metadata AS shared_work,
                 m.id AS work_key,
                 binding.metadata_id IS NULL AND NOT EXISTS (
                     SELECT 1 FROM library_file peer JOIN content_metadata linked ON linked.content_id = peer.content_id

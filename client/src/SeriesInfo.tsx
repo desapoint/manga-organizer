@@ -482,6 +482,15 @@ function metadataUrl({ rootId, seriesKey }: Pick<EditorProps, 'rootId' | 'series
   return ROOTS_URL + '/' + rootId + '/series/' + seriesKey;
 }
 
+export function AniListMatchSearchDialog({ onClose, onPick, ...props }:
+  Pick<EditorProps, 'rootId' | 'seriesKey' | 'title' | 'onSignedOut'> & {
+    onClose: () => void; onPick: (candidate: Metadata) => void;
+  }) {
+  return <Modal title="Find AniList match" wide onClose={onClose}>
+    <AniListSearch {...props} published autoSearch onChange={onClose} onPick={onPick} />
+  </Modal>;
+}
+
 async function metadataResponse(response: Response, onSignedOut: () => void, fallback: string): Promise<Metadata> {
   if (response.status === 401) onSignedOut();
   if (!response.ok) {

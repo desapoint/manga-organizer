@@ -2,103 +2,192 @@ using System.Text.Json;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record MetadataRefreshField(string Field, string? Before, string? After, bool Manual);
+internal sealed record MetadataFieldOrigin(string Source, DateTimeOffset? ObservedAt = null, string? Reference = null);
+internal sealed record MetadataArtwork(string Thumbnail, string? Large);
+internal sealed record MetadataFieldValue(string? Text, MetadataFieldOrigin Origin, MetadataArtwork? Artwork = null);
+internal sealed record MetadataRefreshField(string Key, string Label, MetadataFieldValue Current,
+    Dictionary<string, MetadataFieldValue> Candidates, string Recommended, bool NeedsReview);
+internal sealed record MetadataSourceReading(SeriesMetadata Metadata, MetadataFieldOrigin Origin);
+internal sealed record MetadataCoverSnapshot(string? PreferenceRevision, string? Label, bool HasCover);
 
 internal static class MetadataRefreshPlan
 {
-    public static SeriesMetadata Build(SeriesMetadata current, SeriesMetadata provider, bool replace)
+    private sealed record Synopsis(string Text, string? Markup);
+    private sealed record Field(string Key, string Label, Func<SeriesMetadata, object?> Read,
+        Func<SeriesMetadata, SeriesMetadata, SeriesMetadata> Set);
+
+    private static readonly Field[] Fields =
+    [
+        new("title", "Title", m => Blank(m.Title), (m, p) => m with { Title = p.Title }),
+        new("alternateTitles", "Alternate titles", m => Nonempty(m.AlternateTitles), (m, p) => m with
+            { AlternateTitles = p.AlternateTitles, AlternateTitle = p.AlternateTitles.FirstOrDefault() }),
+        new("kind", "Publication type", m => Blank(m.Kind), (m, p) => m with { Kind = p.Kind }),
+        new("summary", "Synopsis", m => m.Summary is { Length: > 0 } summary ? new Synopsis(summary, m.SummaryMarkup) : null,
+            (m, p) => m with { Summary = p.Summary, SummaryMarkup = p.SummaryMarkup }),
+        new("status", "Status", m => Blank(m.Status), (m, p) => m with { Status = p.Status }),
+        new("chapters", "Chapters", m => m.TotalChapters, (m, p) => m with { TotalChapters = p.TotalChapters }),
+        new("volumes", "Volumes", m => m.TotalVolumes, (m, p) => m with { TotalVolumes = p.TotalVolumes }),
+        new("author", "Author", m => m.Author, (m, p) => ReplaceCredits(m, p, "author") with { ManualAuthor = "" }),
+        new("artist", "Artist", m => m.Artist, (m, p) => ReplaceCredits(m, p, "artist") with { ManualArtist = "" }),
+        new("format", "Format", m => Blank(m.ProviderDetails?.Format), (m, p) => Details(m, d => d with { Format = p.ProviderDetails?.Format })),
+        new("country", "Country of origin", m => Blank(m.ProviderDetails?.CountryOfOrigin),
+            (m, p) => Details(m, d => d with { CountryOfOrigin = p.ProviderDetails?.CountryOfOrigin })),
+        new("startYear", "Start year", m => m.ProviderDetails?.StartYear, (m, p) => Details(m, d => d with { StartYear = p.ProviderDetails?.StartYear })),
+        new("endYear", "End year", m => m.ProviderDetails?.EndYear, (m, p) => Details(m, d => d with { EndYear = p.ProviderDetails?.EndYear })),
+        new("genres", "Genres", m => Nonempty(m.ProviderDetails?.Genres), (m, p) => Details(m, d => d with { Genres = p.ProviderDetails?.Genres ?? [] })),
+        new("tags", "Tags", m => Nonempty(m.Tags), (m, p) => Details(m, d => d with { Tags = p.Tags }) with { ManualTags = null }),
+        new("credits", "Other credits", m => Nonempty(Credits(m, "credits")), (m, p) => ReplaceCredits(m, p, "credits")),
+        new("cover", "Cover image", m => MetadataAgent.CoverUrl(m.ProviderDetails?.CoverUrl) is { } thumbnail
+            ? new MetadataArtwork(thumbnail, MetadataAgent.CoverUrl(m.ProviderDetails?.CoverLargeUrl)) : null,
+            (m, p) => Details(m, d => d with { CoverUrl = p.ProviderDetails?.CoverUrl, CoverLargeUrl = p.ProviderDetails?.CoverLargeUrl })),
+    ];
+
+    public static Dictionary<string, MetadataFieldOrigin> TrackWrite(SeriesMetadata? before, SeriesMetadata after,
+        SeriesMetadata? provider, DateTimeOffset? observedAt)
     {
-        string? Text(string? old, string? fresh) => !string.IsNullOrWhiteSpace(fresh) && (replace || string.IsNullOrWhiteSpace(old)) ? fresh : old;
-        int? Number(int? old, int? fresh) => fresh.HasValue && (replace || !old.HasValue) ? fresh : old;
-        T[] Items<T>(T[] old, T[] fresh) => fresh.Length > 0 && (replace || old.Length == 0) ? fresh : old;
-
-        var old = current.ProviderDetails;
-        var fresh = provider.ProviderDetails!;
-        var oldCredits = old?.Credits ?? [];
-        var credits = Items(oldCredits, fresh.Credits);
-        if (!replace && oldCredits.Length > 0)
-            credits = credits.Concat(CreatorCredits(fresh.Credits, current.Author is null, current.Artist is null)).Distinct().ToArray();
-        else if (replace && fresh.Credits.Length > 0)
-            credits = credits.Concat(CreatorCredits(oldCredits, provider.Author is null, provider.Artist is null)).Distinct().ToArray();
-
-        var coverUrl = Text(old?.CoverUrl, fresh.CoverUrl);
-        var coverLarge = old?.CoverUrl != coverUrl && !string.IsNullOrWhiteSpace(coverUrl)
-            ? fresh.CoverLargeUrl : Text(old?.CoverLargeUrl, fresh.CoverLargeUrl);
-        var details = new AniListDetails(coverUrl, Text(old?.Format, fresh.Format),
-            Text(old?.CountryOfOrigin, fresh.CountryOfOrigin), Number(old?.StartYear, fresh.StartYear),
-            Number(old?.EndYear, fresh.EndYear), Items(old?.Genres ?? [], fresh.Genres), Items(old?.Tags ?? [], fresh.Tags),
-            credits, coverLarge);
-        var title = Text(current.Title, provider.Title)!;
-        var alternates = Items(current.AlternateTitles, provider.AlternateTitles)
-            .Where(value => !string.Equals(value, title, StringComparison.OrdinalIgnoreCase)).ToArray();
-        var replaceSummary = !string.IsNullOrWhiteSpace(provider.Summary) && (replace || string.IsNullOrWhiteSpace(current.Summary));
-        return current with
+        var origins = new Dictionary<string, MetadataFieldOrigin>(before?.FieldOrigins ?? []);
+        foreach (var field in Fields)
         {
-            Title = title,
-            Kind = replace && fresh.Tags.Length > 0 ? provider.Kind : current.Kind,
-            AlternateTitle = alternates.FirstOrDefault(),
-            AlternateTitles = alternates,
-            Summary = replaceSummary ? provider.Summary : current.Summary,
-            SummaryMarkup = replaceSummary ? provider.SummaryMarkup : current.SummaryMarkup,
-            TotalChapters = Number(current.TotalChapters, provider.TotalChapters),
-            TotalVolumes = Number(current.TotalVolumes, provider.TotalVolumes),
-            Status = Text(current.Status, provider.Status),
-            ProviderDetails = details,
-            ManualTags = replace && fresh.Tags.Length > 0 && !fresh.Tags.SequenceEqual(current.Tags) ? null : current.ManualTags,
-            ManualAuthor = replace && provider.Author is not null && provider.Author != current.Author ? null : current.ManualAuthor,
-            ManualArtist = replace && provider.Artist is not null && provider.Artist != current.Artist ? null : current.ManualArtist,
-        };
-    }
-
-    private static IEnumerable<AniListCredit> CreatorCredits(AniListCredit[] credits, bool includeAuthors, bool includeArtists)
-    {
-        if (!includeAuthors && !includeArtists) yield break;
-        foreach (var credit in credits)
-        {
-            var author = SeriesMetadata.IsAuthor(credit);
-            var artist = SeriesMetadata.IsArtist(credit);
-            if (!(author && includeAuthors || artist && includeArtists)) continue;
-            yield return author && artist && includeAuthors != includeArtists
-                ? credit with { Role = includeAuthors ? "Story" : "Art" } : credit;
+            // Cover selection has its own revision and ownership, separate from the provider artwork saved here.
+            if (field.Key == "cover") continue;
+            var value = field.Read(after);
+            if (HasManualOverride(after, field.Key))
+            {
+                origins[field.Key] = Manual;
+                continue;
+            }
+            if (value is not null && provider?.ProviderId is { } id && Same(value, field.Read(provider)))
+            {
+                origins[field.Key] = AniList(id, observedAt);
+                continue;
+            }
+            if (before is not null && Same(field.Read(before), value) && !HasManualOverride(before, field.Key)) continue;
+            if (value is null && before is null) continue;
+            origins[field.Key] = value is not null && before is not null && HasManualOverride(before, field.Key) && after.ProviderId is { } linked
+                ? AniList(linked, null) : Manual;
         }
+        return origins;
     }
 
-    public static MetadataRefreshField[] Compare(SeriesMetadata before, SeriesMetadata after)
+    public static MetadataRefreshField[] Compare(LinkedMetadata original, IReadOnlyList<MetadataSourceReading> sources, bool fill,
+        string currentCoverUrl)
     {
-        var fields = new List<MetadataRefreshField>();
-        void Field(string label, string? old, string? value, bool manual = false)
+        var current = original.Metadata;
+        var changes = new List<MetadataRefreshField>();
+        foreach (var field in Fields)
         {
-            if (old != value) fields.Add(new(label, Shorten(old), Shorten(value), manual));
+            var before = field.Read(current);
+            var origin = Origin(current, field.Key);
+            var unchangedCover = field.Key == "cover" && original.Cover.Label == "AniList cover";
+            if (field.Key == "cover")
+            {
+                origin = original.Cover.Label switch
+                {
+                    "AniList cover" when current.ProviderId is { } id => current.FieldOrigins?.GetValueOrDefault(field.Key) ?? AniList(id, null),
+                    not null => Manual,
+                    _ => new("automatic"),
+                };
+                if (!unchangedCover) before = original.Cover.HasCover ? original.Cover.Label ?? "Automatic cover" : null;
+            }
+            var candidates = sources.Select(source => (source.Origin, Value: field.Read(source.Metadata)))
+                .Where(item => item.Value is not null).ToArray();
+            if (!candidates.Any(item => !Same(before, item.Value))) continue;
+            var disagreement = candidates.Skip(1).Any(item => !Same(candidates[0].Value, item.Value));
+            var differentSource = before is not null && origin.Source is not ("manual" or "legacy" or "automatic") &&
+                !candidates.Any(item => item.Origin.Source == origin.Source &&
+                    (origin.Reference?.StartsWith("https://", StringComparison.Ordinal) != true || item.Origin.Reference == origin.Reference));
+            var protectedValue = origin.Source == "manual" || (before is not null && origin.Source == "legacy");
+            var recommended = "current";
+            if (!protectedValue && !disagreement && !differentSource && (before is null || !fill))
+            {
+                // Prefer the source of the saved value when the selected sources agree.
+                recommended = candidates.FirstOrDefault(item => item.Origin.Source == origin.Source).Origin?.Source
+                    ?? candidates[0].Origin.Source;
+            }
+            var display = field.Key == "cover"
+                ? new MetadataFieldValue(original.Cover.Label ?? (original.Cover.HasCover ? "Automatic cover" : null), origin,
+                    original.Cover.HasCover ? new(currentCoverUrl, currentCoverUrl + "?highResolution=true") : null)
+                : Display(before, origin);
+            changes.Add(new(field.Key, field.Label, display,
+                candidates.ToDictionary(item => item.Origin.Source, item => Display(item.Value, item.Origin)),
+                recommended, disagreement || differentSource || (protectedValue && (!fill || before is null))));
         }
-        var old = before.ProviderDetails;
-        var fresh = after.ProviderDetails!;
-        Field("Title", before.Title, after.Title);
-        Field("Alternate titles", List(before.AlternateTitles), List(after.AlternateTitles));
-        Field("Publication type", before.Kind, after.Kind);
-        Field("Synopsis", before.Summary, after.Summary);
-        if (before.Summary == after.Summary && before.SummaryMarkup != after.SummaryMarkup)
-            fields.Add(new("Synopsis formatting", null, null, false));
-        Field("Status", before.Status, after.Status);
-        Field("Chapters", before.TotalChapters?.ToString(), after.TotalChapters?.ToString());
-        Field("Volumes", before.TotalVolumes?.ToString(), after.TotalVolumes?.ToString());
-        Field("Author", before.Author, after.Author, before.ManualAuthor is not null);
-        Field("Artist", before.Artist, after.Artist, before.ManualArtist is not null);
-        Field("Format", old?.Format, fresh.Format);
-        Field("Country of origin", old?.CountryOfOrigin, fresh.CountryOfOrigin);
-        Field("Start year", old?.StartYear?.ToString(), fresh.StartYear?.ToString());
-        Field("End year", old?.EndYear?.ToString(), fresh.EndYear?.ToString());
-        Field("Genres", List(old?.Genres ?? []), List(fresh.Genres));
-        Field("Tags", List(before.Tags.Select(Tag)), List(after.Tags.Select(Tag)), before.ManualTags is not null);
-        Field("Credits", List((old?.Credits ?? []).Select(Credit)), List(fresh.Credits.Select(Credit)));
-        if (old?.CoverUrl != fresh.CoverUrl || old?.CoverLargeUrl != fresh.CoverLargeUrl)
-            fields.Add(new("Provider artwork", null, null, false));
-        if (fields.Count == 0 && !JsonSerializer.Serialize(before).Equals(JsonSerializer.Serialize(after), StringComparison.Ordinal))
-            fields.Add(new("Provider details", null, null, false));
-        return fields.ToArray();
+        return changes.ToArray();
     }
 
-    private static string Tag(SeriesTag tag) => tag.Spoiler ? tag.Name + " (spoiler)" : tag.Name;
-    private static string Credit(AniListCredit credit) => credit.Role is { } role ? $"{credit.Name} ({role})" : credit.Name;
-    private static string? List(IEnumerable<string> items) => string.Join(", ", items) is { Length: > 0 } value ? value : null;
-    private static string? Shorten(string? value) => value is { Length: > 160 } ? value[..157] + "…" : value;
+    public static SeriesMetadata Apply(SeriesMetadata current, IReadOnlyDictionary<string, MetadataSourceReading> choices)
+    {
+        var origins = new Dictionary<string, MetadataFieldOrigin>(current.FieldOrigins ?? []);
+        foreach (var field in Fields)
+        {
+            if (!choices.TryGetValue(field.Key, out var value)) continue;
+            current = field.Set(current, value.Metadata);
+            origins[field.Key] = value.Origin;
+        }
+        return current with { FieldOrigins = origins };
+    }
+
+    public static SeriesMetadata KeepOtherSourceDetails(SeriesMetadata original, SeriesMetadata edited)
+    {
+        foreach (var field in Fields)
+        {
+            if (field.Key is not ("author" or "artist" or "format" or "country" or "startYear" or "endYear" or "genres" or "credits")) continue;
+            if (original.FieldOrigins?.GetValueOrDefault(field.Key)?.Source is null or "anilist" or "manual" or "legacy") continue;
+            if (field.Read(original) is not null) edited = field.Set(edited, original) with
+            {
+                ManualAuthor = edited.ManualAuthor,
+                ManualArtist = edited.ManualArtist,
+            };
+        }
+        return edited;
+    }
+
+    public static MetadataFieldOrigin AniList(int id, DateTimeOffset? date) => new("anilist", date, MetadataAgent.ListingUrl(id));
+    public static bool SameReading(SeriesMetadata original, SeriesMetadata current) =>
+        Fields.All(field => Same(field.Read(original), field.Read(current)));
+    private static readonly MetadataFieldOrigin Manual = new("manual");
+    private static MetadataFieldOrigin Origin(SeriesMetadata current, string key) => current.FieldOrigins?.GetValueOrDefault(key)
+        ?? (HasManualOverride(current, key) ? Manual : new("legacy"));
+    private static bool HasManualOverride(SeriesMetadata value, string field) => field switch
+    {
+        "author" => value.ManualAuthor is not null,
+        "artist" => value.ManualArtist is not null,
+        "tags" => value.ManualTags is not null,
+        _ => false,
+    };
+
+    private static SeriesMetadata Details(SeriesMetadata m, Func<AniListDetails, AniListDetails> update) => m with
+    {
+        ProviderDetails = update(m.ProviderDetails ?? new(null, null, null, null, null, [], [], [])),
+    };
+
+    private static SeriesMetadata ReplaceCredits(SeriesMetadata current, SeriesMetadata provider, string field)
+    {
+        var credits = new[] { "author", "artist", "credits" }.SelectMany(role => Credits(role == field ? provider : current, role));
+        return Details(current, details => details with { Credits = credits.Distinct().ToArray() });
+    }
+
+    private static AniListCredit[] Credits(SeriesMetadata metadata, string field) => (metadata.ProviderDetails?.Credits ?? [])
+        .Where(credit => field switch
+        {
+            "author" => SeriesMetadata.IsAuthor(credit),
+            "artist" => SeriesMetadata.IsArtist(credit),
+            _ => !SeriesMetadata.IsAuthor(credit) && !SeriesMetadata.IsArtist(credit),
+        })
+        .Select(credit => SeriesMetadata.IsAuthor(credit) && SeriesMetadata.IsArtist(credit)
+            ? credit with { Role = field == "author" ? "Story" : "Art" } : credit).ToArray();
+
+    private static T[]? Nonempty<T>(T[]? items) => items is { Length: > 0 } ? items : null;
+    private static string? Blank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+    private static bool Same(object? old, object? fresh) => Equals(old, fresh) ||
+        old is Array && fresh is Array && JsonSerializer.Serialize(old) == JsonSerializer.Serialize(fresh);
+    private static MetadataFieldValue Display(object? value, MetadataFieldOrigin origin) => value switch
+    {
+        MetadataArtwork artwork => new("Provider cover", origin, artwork),
+        Synopsis synopsis => new(synopsis.Text, origin),
+        string[] names => new(string.Join(", ", names), origin),
+        SeriesTag[] tags => new(string.Join(", ", tags.Select(tag => tag.Spoiler ? tag.Name + " (spoiler)" : tag.Name)), origin),
+        AniListCredit[] credits => new(string.Join(", ", credits.Select(credit => credit.Role is { } role ? $"{credit.Name} ({role})" : credit.Name)), origin),
+        _ => new(value?.ToString(), origin),
+    };
 }

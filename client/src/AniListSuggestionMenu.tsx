@@ -6,9 +6,10 @@ import { publicationSummary } from './SeriesInfo';
 import type { Metadata } from './SeriesInfo';
 import { Button } from './ui';
 
-export function AniListSuggestionMenu({ matches, selected, disabled, onSelect, onReview }: {
+export function AniListSuggestionMenu({ matches, selected, disabled, onSelect, onReview, onOpen, onSearch, loading }: {
   matches: Metadata[]; selected: number; disabled: boolean; onSelect: (candidate: Metadata) => void;
-  onReview: (review: CandidateReview) => void;
+  onReview?: (review: CandidateReview) => void;
+  onOpen?: () => void; onSearch?: () => void; loading?: boolean;
 }) {
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -52,7 +53,7 @@ export function AniListSuggestionMenu({ matches, selected, disabled, onSelect, o
     <Button variant="ghost" icon={ChevronDown} ref={trigger} className="size-11 shrink-0 px-0 py-0"
       aria-label="Show AniList matches" title="Show AniList matches" popoverTarget={id} disabled={disabled} />
     <div id={id} ref={popover} popover="auto" role="group" aria-label="AniList suggestions"
-      onToggle={event => setOpen(event.newState === 'open')}
+      onToggle={event => { setOpen(event.newState === 'open'); if (event.newState === 'open') onOpen?.(); }}
       className="fixed inset-auto m-0 max-h-[50dvh] w-72 overflow-auto overscroll-contain rounded-xl
         border border-control bg-elevated p-1.5 text-ink shadow-lg">
       <ul className="m-0 grid list-none gap-1 p-0" role="list">
@@ -68,12 +69,14 @@ export function AniListSuggestionMenu({ matches, selected, disabled, onSelect, o
             </span>
             {index === selected && <Check className="size-3.5 shrink-0 text-accent-readable" aria-hidden="true" />}
           </Button>
-          <Button variant="ghost" icon={Columns2} className="size-11 shrink-0 px-0 py-0" aria-label={`Compare ${candidate.title}`}
+          {onReview && <><Button variant="ghost" icon={Columns2} className="size-11 shrink-0 px-0 py-0" aria-label={`Compare ${candidate.title}`}
             title="Compare match" disabled={disabled} onClick={() => act(() => onReview({ index, view: 'compare' }))} />
           <Button variant="ghost" icon={Eye} className="size-11 shrink-0 px-0 py-0" aria-label={`View details for ${candidate.title}`}
-            title="View AniList details" disabled={disabled} onClick={() => act(() => onReview({ index, view: 'details' }))} />
+            title="View AniList details" disabled={disabled} onClick={() => act(() => onReview({ index, view: 'details' }))} /></>}
         </li>)}
       </ul>
+      {loading && <p className="m-2 text-xs text-muted" role="status">Looking up matches…</p>}
+      {onSearch && <Button variant="ghost" align="start" className="w-full" onClick={() => act(onSearch)}>Search AniList</Button>}
     </div>
   </>;
 }
