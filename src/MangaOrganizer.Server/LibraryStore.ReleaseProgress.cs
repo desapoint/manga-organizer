@@ -19,13 +19,21 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$status", (object?)progress.Status ?? DBNull.Value);
         command.Parameters.AddWithValue("$chapters", (object?)progress.TotalChapters ?? DBNull.Value);
         command.Parameters.AddWithValue("$volumes", (object?)progress.TotalVolumes ?? DBNull.Value);
-        command.Parameters.AddWithValue("$provider", progress.ProviderId);
-        command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow);
+        command.Parameters.AddWithValue("$provider", progress.ProviderId.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var now = DateTimeOffset.UtcNow;
+        command.Parameters.AddWithValue("$now", now);
+        var origin = MetadataRefreshPlan.AniList(progress.ProviderId, now);
+        var origins = new Dictionary<string, MetadataFieldOrigin>();
+        if (progress.Status is not null) origins["status"] = origin;
+        if (progress.TotalChapters is not null) origins["chapters"] = origin;
+        if (progress.TotalVolumes is not null) origins["volumes"] = origin;
+        command.Parameters.AddWithValue("$origins", System.Text.Json.JsonSerializer.Serialize(origins));
         command.CommandText = $$"""
             UPDATE series_metadata SET status = COALESCE($status, status),
                 total_chapters = COALESCE($chapters, total_chapters), total_volumes = COALESCE($volumes, total_volumes),
-                updated_at = $now
-            WHERE id = ({{MetadataIdForGroup}}) AND provider_id = $provider;
+                updated_at = $now, field_origins = json_patch(COALESCE(field_origins, '{}'), $origins)
+            WHERE id = ({{MetadataIdForGroup}}) AND EXISTS(SELECT 1 FROM series_metadata_provider link
+                WHERE link.series_id = series_metadata.id AND link.provider = 'anilist' AND link.external_id = $provider);
             """;
         if (command.ExecuteNonQuery() == 0) return false;
 

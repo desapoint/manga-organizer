@@ -301,6 +301,7 @@ def verify_web_setup(executable, fixture, media):
             DROP TABLE content_chapter;
             DROP TABLE content_metadata;
             DROP TABLE series_metadata_binding;
+            DROP TABLE series_metadata_provider;
             DROP TABLE series_metadata;
             DROP INDEX library_file_content;
             DROP INDEX library_file_series;
@@ -1391,7 +1392,7 @@ def verify_external_metadata(executable, fixture):
     shared_work = {"id": 789, "title": {"english": "Shared work fixture"}, "chapters": 4, "volumes": 2}
     bulk_works = {identifier: {"id": identifier, "title": {"english": f"Batch refresh fixture {label}"},
                               "description": "Provider description" if identifier == 142 else None}
-                  for identifier, label in ((142, "North"), (143, "South"))}
+                  for identifier, label in ((142, "North"), (143, "South"), (144, "Matched Local"))}
     release_progress = {"id": 123, "status": "FINISHED", "chapters": 15, "volumes": 4}
     cover_requests = []
     reject_cover = threading.Event()
@@ -1644,6 +1645,9 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection):
     for i, title in enumerate(titles):
         with ZipFile(path / f"{title} Ch.1.cbz", "w") as archive:
             archive.writestr("01.png", synthetic_png(20 + i, 16, 90))
+            if i != 2:
+                archive.writestr("ComicInfo.xml", f"<ComicInfo><Series>{title}</Series><Writer>Embedded writer</Writer>"
+                                 "<Genre>Drama</Genre></ComicInfo>")
     browser.scan(root)
     entries = {item["title"]: item["key"] for item in browser.series(root, "?search=Batch+refresh+fixture")["items"]}
     assert set(entries) == set(titles), entries
@@ -1651,7 +1655,7 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection):
     base = f"{LIBRARY_ROOTS}/{root}"
     urls = [f"{base}/series/{key}" for key in keys]
     token = browser.csrf()
-    for url, identifier in zip(urls, works):
+    for url, identifier in zip(urls, (142, 143)):
         browser.request(url + "/metadata", 200, method="PUT", token=token, body={"providerId": identifier})
     browser.request(urls[2] + "/metadata", 200, method="PUT", token=token, body={"title": titles[2], "kind": "manga"})
     north_edit = {"title": "Reviewed northern title", "kind": "manga", "author": "Manual author",
@@ -1668,7 +1672,9 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection):
     refresh = base + "/metadata-refresh"
     Browser(browser.url).request(refresh, 401)
     browser.request(refresh, 204)
-    preview_request = {"seriesKeys": keys, "mode": "missing"}
+    assert [source["id"] for source in json.loads(browser.request(refresh + "/sources", 200))] == ["anilist", "comicinfo"]
+    preview_request = {"seriesKeys": keys, "mode": "missing", "sources": ["anilist", "comicinfo"]}
+    browser.request(refresh, 400, method="POST", token=token, body={**preview_request, "sources": ["unknown"]})
     browser.request(refresh, 400, method="POST", body=preview_request)
 
     def wait_batch(state):
@@ -1685,33 +1691,65 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection):
         browser.request(refresh, 202, method="POST", token=token, body={**preview_request, "mode": mode})
         return wait_batch("ready")
 
-    def apply(batch):
+    def fields(row):
+        return {field["key"]: field for field in row["fields"]}
+
+    def choices(batch):
+        return [{"seriesKey": row["seriesKey"], "link": bool(row.get("link") and row["link"]["pending"]),
+                 "fields": {field["key"]: field["recommended"] for field in row["fields"] if field["recommended"] != "current"}}
+                for row in batch["rows"]]
+
+    def apply(batch, selected):
         url = f"{refresh}/{batch['id']}/apply"
-        browser.request(url, 202, method="POST", token=token)
+        browser.request(url, 202, method="POST", token=token, body={"selections": selected})
         result = wait_batch("complete")
-        browser.request(url, 409, method="POST", token=token)
+        browser.request(url, 409, method="POST", token=token, body={"selections": selected})
         return result
 
     batch = preview("missing")
-    assert [(row["title"], row["status"]) for row in batch["rows"]] == [
-        (north_edit["title"], "ready"), (titles[1], "ready"), (titles[2], "skipped")], batch
+    assert [row["status"] for row in batch["rows"]] == ["ready", "ready", "skipped"], batch
+    assert fields(batch["rows"][1])["author"]["needsReview"]
+    assert fields(batch["rows"][1])["author"]["recommended"] == "current"
+    assert set(fields(batch["rows"][1])["author"]["candidates"]) == {"anilist", "comicinfo"}
     assert details(0)["totalChapters"] is None and details(1)["author"] is None
-    assert [row["status"] for row in apply(batch)["rows"]] == ["updated", "updated", "skipped"]
+    selected = choices(batch)
+    selected[1]["fields"]["author"] = "comicinfo"
+    selected[0]["fields"].pop("genres")  # Keep this field while accepting the other recommendations.
+    browser.request(f"{refresh}/{batch['id']}/apply", 409, method="POST", token=token,
+                    body={"selections": [{"seriesKey": keys[0], "fields": {"unreviewed": "anilist"}}]})
+    assert [row["status"] for row in apply(batch, selected)["rows"]] == ["updated", "updated", "skipped"]
     north = details(0)
     assert north["totalChapters"] == 8 and north["author"] == north_edit["author"] and north["tags"] == north_edit["tags"]
-    assert details(1)["author"] == "Provider author"
+    assert north["providerDetails"]["genres"] == [] and details(1)["author"] == "Embedded writer"
 
     works[143] = {**works[143], "chapters": 9}
     batch = preview("all")
-    fields = {change["field"]: change for change in batch["rows"][0]["changes"]}
-    assert fields["Author"]["manual"] and fields["Tags"]["manual"] and fields["Title"]["before"] == north_edit["title"]
+    north = fields(batch["rows"][0])
+    south = fields(batch["rows"][1])
+    assert north["author"]["current"]["origin"]["source"] == "manual" and north["title"]["recommended"] == "current"
+    assert south["author"]["current"]["origin"]["source"] == "comicinfo" and south["author"]["current"]["origin"]["observedAt"]
+    assert south["chapters"]["current"]["origin"]["source"] == "anilist" and south["chapters"]["recommended"] == "anilist"
     south_edit = {"title": "Newer manual title", "kind": "manga", "summary": "Keep local when provider omits it"}
     browser.request(urls[1] + "/metadata?published=true", 200, method="PUT", token=token, body=south_edit)
-    assert [row["status"] for row in apply(batch)["rows"]] == ["updated", "failed", "skipped"]
+    selected = choices(batch)
+    selected[0]["fields"].update({"title": "anilist", "author": "anilist", "tags": "anilist"})
+    assert [row["status"] for row in apply(batch, selected)["rows"]] == ["updated", "failed", "skipped"]
     north = details(0)
     assert north["title"] == titles[0] and north["author"] == "Provider author" and not north.get("hasManualTags")
     assert details(1)["title"] == south_edit["title"]
-    assert apply(preview("all"))["rows"][1]["status"] == "updated"
+
+    batch = preview("all")
+    match = f"{refresh}/{batch['id']}/series/{keys[2]}/anilist"
+    browser.request(match, 202, method="POST", token=token, body={"providerId": 142})
+    assert "already linked" in wait_batch("ready")["error"]
+    browser.request(match, 202, method="POST", token=token, body={"providerId": 144})
+    batch = wait_batch("ready")
+    assert batch["rows"][2]["link"]["pending"] and details(2)["providerId"] is None
+    assert fields(batch["rows"][2])["title"]["candidates"]["anilist"]["text"] == works[144]["title"]["english"]
+    selected = choices(batch)
+    selected[2]["fields"] = {}  # Link the listing and keep all current values.
+    assert apply(batch, selected)["rows"][2]["status"] == "updated"
+    assert details(2)["providerId"] == 144 and details(2)["title"] == titles[2]
     assert details(1)["summary"] == south_edit["summary"]
 
     collections = "/api/library/collections"

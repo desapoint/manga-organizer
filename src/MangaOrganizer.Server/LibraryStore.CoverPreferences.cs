@@ -178,7 +178,8 @@ internal sealed partial class LibraryStore
             : candidate is not null ? ReadCoverCandidate(command, candidate, published) : null;
         if (candidate is not null && picture is null) return false;
 
-        WriteCoverPreference(command, seriesId, picture);
+        WriteCoverPreference(command, seriesId, picture,
+            expectedProvider is { } source ? MetadataRefreshPlan.AniList(source.ProviderId, DateTimeOffset.UtcNow) : null);
         if (picture is null) RefreshAutomaticCovers(command, root);
         transaction.Commit();
         return true;
@@ -210,12 +211,14 @@ internal sealed partial class LibraryStore
             MetadataAgent.CoverUrl(saved.ProviderDetails?.CoverLargeUrl) != choice.Large))
             return false;
 
-        WriteCoverPreference(command, (string)command.Parameters["$id"].Value!, picture);
+        WriteCoverPreference(command, (string)command.Parameters["$id"].Value!, picture,
+            choice.ProviderId is { } id ? MetadataRefreshPlan.AniList(id, DateTimeOffset.UtcNow) : null);
         if (picture is null) RefreshAutomaticCovers(command, root);
         return true;
     }
 
-    private static void WriteCoverPreference(SqliteCommand command, string seriesId, SeriesCoverPicture? picture)
+    private static void WriteCoverPreference(SqliteCommand command, string seriesId, SeriesCoverPicture? picture,
+        MetadataFieldOrigin? origin = null)
     {
         command.Parameters.AddWithValue("$coverSeries", seriesId);
         if (picture is null)
@@ -234,6 +237,13 @@ internal sealed partial class LibraryStore
             command.Parameters.AddWithValue("$data", (object?)picture.Data ?? DBNull.Value);
             command.Parameters.AddWithValue("$url", (object?)picture.ProviderUrl ?? DBNull.Value);
         }
+        command.ExecuteNonQuery();
+        command.Parameters.AddWithValue("$coverOrigin", picture is null ? DBNull.Value :
+            System.Text.Json.JsonSerializer.Serialize(origin ?? new MetadataFieldOrigin("manual")));
+        command.CommandText = """
+            UPDATE series_metadata SET field_origins = CASE WHEN $coverOrigin IS NULL THEN json_remove(field_origins, '$.cover')
+                ELSE json_set(COALESCE(field_origins, '{}'), '$.cover', json($coverOrigin)) END WHERE id = $coverSeries;
+            """;
         command.ExecuteNonQuery();
     }
 }

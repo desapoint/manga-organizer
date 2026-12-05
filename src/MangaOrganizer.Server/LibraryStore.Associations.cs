@@ -12,6 +12,7 @@ internal sealed record AssociationScope(Guid Root, string FileId, string Content
 
 internal sealed partial class LibraryStore
 {
+    private const string AssociationProvider = "(SELECT CAST(external_id AS INTEGER) FROM series_metadata_provider WHERE series_id = m.id AND provider = 'anilist')";
     private const string AvailableAssociationSeries = """
          FROM series_metadata m WHERE (
             EXISTS(SELECT 1 FROM series_metadata_binding b JOIN library_folder folder ON folder.root_id = b.root_id WHERE b.metadata_id = m.id)
@@ -33,7 +34,7 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$search", search);
         command.CommandText = "SELECT COUNT(*)" + AvailableAssociationSeries + filter;
         var total = (long)command.ExecuteScalar()!;
-        command.CommandText = "SELECT m.id, m.title, m.alternate_title, m.kind, m.provider_id, m.alternate_titles" + AvailableAssociationSeries +
+        command.CommandText = "SELECT m.id, m.title, m.alternate_title, m.kind, " + AssociationProvider + ", m.alternate_titles" + AvailableAssociationSeries +
             filter + " ORDER BY m.title COLLATE NOCASE, m.id LIMIT $limit OFFSET $offset;";
         command.Parameters.AddWithValue("$limit", limit);
         command.Parameters.AddWithValue("$offset", offset);
@@ -119,8 +120,8 @@ internal sealed partial class LibraryStore
             previousTitle = ReadText(rows, 1);
         }
 
-        command.CommandText = """
-            SELECT m.id, m.title, m.alternate_title, m.kind, m.provider_id, m.alternate_titles, m.series_key, m.updated_at
+        command.CommandText = $$"""
+            SELECT m.id, m.title, m.alternate_title, m.kind, {{AssociationProvider}}, m.alternate_titles, m.series_key, m.updated_at
             """ + AvailableAssociationSeries + " AND m.id = COALESCE((SELECT series_id FROM series_identity_alias WHERE previous_id = $metadata), $metadata);";
         AssociationSeries target;
         string key;

@@ -137,6 +137,7 @@ internal static class MetadataEndpoints
             }
 
             SeriesMetadata metadata;
+            SeriesMetadata? providerReference = null;
             var linkOnly = change.ProviderId is not null && !change.UseEditedFields;
             if (change.ProviderId is { } providerId)
             {
@@ -150,6 +151,7 @@ internal static class MetadataEndpoints
                 {
                     var match = await agent.Read(providerId, cancellationToken);
                     if (match is null) return Results.NotFound();
+                    providerReference = match.ToMetadata();
                     metadata = edited is null ? match.ToMetadata(change.Kind)
                         : edited with { ProviderId = match.ProviderId, ProviderDetails = match.ProviderDetails };
                 }
@@ -173,7 +175,7 @@ internal static class MetadataEndpoints
 
             if (tags is not null) metadata = metadata with { ManualTags = tags };
             return store.SaveMetadata(root, seriesKey.ToLowerInvariant(), metadata, published == true, change.UseProviderTags,
-                linkOnly, change.RemoveAniListLink, change.ExpectedAniListId, change.ReviewFiles, cover) is { } saved
+                linkOnly, change.RemoveAniListLink, change.ExpectedAniListId, change.ReviewFiles, cover, providerReference) is { } saved
                 ? Results.Ok(saved) : cover is not null
                     ? Results.Conflict(new { message = "The reviewed files or cover changed. Refresh the inventory and review again." })
                     : change.RemoveAniListLink

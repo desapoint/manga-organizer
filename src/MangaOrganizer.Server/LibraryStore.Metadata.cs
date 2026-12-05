@@ -15,6 +15,8 @@ internal sealed record SeriesMetadata(string Title, string Kind, string? Alterna
     public string? SummaryMarkup { get; init; }
     public string? ManualAuthor { get; init; }
     public string? ManualArtist { get; init; }
+    [JsonIgnore]
+    public Dictionary<string, MetadataFieldOrigin>? FieldOrigins { get; init; }
     public string? Author => ManualAuthor ?? CreatorNames(IsAuthor);
     public string? Artist => ManualArtist ?? CreatorNames(IsArtist);
     public SeriesTag[] Tags => ManualTags ?? ProviderDetails?.Tags ?? [];
@@ -78,7 +80,8 @@ internal sealed partial class LibraryStore
     private static string FinishedOneShot => """
         f.chapter_hint IS NULL AND EXISTS (
             SELECT 1 FROM content_metadata association JOIN series_metadata metadata ON metadata.id = association.metadata_id
-            WHERE association.content_id = f.content_id AND metadata.provider_id IS NOT NULL
+            WHERE association.content_id = f.content_id AND EXISTS(SELECT 1 FROM series_metadata_provider provider
+                WHERE provider.series_id = metadata.id AND provider.provider = 'anilist')
                 AND metadata.status = 'FINISHED' COLLATE NOCASE AND metadata.total_chapters = 1 AND
         """ + " " + LinkedSeriesScope("f", "metadata") + " AND " + ReviewedLocation("f", "association") + ")";
 
@@ -354,7 +357,8 @@ internal sealed partial class LibraryStore
     }
 
     public SeriesMetadata? SaveMetadata(Guid root, string seriesKey, SeriesMetadata metadata, bool published, bool useProviderTags, bool linkOnly,
-        bool removeAniListLink, int? expectedAniListId, SeriesFileReview[]? reviewFiles, PreparedSeriesCover? cover)
+        bool removeAniListLink, int? expectedAniListId, SeriesFileReview[]? reviewFiles, PreparedSeriesCover? cover,
+        SeriesMetadata? providerReference)
     {
         using var database = cover is null ? OpenDatabase() : OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
@@ -369,7 +373,7 @@ internal sealed partial class LibraryStore
             return null;
 
         var saved = WriteMetadata(command, metadata, attachFiles: !published, useProviderTags: useProviderTags, linkOnly: linkOnly,
-            removeAniListLink: removeAniListLink, scoped: !published && reviewFiles is not null);
+            removeAniListLink: removeAniListLink, scoped: !published && reviewFiles is not null, providerReference: providerReference);
         if (!WriteReviewedCover(command, root, cover, picture, saved)) return null;
         AddWorkKey(command, root);
         RecordChapterIdentities(database, command, GroupWorkKeys);
@@ -418,7 +422,7 @@ internal sealed partial class LibraryStore
     }
 
     private static SeriesMetadata WriteMetadata(SqliteCommand command, SeriesMetadata metadata, bool attachFiles = true, bool useProviderTags = false,
-        bool linkOnly = false, bool removeAniListLink = false, bool scoped = false)
+        bool linkOnly = false, bool removeAniListLink = false, bool scoped = false, SeriesMetadata? providerReference = null)
     {
         command.CommandText = "SELECT " + MetadataIdForGroup;
         var previousId = command.ExecuteScalar() as string;
@@ -446,6 +450,9 @@ internal sealed partial class LibraryStore
             ManualArtist = metadata.ManualArtist is { } artist ? artist.Length == 0 ? null : artist : existing?.ManualArtist,
         };
 
+        var now = DateTimeOffset.UtcNow;
+        metadata = metadata with { FieldOrigins = metadata.FieldOrigins ?? MetadataRefreshPlan.TrackWrite(existing, metadata,
+            providerReference ?? (linkOnly ? metadata : null), providerReference is not null ? now : null) };
         var id = previousId ?? Guid.NewGuid().ToString("N");
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$title", metadata.Title);
@@ -457,27 +464,36 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$status", (object?)metadata.Status ?? DBNull.Value);
         command.Parameters.AddWithValue("$chapters", (object?)metadata.TotalChapters ?? DBNull.Value);
         command.Parameters.AddWithValue("$volumes", (object?)metadata.TotalVolumes ?? DBNull.Value);
-        command.Parameters.AddWithValue("$provider", (object?)metadata.ProviderId ?? DBNull.Value);
+        command.Parameters.AddWithValue("$provider", metadata.ProviderId?.ToString(CultureInfo.InvariantCulture) ?? (object)DBNull.Value);
         var providerDetails = metadata.ProviderDetails is { } details ? JsonSerializer.Serialize(details) : null;
         command.Parameters.AddWithValue("$providerDetails", (object?)providerDetails ?? DBNull.Value);
         var manualTags = metadata.ManualTags is { } tags ? JsonSerializer.Serialize(tags) : null;
         command.Parameters.AddWithValue("$manualTags", (object?)manualTags ?? DBNull.Value);
         command.Parameters.AddWithValue("$author", (object?)metadata.ManualAuthor ?? DBNull.Value);
         command.Parameters.AddWithValue("$artist", (object?)metadata.ManualArtist ?? DBNull.Value);
-        command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow);
+        command.Parameters.AddWithValue("$now", now);
+        command.Parameters.AddWithValue("$origins", JsonSerializer.Serialize(metadata.FieldOrigins));
         command.CommandText = """
             INSERT INTO series_metadata(id, series_key, title, alternate_title, kind, summary, status, total_chapters, total_volumes,
-                provider_id, provider_details, manual_tags, updated_at, alternate_titles, summary_markup, manual_author, manual_artist)
-                VALUES ($id, $series, $title, $alternate, $kind, $summary, $status, $chapters, $volumes, $provider, $providerDetails, $manualTags, $now,
-                    $alternates, $markup, $author, $artist)
+                provider_details, manual_tags, updated_at, alternate_titles, summary_markup, manual_author, manual_artist, field_origins)
+                VALUES ($id, $series, $title, $alternate, $kind, $summary, $status, $chapters, $volumes, $providerDetails, $manualTags, $now,
+                    $alternates, $markup, $author, $artist, $origins)
             ON CONFLICT(id) DO UPDATE SET title = excluded.title, kind = excluded.kind, alternate_title = excluded.alternate_title,
                 summary = excluded.summary, status = excluded.status, total_chapters = excluded.total_chapters,
-                total_volumes = excluded.total_volumes, provider_id = excluded.provider_id,
+                total_volumes = excluded.total_volumes,
                 provider_details = excluded.provider_details, manual_tags = excluded.manual_tags, updated_at = excluded.updated_at,
                 alternate_titles = excluded.alternate_titles, summary_markup = excluded.summary_markup,
-                manual_author = excluded.manual_author, manual_artist = excluded.manual_artist;
+                manual_author = excluded.manual_author, manual_artist = excluded.manual_artist, field_origins = excluded.field_origins;
             """;
         command.ExecuteNonQuery();
+        if (existing?.ProviderId != metadata.ProviderId)
+        {
+            command.CommandText = metadata.ProviderId is not null ? """
+                INSERT INTO series_metadata_provider(series_id, provider, external_id, linked_at) VALUES ($id, 'anilist', $provider, $now)
+                ON CONFLICT(series_id, provider) DO UPDATE SET external_id = excluded.external_id, linked_at = excluded.linked_at;
+                """ : "DELETE FROM series_metadata_provider WHERE series_id = $id AND provider = 'anilist';";
+            command.ExecuteNonQuery();
+        }
         if (existing?.ProviderId is { } previousProvider && previousProvider != metadata.ProviderId)
         {
             command.CommandText = """
@@ -533,7 +549,8 @@ internal sealed partial class LibraryStore
 
     private const string MetadataColumns = """
         m.title, m.kind, m.alternate_title, m.summary, m.status, m.total_chapters, m.total_volumes,
-        m.provider_id, m.provider_details, m.manual_tags, m.alternate_titles, m.summary_markup, m.manual_author, m.manual_artist
+        (SELECT CAST(external_id AS INTEGER) FROM series_metadata_provider WHERE series_id = m.id AND provider = 'anilist'),
+        m.provider_details, m.manual_tags, m.alternate_titles, m.summary_markup, m.manual_author, m.manual_artist, m.field_origins
         """;
 
     public SeriesMetadata? ReadLinkedProviderMetadata(int provider)
@@ -548,8 +565,9 @@ internal sealed partial class LibraryStore
 
     private static string? FindProviderSeriesId(SqliteCommand command, int provider)
     {
-        command.Parameters.AddWithValue("$linkedProvider", provider);
-        command.CommandText = "SELECT id FROM series_metadata WHERE provider_id = $linkedProvider;";
+        if (command.Parameters.Contains("$linkedProvider")) command.Parameters["$linkedProvider"].Value = provider.ToString(CultureInfo.InvariantCulture);
+        else command.Parameters.AddWithValue("$linkedProvider", provider.ToString(CultureInfo.InvariantCulture));
+        command.CommandText = "SELECT series_id FROM series_metadata_provider WHERE provider = 'anilist' AND external_id = $linkedProvider;";
         return command.ExecuteScalar() as string;
     }
 
@@ -578,6 +596,7 @@ internal sealed partial class LibraryStore
             SummaryMarkup = summaryMarkup,
             ManualAuthor = ReadText(rows, 12),
             ManualArtist = ReadText(rows, 13),
+            FieldOrigins = ReadText(rows, 14) is { } origins ? JsonSerializer.Deserialize<Dictionary<string, MetadataFieldOrigin>>(origins) : null,
         };
     }
 

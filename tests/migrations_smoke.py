@@ -44,6 +44,19 @@ def verified_snapshot(data, source_schema, target_schema):
 
 def drop_work_crosswalk_schema(database):
     drop_reading_summary_schema(database)
+    legacy_chapters = (MIGRATIONS / "0036-canonical-chapters.sql").read_text(encoding="utf-8")
+    legacy_coverage = legacy_chapters.split("CREATE VIEW canonical_legacy_coverage AS", 1)[1].split("CREATE VIEW existing_chapter_labels", 1)[0]
+    database.executescript("""
+        ALTER TABLE series_metadata ADD COLUMN provider_id INTEGER CHECK (provider_id > 0);
+        UPDATE series_metadata SET provider_id = (SELECT CAST(external_id AS INTEGER) FROM series_metadata_provider
+            WHERE series_id = series_metadata.id AND provider = 'anilist');
+        CREATE UNIQUE INDEX series_metadata_anilist_id ON series_metadata(provider_id) WHERE provider_id IS NOT NULL;
+        DROP VIEW canonical_legacy_coverage;
+        CREATE VIEW canonical_legacy_coverage AS
+        """ + legacy_coverage + """
+        DROP TABLE series_metadata_provider;
+        ALTER TABLE series_metadata DROP COLUMN field_origins;
+        """)
     database.executescript("""
         DROP TABLE reader_page_delivery;
         ALTER TABLE reader_preference DROP COLUMN continuous_releases;
@@ -162,9 +175,11 @@ def verify_canonical_upgrade(app, fresh, data, target_version):
         assert database.execute("SELECT edition_name, group_name, source_type FROM release_tag").fetchall() == [
             ("Digital edition", "Confirmed group", "unknown")
         ]
-        assert database.execute("SELECT id, title, provider_id FROM series_metadata ORDER BY id").fetchall() == [
-            ("first", "Saved custom title", 321), ("local", "Independent manual work", None)
+        assert database.execute("SELECT id, title FROM series_metadata ORDER BY id").fetchall() == [
+            ("first", "Saved custom title"), ("local", "Independent manual work")
         ]
+        assert database.execute("SELECT series_id, provider, external_id FROM series_metadata_provider").fetchall() == [("first", "anilist", "321")]
+        assert "provider_id" not in [row[1] for row in database.execute("PRAGMA table_info(series_metadata)")]
         assert database.execute("SELECT * FROM series_identity_alias").fetchall() == [("second", "first")]
         assert database.execute("SELECT series_key, metadata_id FROM series_metadata_binding ORDER BY series_key").fetchall() == [
             ("beta", "first"), ("other-bound-key", "first")
@@ -183,10 +198,7 @@ def verify_canonical_upgrade(app, fresh, data, target_version):
             """).fetchone()
         assert history == ("first", 1, '["8"]')
         try:
-            database.execute("""
-                INSERT INTO series_metadata(id, series_key, title, kind, provider_id, updated_at)
-                VALUES ('duplicate', 'delta', 'Blocked duplicate', 'manga', 321, '2026-01-01')
-                """)
+            database.execute("INSERT INTO series_metadata_provider VALUES ('local', 'anilist', '321', NULL)")
         except sqlite3.IntegrityError:
             pass
         else:
@@ -333,7 +345,8 @@ def verify(app, fixture, previous_app=None):
         assert database.execute("SELECT title, provider_id FROM series_metadata").fetchone() == ("Saved title", 123)
     assert entries(fresh)[:8] == installed[:8]
     with closing(sqlite3.connect(fresh / "organizer.sqlite")) as database:
-        assert database.execute("SELECT title, provider_id, provider_details FROM series_metadata").fetchone() == ("Saved title", 123, None)
+        assert database.execute("SELECT title, provider_details FROM series_metadata").fetchone() == ("Saved title", None)
+        assert database.execute("SELECT series_id, provider, external_id FROM series_metadata_provider").fetchall() == [("saved-series", "anilist", "123")]
         legacy_title, aliases = database.execute("SELECT alternate_title, alternate_titles FROM series_metadata").fetchone()
         assert legacy_title == "A title, with punctuation" and json.loads(aliases) == [legacy_title]
 
