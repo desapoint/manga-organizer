@@ -61,7 +61,7 @@ internal static class YomiReadingEndpoints
                 return LibraryEndpoints.CoverResult(context, null);
             var data = cover.Data;
             if (data is null && cover.ProviderUrl is { } providerUrl)
-                data = await agent.DownloadCover(null, providerUrl, cancellation);
+                data = (await agent.DownloadCover(null, providerUrl, cancellation))?.Encoded;
             return LibraryEndpoints.CoverResult(context, data);
         });
 

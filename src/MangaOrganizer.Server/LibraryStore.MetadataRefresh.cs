@@ -2,18 +2,18 @@ using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record LinkedMetadata(string Id, string Revision, SeriesMetadata Metadata, MetadataCoverSnapshot Cover,
+internal sealed record LinkedMetadata(string Id, string Revision, SeriesMetadata Metadata, MetadataCoverSnapshot? Cover,
     ReaderDetectionSource[] Archives);
 
 internal sealed partial class LibraryStore
 {
-    public (string? Title, LinkedMetadata? Linked) ReadLibraryMetadata(Guid root, string key, bool readArchives)
+    public (string? Title, LinkedMetadata? Linked) ReadLibraryMetadata(Guid root, string key, bool readArchives, bool readArtwork)
     {
-        using var database = OpenDatabase();
+        using var database = readArtwork ? OpenCoverDatabase() : OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = GroupCommand(database, transaction, root, key, published: true);
         var title = ReadPublishedGroupTitle(command);
-        var linked = title is not null ? ReadLinkedMetadata(command, readArchives) : null;
+        var linked = title is not null ? ReadLinkedMetadata(command, readArchives, readArtwork) : null;
         return (linked?.Metadata.Title ?? title, linked);
     }
 
@@ -26,26 +26,36 @@ internal sealed partial class LibraryStore
         return command.ExecuteScalar() as string;
     }
 
-    private static LinkedMetadata? ReadLinkedMetadata(SqliteCommand command, bool readArchives)
+    private static LinkedMetadata? ReadLinkedMetadata(SqliteCommand command, bool readArchives, bool readArtwork)
     {
-        command.CommandText = $$"""
-            SELECT m.id, m.updated_at, preference.revision, preference.label,
-                preference.series_id IS NOT NULL OR EXISTS(SELECT 1 FROM library_series_cover f
-                    WHERE f.root_id = $root AND {{GroupSeriesKeys}})
-            FROM series_metadata m LEFT JOIN series_cover_preference preference ON preference.series_id = m.id
-            WHERE m.id = ({{MetadataIdForGroup}});
-            """;
+        command.CommandText = "SELECT id, updated_at FROM series_metadata WHERE id = (" + MetadataIdForGroup + ");";
         string id, revision;
-        MetadataCoverSnapshot cover;
         using (var rows = command.ExecuteReader())
         {
             if (!rows.Read()) return null;
             id = rows.GetString(0);
             revision = rows.GetString(1);
-            cover = new(ReadText(rows, 2), ReadText(rows, 3), rows.GetBoolean(4));
         }
         if (ReadMetadata(command) is not { } metadata) return null;
-        return new(id, revision, metadata, cover, readArchives ? ReadMetadataArchives(command) : []);
+        return new(id, revision, metadata, readArtwork ? ReadMetadataCover(command) : null, readArchives ? ReadMetadataArchives(command) : []);
+    }
+
+    private static MetadataCoverSnapshot ReadMetadataCover(SqliteCommand command)
+    {
+        command.CommandText = $$"""
+            SELECT preference.revision, preference.label, preference.provider_url, local.series_key, lower(hex(local.sha256)),
+                CASE WHEN preference.series_id IS NULL THEN image.data ELSE preference.data END,
+                CASE WHEN preference.source_sha256 IS NOT NULL THEN lower(hex(preference.source_sha256)) END
+            FROM (SELECT 1)
+            LEFT JOIN series_cover_preference preference ON preference.series_id = ({{MetadataIdForGroup}})
+            LEFT JOIN library_series_cover local ON preference.series_id IS NULL AND local.root_id = $root AND local.series_key = (
+                SELECT MIN(f.series_key) FROM library_series_cover f WHERE f.root_id = $root AND {{GroupSeriesKeys}})
+            LEFT JOIN artwork.image image ON image.sha256 = local.sha256;
+            """;
+        using var rows = command.ExecuteReader();
+        rows.Read();
+        return new(ReadText(rows, 0), ReadText(rows, 1), MetadataAgent.CoverUrl(ReadText(rows, 2)), ReadText(rows, 3),
+            rows.IsDBNull(3) ? null : rows.GetString(4), CoverCache.Fingerprint(rows.IsDBNull(5) ? null : rows.GetFieldValue<byte[]>(5)), ReadText(rows, 6));
     }
 
     private static ReaderDetectionSource[] ReadMetadataArchives(SqliteCommand command)
@@ -65,10 +75,10 @@ internal sealed partial class LibraryStore
     public bool ApplyMetadataRefresh(Guid root, string key, LinkedMetadata expected, SeriesMetadata updated,
         bool replaceTags, SeriesCoverPicture? artwork, bool usesArchives)
     {
-        using var database = OpenDatabase();
+        using var database = artwork is not null ? OpenCoverDatabase() : OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
         using var command = GroupCommand(database, transaction, root, key, published: true);
-        var current = GroupExists(command, published: true) ? ReadLinkedMetadata(command, usesArchives) : null;
+        var current = GroupExists(command, published: true) ? ReadLinkedMetadata(command, usesArchives, artwork is not null) : null;
         if (current is null || current.Id != expected.Id || current.Revision != expected.Revision ||
             artwork is not null && current.Cover != expected.Cover || usesArchives && !current.Archives.SequenceEqual(expected.Archives) ||
             GroupHasActiveIntakeTransfer(command) || GroupHasActiveDeletion(command)) return false;

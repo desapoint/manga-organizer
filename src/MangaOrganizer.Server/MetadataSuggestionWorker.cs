@@ -6,10 +6,17 @@ internal sealed class MetadataSuggestionWorker(LibraryStore store, MetadataAgent
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        var nextCacheCleanup = DateTimeOffset.MinValue;
         while (!stoppingToken.IsCancellationRequested)
         {
             try
             {
+                var now = DateTimeOffset.UtcNow;
+                if (now >= nextCacheCleanup)
+                {
+                    store.RemoveExpiredProviderMetadata(now);
+                    nextCacheCleanup = now.AddMinutes(15);
+                }
                 if (store.NextMetadataSuggestion() is { } work)
                     await LookUp(work, stoppingToken);
             }
@@ -28,8 +35,9 @@ internal sealed class MetadataSuggestionWorker(LibraryStore store, MetadataAgent
         {
             var title = SeriesSuggestions.Key("", work.Title);
             if (await agent.SearchQueued(work.Title, stoppingToken) is not { } matches) return;
+            var fetchedAt = DateTimeOffset.UtcNow;
             var ranked = matches.DistinctBy(match => match.ProviderId).Select(match => new MetadataProposal(match,
-                match.LookupTitles.FirstOrDefault(candidate => SeriesSuggestions.Key("", candidate) == title)))
+                match.LookupTitles.FirstOrDefault(candidate => SeriesSuggestions.Key("", candidate) == title), fetchedAt))
                 .OrderByDescending(candidate => candidate.MatchingTitle is not null).ToArray();
             store.FinishMetadataSuggestion(work, ranked, null);
         }

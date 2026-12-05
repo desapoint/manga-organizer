@@ -6,7 +6,8 @@ namespace MangaOrganizer.Server;
 internal sealed record MetadataChange(int? ProviderId, string? Title, string? Kind, string? AlternateTitle, string? Summary,
     string? Status, int? TotalChapters, int? TotalVolumes, bool UseEditedFields = false, SeriesTag?[]? Tags = null, bool UseProviderTags = false,
     bool RemoveAniListLink = false, int? ExpectedAniListId = null, SeriesFileReview[]? ReviewFiles = null, string?[]? AlternateTitles = null,
-    string? SummaryMarkup = null, ReviewedCoverChoice? Cover = null, string? Author = null, string? Artist = null);
+    string? SummaryMarkup = null, ReviewedCoverChoice? Cover = null, string? Author = null, string? Artist = null,
+    StaffCreditChange?[]? Staff = null);
 internal sealed record CoverageChange(string? ContentId, string? Volume, string[]? Chapters, bool WholeVolume = false);
 internal sealed record FileCoverageChange(string? FileId, string? ContentId, string? SeriesKey, string? Revision, string? Volume, string[]? Chapters);
 internal sealed record FileCoverageBatch(FileCoverageChange?[]? Changes);
@@ -126,6 +127,10 @@ internal static class MetadataEndpoints
                 var distinct = alternates.Select(value => value!.Trim())
                     .Where(value => !string.Equals(value, title, StringComparison.OrdinalIgnoreCase))
                     .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                if (change.Staff is { } staff && (staff.Length > 200 || staff.Any(credit =>
+                    credit?.Name?.Trim() is not { Length: > 0 and <= 300 } name || name.Any(char.IsControl) ||
+                    credit.Role?.Trim().Length > 100 || credit.Role?.Any(char.IsControl) == true)))
+                    return Results.BadRequest(new { message = "Enter up to 200 staff credits with a name and an optional job for each." });
                 edited = new(title, change.Kind ?? "manga", distinct.FirstOrDefault(), EmptyAsNull(change.Summary),
                     EmptyAsNull(change.Status), change.TotalChapters, change.TotalVolumes, null, null)
                 {
@@ -133,6 +138,9 @@ internal static class MetadataEndpoints
                     SummaryMarkup = EmptyAsNull(change.SummaryMarkup),
                     ManualAuthor = change.Author?.Trim(),
                     ManualArtist = change.Artist?.Trim(),
+                    StaffEdits = change.Staff?.Select(credit => credit! with
+                        { Name = credit.Name.Trim(), Role = EmptyAsNull(credit.Role) })
+                        .DistinctBy(credit => (credit.Name.ToUpperInvariant(), credit.Role?.ToUpperInvariant())).ToArray(),
                 };
             }
 
@@ -164,6 +172,10 @@ internal static class MetadataEndpoints
             {
                 metadata = edited!;
             }
+
+            if (metadata.StaffEdits?.Any(credit => credit.FromAniList &&
+                providerReference?.ProviderDetails?.Credits.Any(value => value.Name == credit.Name && value.Role == credit.Role) != true) == true)
+                return Results.Conflict(new { message = "The AniList staff credits changed. Reload them before saving." });
 
             PreparedSeriesCover? cover = null;
             if (change.Cover is { } selection)

@@ -1,24 +1,33 @@
 namespace MangaOrganizer.Server;
 
-internal sealed record LibraryMetadataSourceInfo(string Id, string Label, string Description, bool CanLink = false);
+internal sealed record LibraryMetadataSourceInfo(string Id, string Label, string Description, bool CanLink = false, bool CanRefresh = false);
 internal interface ILibraryMetadataSource
 {
     LibraryMetadataSourceInfo Info { get; }
-    ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, int? linkedId, CancellationToken cancellationToken);
+    ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, int? linkedId, CancellationToken cancellationToken, bool refresh = false);
 }
 
-internal sealed class LibraryAniListMetadata(MetadataAgent agent) : ILibraryMetadataSource
+internal sealed class LibraryAniListMetadata(MetadataAgent agent, LibraryStore store) : ILibraryMetadataSource
 {
-    public LibraryMetadataSourceInfo Info { get; } = new("anilist", "AniList", "Use the linked AniList listing or choose a match during review.", true);
+    public LibraryMetadataSourceInfo Info { get; } = new("anilist", "AniList", "Use the linked AniList listing or choose a match during review.",
+        CanLink: true, CanRefresh: true);
 
-    public async ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, int? linkedId, CancellationToken cancellationToken)
+    public async ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, int? linkedId, CancellationToken cancellationToken, bool refresh = false)
     {
         if ((linkedId ?? current.Metadata.ProviderId) is not { } id) return null;
+        if (!refresh && store.ReadRecentAniListMetadata(current.Id, id, DateTimeOffset.UtcNow) is { } cached)
+            return ToReading(cached.Match, cached.FetchedAt);
         var match = await agent.Read(id, cancellationToken);
         if (match is null || match.ProviderId != id) throw new MetadataLookupException("AniList did not return the selected series.");
+        var fetchedAt = store.CacheAniListMetadata(current.Id, match, DateTimeOffset.UtcNow);
+        return ToReading(match, fetchedAt);
+    }
+
+    private static MetadataSourceReading ToReading(MetadataMatch match, DateTimeOffset fetchedAt)
+    {
         var metadata = match.ToMetadata();
         if (match.ProviderDetails.Tags.Length == 0) metadata = metadata with { Kind = "" };
-        return new(metadata, MetadataRefreshPlan.AniList(id, DateTimeOffset.UtcNow));
+        return new(metadata, MetadataRefreshPlan.AniList(match.ProviderId, fetchedAt));
     }
 }
 
@@ -26,7 +35,7 @@ internal sealed class LibraryComicInfoMetadata : ILibraryMetadataSource
 {
     public LibraryMetadataSourceInfo Info { get; } = new("comicinfo", "ComicInfo", "Read embedded series title, creators, and genres from indexed archives.");
 
-    public ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, int? linkedId, CancellationToken cancellationToken)
+    public ValueTask<MetadataSourceReading?> Read(LinkedMetadata current, int? linkedId, CancellationToken cancellationToken, bool refresh = false)
     {
         var samples = current.Archives.Select(source => ReadArchive(source, cancellationToken)).OfType<Embedded>().ToArray();
         string? Agreed(Func<Embedded, string?> field)

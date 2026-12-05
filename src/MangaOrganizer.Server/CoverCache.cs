@@ -4,6 +4,8 @@ using SkiaSharp;
 
 namespace MangaOrganizer.Server;
 
+internal sealed record EncodedCoverFingerprint(string Sha256, int Width, int Height);
+
 internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? transaction = null)
 {
     public const int ArchiveCodecVersion = 3;
@@ -12,6 +14,8 @@ internal sealed class CoverCache(SqliteConnection database, SqliteTransaction? t
     public const string CurrentImageEncoding = "(image.encoder_version = $imageEncoderVersion OR substr(image.data, 1, 2) <> X'FFD8')";
     public static string MediaType(byte[] bytes) =>
         bytes.Length >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8 ? "image/jpeg" : "image/webp";
+    public static EncodedCoverFingerprint? Fingerprint(byte[]? data) => data is not null && RasterImage.Inspect(data) is { } image
+        ? new(Convert.ToHexStringLower(SHA256.HashData(data)), image.Width, image.Height) : null;
     private const int MaxEdge = 2048;
     private const int PreferredBytes = 512 * 1024;
     private const int MaxCachedBytes = 8 * 1024 * 1024;

@@ -35,9 +35,13 @@ export function AniListSuggestionMenu({ matches, selected, disabled, onSelect, o
     }
     position();
     popover.current?.querySelector<HTMLElement>('[aria-pressed=true]')?.focus({ preventScroll: true });
+    const observer = new ResizeObserver(position);
+    const list = popover.current?.querySelector('ul');
+    if (list) observer.observe(list);
     window.addEventListener('resize', position);
     window.addEventListener('scroll', position, true);
     return () => {
+      observer.disconnect();
       window.removeEventListener('resize', position);
       window.removeEventListener('scroll', position, true);
     };

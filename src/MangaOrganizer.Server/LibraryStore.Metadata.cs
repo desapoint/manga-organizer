@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using System.Text.RegularExpressions;
 using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
@@ -17,26 +16,17 @@ internal sealed record SeriesMetadata(string Title, string Kind, string? Alterna
     public string? ManualArtist { get; init; }
     [JsonIgnore]
     public Dictionary<string, MetadataFieldOrigin>? FieldOrigins { get; init; }
-    public string? Author => ManualAuthor ?? CreatorNames(IsAuthor);
-    public string? Artist => ManualArtist ?? CreatorNames(IsArtist);
+    [JsonIgnore]
+    public SeriesStaffCredit[]? SavedStaff { get; init; }
+    [JsonIgnore]
+    public StaffCreditChange[]? StaffEdits { get; init; }
+    public SeriesStaffCredit[] Staff => SavedStaff ?? SeriesStaff.Legacy(this);
+    public string? Author => SeriesStaff.Names(Staff, StaffGroup.Author);
+    public string? Artist => SeriesStaff.Names(Staff, StaffGroup.Artist);
     public SeriesTag[] Tags => ManualTags ?? ProviderDetails?.Tags ?? [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool HasManualTags => ManualTags is not null;
     public string? ProviderUrl => ProviderId is { } id ? MetadataAgent.ListingUrl(id) : null;
-
-    internal static bool IsAuthor(AniListCredit credit) => HasRole(credit, @"story|writer|author|original (?:story|creator)");
-    internal static bool IsArtist(AniListCredit credit) => HasRole(credit, @"art|artist|illustration|illustrator");
-
-    private static bool HasRole(AniListCredit credit, string roles) => credit.Role is { } role &&
-        Regex.IsMatch(role, $@"(?:^|&|/|\+|\band\b)\s*(?:{roles})\b", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-
-    private string? CreatorNames(Func<AniListCredit, bool> hasRole)
-    {
-        var names = (ProviderDetails?.Credits ?? [])
-            .Where(hasRole)
-            .Select(credit => credit.Name).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        return names.Length == 0 ? null : string.Join(", ", names);
-    }
 }
 internal sealed record SeriesChapter(string? Volume, string Chapter,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Source = null);
@@ -422,7 +412,8 @@ internal sealed partial class LibraryStore
     }
 
     private static SeriesMetadata WriteMetadata(SqliteCommand command, SeriesMetadata metadata, bool attachFiles = true, bool useProviderTags = false,
-        bool linkOnly = false, bool removeAniListLink = false, bool scoped = false, SeriesMetadata? providerReference = null)
+        bool linkOnly = false, bool removeAniListLink = false, bool scoped = false, SeriesMetadata? providerReference = null,
+        DateTimeOffset? providerObservedAt = null)
     {
         command.CommandText = "SELECT " + MetadataIdForGroup;
         var previousId = command.ExecuteScalar() as string;
@@ -452,8 +443,11 @@ internal sealed partial class LibraryStore
         };
 
         var now = DateTimeOffset.UtcNow;
+        metadata = SeriesStaff.PrepareWrite(existing, metadata, providerReference, removeAniListLink, now);
         metadata = metadata with { FieldOrigins = metadata.FieldOrigins ?? MetadataRefreshPlan.TrackWrite(existing, metadata,
-            providerReference ?? (linkOnly ? metadata : null), providerReference is not null ? now : null) };
+            providerReference ?? (linkOnly ? metadata : null), providerObservedAt ?? (providerReference is not null ? now : null)) };
+        if (metadata.SavedStaff is null && metadata.ProviderId is not null && (providerReference is not null || linkOnly))
+            metadata = metadata with { SavedStaff = metadata.Staff };
         var id = previousId ?? Guid.NewGuid().ToString("N");
         command.Parameters.AddWithValue("$id", id);
         command.Parameters.AddWithValue("$title", metadata.Title);
@@ -474,17 +468,19 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$artist", (object?)metadata.ManualArtist ?? DBNull.Value);
         command.Parameters.AddWithValue("$now", now);
         command.Parameters.AddWithValue("$origins", JsonSerializer.Serialize(metadata.FieldOrigins));
+        command.Parameters.AddWithValue("$staff", metadata.SavedStaff is { } staff ? JsonSerializer.Serialize(staff) : DBNull.Value);
         command.CommandText = """
             INSERT INTO series_metadata(id, series_key, title, alternate_title, kind, summary, status, total_chapters, total_volumes,
-                provider_details, manual_tags, updated_at, alternate_titles, summary_markup, manual_author, manual_artist, field_origins)
+                provider_details, manual_tags, updated_at, alternate_titles, summary_markup, manual_author, manual_artist, field_origins, staff_credits)
                 VALUES ($id, $series, $title, $alternate, $kind, $summary, $status, $chapters, $volumes, $providerDetails, $manualTags, $now,
-                    $alternates, $markup, $author, $artist, $origins)
+                    $alternates, $markup, $author, $artist, $origins, $staff)
             ON CONFLICT(id) DO UPDATE SET title = excluded.title, kind = excluded.kind, alternate_title = excluded.alternate_title,
                 summary = excluded.summary, status = excluded.status, total_chapters = excluded.total_chapters,
                 total_volumes = excluded.total_volumes,
                 provider_details = excluded.provider_details, manual_tags = excluded.manual_tags, updated_at = excluded.updated_at,
                 alternate_titles = excluded.alternate_titles, summary_markup = excluded.summary_markup,
-                manual_author = excluded.manual_author, manual_artist = excluded.manual_artist, field_origins = excluded.field_origins;
+                manual_author = excluded.manual_author, manual_artist = excluded.manual_artist, field_origins = excluded.field_origins,
+                staff_credits = excluded.staff_credits;
             """;
         command.ExecuteNonQuery();
         if (existing?.ProviderId != metadata.ProviderId)
@@ -551,7 +547,7 @@ internal sealed partial class LibraryStore
     private const string MetadataColumns = """
         m.title, m.kind, m.alternate_title, m.summary, m.status, m.total_chapters, m.total_volumes,
         (SELECT CAST(external_id AS INTEGER) FROM series_metadata_provider WHERE series_id = m.id AND provider = 'anilist'),
-        m.provider_details, m.manual_tags, m.alternate_titles, m.summary_markup, m.manual_author, m.manual_artist, m.field_origins
+        m.provider_details, m.manual_tags, m.alternate_titles, m.summary_markup, m.manual_author, m.manual_artist, m.field_origins, m.staff_credits
         """;
 
     public SeriesMetadata? ReadLinkedProviderMetadata(int provider)
@@ -598,6 +594,7 @@ internal sealed partial class LibraryStore
             ManualAuthor = ReadText(rows, 12),
             ManualArtist = ReadText(rows, 13),
             FieldOrigins = ReadText(rows, 14) is { } origins ? JsonSerializer.Deserialize<Dictionary<string, MetadataFieldOrigin>>(origins) : null,
+            SavedStaff = ReadText(rows, 15) is { } staff ? JsonSerializer.Deserialize<SeriesStaffCredit[]>(staff) : null,
         };
     }
 

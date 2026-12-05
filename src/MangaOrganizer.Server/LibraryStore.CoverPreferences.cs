@@ -6,7 +6,7 @@ internal sealed record SeriesCoverCandidate(string Id, string Label);
 internal sealed record SeriesCoverChoices(long Total, IReadOnlyList<SeriesCoverCandidate> Items, string? PreferredLabel,
     string? PreferredCandidateId, bool HasCachedAniListCover, bool HasLocalCover, bool HasMetadata,
     int? AniListProviderId, string? AniListCoverUrl, string? AniListCoverLargeUrl, SeriesCoverCandidate? GuessedCover, SeriesCoverCandidate? ReleaseCover);
-internal sealed record SeriesCoverPicture(byte[]? Data, string? ProviderUrl, string? Label = null);
+internal sealed record SeriesCoverPicture(byte[]? Data, string? ProviderUrl, string? Label = null, byte[]? SourceSha256 = null);
 internal sealed record ProviderCoverSource(string SeriesId, int ProviderId, string Thumbnail, string? Large);
 internal sealed record PreparedSeriesCover(string? CandidateId, SeriesCoverPicture? Picture, int? ProviderId = null,
     string? Thumbnail = null, string? Large = null);
@@ -165,7 +165,7 @@ internal sealed partial class LibraryStore
     }
 
     public bool SetSeriesCover(Guid root, string seriesKey, bool published, string? candidate = null, byte[]? upload = null,
-        ProviderCoverSource? expectedProvider = null)
+        ProviderCoverSource? expectedProvider = null, byte[]? sourceSha256 = null)
     {
         using var database = OpenCoverDatabase();
         using var transaction = database.BeginTransaction(deferred: false);
@@ -174,7 +174,7 @@ internal sealed partial class LibraryStore
         command.CommandText = "SELECT " + MetadataIdForGroup;
         if (command.ExecuteScalar() is not string seriesId) return false;
         if (expectedProvider is not null && ReadProviderCoverSource(command, seriesId) != expectedProvider) return false;
-        var picture = upload is not null ? new SeriesCoverPicture(upload, null, expectedProvider is null ? "Uploaded image" : "AniList cover")
+        var picture = upload is not null ? new SeriesCoverPicture(upload, null, expectedProvider is null ? "Uploaded image" : "AniList cover", sourceSha256)
             : candidate is not null ? ReadCoverCandidate(command, candidate, published) : null;
         if (candidate is not null && picture is null) return false;
 
@@ -228,14 +228,16 @@ internal sealed partial class LibraryStore
         else
         {
             command.CommandText = """
-                INSERT INTO series_cover_preference(series_id, label, data, provider_url, revision)
-                VALUES ($coverSeries, $label, $data, $url, lower(hex(randomblob(16))))
+                INSERT INTO series_cover_preference(series_id, label, data, provider_url, revision, source_sha256)
+                VALUES ($coverSeries, $label, $data, $url, lower(hex(randomblob(16))), $sourceSha256)
                 ON CONFLICT(series_id) DO UPDATE
-                    SET label = excluded.label, data = excluded.data, provider_url = excluded.provider_url, revision = excluded.revision;
+                    SET label = excluded.label, data = excluded.data, provider_url = excluded.provider_url, revision = excluded.revision,
+                        source_sha256 = excluded.source_sha256;
                 """;
             command.Parameters.AddWithValue("$label", picture.Label!);
             command.Parameters.AddWithValue("$data", (object?)picture.Data ?? DBNull.Value);
             command.Parameters.AddWithValue("$url", (object?)picture.ProviderUrl ?? DBNull.Value);
+            command.Parameters.AddWithValue("$sourceSha256", (object?)picture.SourceSha256 ?? DBNull.Value);
         }
         command.ExecuteNonQuery();
         command.Parameters.AddWithValue("$coverOrigin", picture is null ? DBNull.Value :

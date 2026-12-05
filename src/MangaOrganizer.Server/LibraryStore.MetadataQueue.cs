@@ -4,7 +4,7 @@ using Microsoft.Data.Sqlite;
 
 namespace MangaOrganizer.Server;
 
-internal sealed record MetadataProposal(MetadataMatch Match, string? MatchingTitle);
+internal sealed record MetadataProposal(MetadataMatch Match, string? MatchingTitle, DateTimeOffset? FetchedAt = null);
 internal sealed record MetadataQueueProposal(SeriesMetadata Match, string? MatchingTitle);
 internal sealed record MetadataQueueItem(Guid RootId, string SeriesKey, string Title, bool HasCover, bool Queued, string? Revision,
     IReadOnlyList<MetadataQueueProposal>? Candidates, string? Message, bool ConflictingMetadata, bool PagePriority, IReadOnlyList<SeriesFileReview> ReviewFiles)
@@ -188,15 +188,15 @@ internal sealed partial class LibraryStore
         using var database = OpenDatabase();
         using var transaction = database.BeginTransaction(deferred: true);
         using var command = GroupCommand(database, transaction, root, series);
-        return GroupExists(command) && ReadMetadata(command) is null ? ReadSuggestedMetadata(command, revision, providerId) : null;
+        return GroupExists(command) && ReadMetadata(command) is null ? ReadMetadataProposal(command, revision, providerId)?.Match.ToMetadata() : null;
     }
 
-    private static SeriesMetadata? ReadSuggestedMetadata(SqliteCommand command, string revision, int providerId)
+    private static MetadataProposal? ReadMetadataProposal(SqliteCommand command, string revision, int providerId)
     {
         command.CommandText = "SELECT candidates FROM metadata_suggestion WHERE series_key = $series AND revision = $revision;";
         command.Parameters.AddWithValue("$revision", revision);
         if (command.ExecuteScalar() is not string json) return null;
-        return JsonSerializer.Deserialize<MetadataProposal[]>(json)?.FirstOrDefault(item => item.Match.ProviderId == providerId)?.Match.ToMetadata();
+        return JsonSerializer.Deserialize<MetadataProposal[]>(json)?.FirstOrDefault(item => item.Match.ProviderId == providerId);
     }
 
     public SeriesMetadata? ConfirmMetadataSuggestion(Guid root, string series, string revision, int providerId,
@@ -213,12 +213,13 @@ internal sealed partial class LibraryStore
             WHERE f.root_id = $root AND f.series_key = $series LIMIT 1;
             """;
         if (command.ExecuteScalar() is not null) return null;
-        if (ReadSuggestedMetadata(command, revision, providerId) is not { } match) return null;
+        if (ReadMetadataProposal(command, revision, providerId) is not { } proposal) return null;
         var picture = cover?.Picture;
         if (cover?.CandidateId is { } candidate && (picture = ReadCoverCandidate(command, candidate, published: false)) is null)
             return null;
 
-        var saved = WriteMetadata(command, match, linkOnly: true, scoped: reviewFiles is not null);
+        var saved = WriteMetadata(command, proposal.Match.ToMetadata(), linkOnly: true, scoped: reviewFiles is not null,
+            providerObservedAt: proposal.FetchedAt);
         if (!WriteReviewedCover(command, root, cover, picture, saved)) return null;
         AddWorkKey(command, root);
         RecordChapterIdentities(database, command, GroupWorkKeys);

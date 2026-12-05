@@ -1,6 +1,6 @@
-import { ImageIcon } from 'lucide-react';
+import { ImageIcon, RefreshCw } from 'lucide-react';
 import { useToast } from './Toast';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { getCsrfToken } from './api';
 import { ROOTS_URL } from './library';
 import { usePageOffset } from './PageSize';
@@ -20,6 +20,7 @@ type Options = {
   hasCachedAniListCover: boolean; hasLocalCover: boolean; hasMetadata: boolean; aniListProviderId: number | null;
   aniListCoverUrl: string | null; aniListCoverLargeUrl: string | null; guessedCover: Candidate | null; releaseCover: Candidate | null;
 };
+type LatestCover = { src: string; revision: string; digest: string; width: string | null; height: string | null; matches: boolean };
 
 export type CoverPickerProps = CoverDraftProps & {
   url: string; title?: string; candidate?: Metadata; published?: boolean; fileId?: string; stage?: boolean; hideProvider?: boolean;
@@ -80,10 +81,15 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   const [local, setLocal] = useState<Candidate>();
   const [version, setVersion] = useState(() => Date.now());
   const [busy, setBusy] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const coverRequest = useRef<AbortController>(null);
+  const [latestCover, setLatestCover] = useState<LatestCover>();
   const notify = useToast();
   const [error, setError] = useState('');
   const scope = '?published=' + Boolean(published);
   const query = scope + '&offset=' + offset + '&limit=' + pageSize + (fileId ? '&fileId=' + encodeURIComponent(fileId) : '');
+  useEffect(() => () => { if (latestCover) URL.revokeObjectURL(latestCover.src); }, [latestCover]);
+  useEffect(() => () => coverRequest.current?.abort(), []);
 
   useEffect(() => {
     const request = new AbortController();
@@ -106,8 +112,8 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   const selection = coverForMatch(coverSelection, providerId);
   const cachedProvider = options?.hasCachedAniListCover && providerId === options.aniListProviderId
     ? url + '/cover?revision=' + version : undefined;
-  const providerSrc = hideProvider ? undefined : cachedProvider ?? (candidate ? candidate.providerDetails?.coverUrl : options?.aniListCoverUrl);
-  const providerLarge = cachedProvider ?? (candidate ? candidate.providerDetails?.coverLargeUrl : options?.aniListCoverLargeUrl);
+  const providerSrc = hideProvider ? undefined : latestCover?.src ?? cachedProvider ?? (candidate ? candidate.providerDetails?.coverUrl : options?.aniListCoverUrl);
+  const providerLarge = latestCover?.src ?? cachedProvider ?? (candidate ? candidate.providerDetails?.coverLargeUrl : options?.aniListCoverLargeUrl);
   const provider: CoverChoice | undefined = providerId && providerSrc ? { kind: 'anilist', providerId } : undefined;
   const staging = !!onCoverDraftChange && (stage || !options?.hasMetadata ||
     !!candidate?.providerId && candidate.providerId !== options?.aniListProviderId);
@@ -127,7 +133,9 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
   const localSrc = localCandidate ? url + '/cover-options/' + localCandidate.id + scope
     : options?.hasLocalCover ? url + '/cover?localOnly=true&revision=' + version : undefined;
   const canSave = !!options && (staging || options.hasMetadata) && !!selection &&
-    (selection.kind === 'automatic' || !sameChoice(selection, staging ? draft : saved));
+    (selection.kind === 'automatic' || selection.kind === 'anilist' && !!latestCover && !latestCover.matches ||
+      !sameChoice(selection, staging ? draft : saved));
+  const refreshUrl = url + '/cover-preference/anilist';
 
   function select(choice: CoverChoice) {
     if (choice.kind === 'automatic') setLocal(undefined);
@@ -136,8 +144,37 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
     setError('');
   }
 
+  async function checkLatest() {
+    if (!providerId || checking || busy) return;
+    const request = new AbortController();
+    coverRequest.current = request;
+    setChecking(true);
+    try {
+      const response = await fetch(refreshUrl, {method: 'POST', headers: {'X-CSRF-Token': await getCsrfToken()}, signal: request.signal});
+      if (response.status === 401) return onSignedOut();
+      if (!response.ok) {
+        const failure = await response.json().catch(() => null) as { message?: string } | null;
+        throw new Error(failure?.message ?? 'Could not check the AniList cover.');
+      }
+      const digest = response.headers.get('X-Cover-Digest');
+      const revision = response.headers.get('X-Cover-Revision');
+      if (!digest || !revision) throw new Error('Could not verify the AniList cover.');
+      const matches = response.headers.get('X-Cover-Matches') === 'true';
+      const blob = await response.blob();
+      if (request.signal.aborted) return;
+      setLatestCover({src: URL.createObjectURL(blob), digest, revision, matches,
+        width: response.headers.get('X-Cover-Width'), height: response.headers.get('X-Cover-Height')});
+      if (!matches) select({kind: 'anilist', providerId});
+    } catch (reason) {
+      if (!request.signal.aborted) notify('error', reason instanceof Error ? reason.message : 'Could not check the AniList cover.');
+    } finally {
+      if (!request.signal.aborted) setChecking(false);
+      coverRequest.current = null;
+    }
+  }
+
   async function save() {
-    if (!selection || !canSave || busy) return;
+    if (!selection || !canSave || busy || checking) return;
     setBusy(true);
     setError('');
     try {
@@ -157,7 +194,11 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
         notify('info', 'Cover choice saved to this review.');
         return;
       }
-      const response = await saveSeriesCoverPreference(url, selection, await getCsrfToken(), published);
+      const token = await getCsrfToken();
+      const response = selection.kind === 'anilist' && latestCover && !latestCover.matches
+        ? await fetch(refreshUrl, { method: 'PUT', headers: {'X-CSRF-Token': token, 'Content-Type': 'application/json'},
+          body: JSON.stringify({revision: latestCover.revision, digest: latestCover.digest}) })
+        : await saveSeriesCoverPreference(url, selection, token, published);
       if (response.status === 401) return onSignedOut();
       if (!response.ok) {
         const failure = await response.json().catch(() => null) as { message?: string } | null;
@@ -169,6 +210,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
         preferredLabel: selection.kind === 'anilist' ? 'AniList cover' : selection.kind === 'local' ? localCandidate?.label ?? 'Local cover' : null,
       });
       setSelection(undefined);
+      setLatestCover(undefined);
       onCoverDraftChange?.(undefined);
       onSelectionChange?.(undefined);
       setVersion(value => value + 1);
@@ -183,6 +225,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
 
   function choiceStatus(choice: CoverChoice) {
     if (sameChoice(choice, draft)) return 'Selected for this review';
+    if (choice.kind === 'anilist' && latestCover && !latestCover.matches) return 'Latest AniList cover';
     if (options?.hasMetadata && (sameChoice(choice, saved) ||
       saved?.kind === 'automatic' && choice.kind === 'local' && choice.candidateId === options.guessedCover?.id))
       return 'Current series cover';
@@ -195,10 +238,10 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
       <span className="text-sm text-muted wrap-anywhere">Current cover · {options.preferredLabel}</span>
     </div>}
     {(options?.hasLocalCover || options?.preferredLabel || draft) &&
-      <Button variant="ghost" aria-pressed={sameChoice(selected, automatic)} disabled={busy} onClick={() => select(automatic)}>
+      <Button variant="ghost" aria-pressed={sameChoice(selected, automatic)} disabled={busy || checking} onClick={() => select(automatic)}>
         Use automatic cover
       </Button>}
-    <Button disabled={!canSave || busy} onClick={() => void save()}>
+    <Button disabled={!canSave || busy || checking} onClick={() => void save()}>
       {busy ? 'Saving…' : staging ? 'Keep for review' : 'Save cover'}
     </Button>
   </>;
@@ -210,7 +253,7 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
         <h3 className="m-0 text-sm font-semibold">Local cover</h3>
         <CoverPreview src={localSrc} title={localCandidate?.label ?? title ?? 'Series'} className={frame} source="local" />
         <p className="m-0 text-xs text-muted wrap-anywhere">{localCandidate?.label ?? (localSrc ? 'Guessed from local files' : 'No local cover found')}</p>
-        <Button variant="secondary" size="compact" className={`max-w-full whitespace-normal ${pressed}`} disabled={!localSrc || busy}
+        <Button variant="secondary" size="compact" className={`max-w-full whitespace-normal ${pressed}`} disabled={!localSrc || busy || checking}
           aria-pressed={sameChoice(selected, localChoice)} onClick={() => select(localChoice)}>Use local cover</Button>
         {(options?.total ?? 0) > 0 && <Button variant="ghost" size="compact" className="max-w-full whitespace-normal"
           aria-expanded={browse} onClick={() => setBrowse(value => !value)}>{browse ? 'Hide local covers' : 'Browse local covers'}</Button>}
@@ -221,8 +264,12 @@ export function SeriesCoverPicker({ url, title, candidate, published, fileId, st
         <ProviderCoverPreview src={providerSrc ?? undefined} largeSrc={providerLarge ?? undefined}
           title={candidate?.title ?? title ?? 'Series'} className={frame} />
         <p className="m-0 text-xs text-muted wrap-anywhere">{providerSrc ? candidate?.title ?? title ?? 'AniList artwork' : 'No AniList cover available'}</p>
-        <Button variant="secondary" size="compact" className={`max-w-full whitespace-normal ${pressed}`} disabled={!provider || busy}
+        {latestCover?.width && latestCover.height && <p className="m-0 text-xs text-muted">{latestCover.width} × {latestCover.height}</p>}
+        <Button variant="secondary" size="compact" className={`max-w-full whitespace-normal ${pressed}`} disabled={!provider || busy || checking}
           aria-pressed={sameChoice(selected, provider)} onClick={() => { if (provider) select(provider); }}>Use AniList cover</Button>
+        {published && !hideProvider && !staging && !candidate && options?.aniListProviderId &&
+          <Button variant="ghost" size="compact" icon={RefreshCw} className="max-w-full whitespace-normal" disabled={busy || checking}
+            onClick={() => void checkLatest()}>{checking ? 'Checking AniList…' : 'Check for updated cover'}</Button>}
         {provider && choiceStatus(provider) && <span className="text-xs font-medium text-accent-readable">{choiceStatus(provider)}</span>}
       </section>
     </div>

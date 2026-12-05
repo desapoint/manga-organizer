@@ -1,0 +1,68 @@
+import { Plus, Trash2 } from 'lucide-react';
+import { useId } from 'react';
+import { Select } from './Select';
+import { Button } from './ui';
+
+export type CreditOrigin = { source: string; observedAt?: string; reference?: string };
+export type StaffCredit = { name: string; role: string | null; origin: CreditOrigin };
+export type StaffDraft = StaffCredit & { id: number; custom?: boolean; fromAniList?: boolean };
+
+export function creditSourceName(source: string) {
+  switch (source) {
+    case 'anilist': return 'AniList';
+    case 'comicinfo': return 'ComicInfo';
+    case 'manual': return 'Manual';
+    case 'legacy': return 'Source unknown';
+    default: return source;
+  }
+}
+
+const noJob = '__no_job__';
+const customJob = '__custom_job__';
+const roles = [
+  'Story & Art', 'Story', 'Art', 'Original Story', 'Original Creator', 'Illustration', 'Character Design',
+  'Cover Illustration', 'Assistant', 'Coloring', 'Editing', 'Translator', 'Translation', 'Lettering', 'Proofreading',
+  'Design', 'Planning', 'Composition', 'Script', 'Publisher',
+];
+const roleOptions = [{ value: noJob, label: 'Unspecified job' }, ...roles.map(role => ({ value: role, label: role }))];
+const manual = { source: 'manual' };
+
+export function SeriesStaffFields({ rows, disabled, onChange, onAdd, onRemove }: {
+  rows: StaffDraft[]; disabled: boolean;
+  onChange: (row: StaffDraft) => void; onAdd: () => void; onRemove: (id: number) => void;
+}) {
+  const id = useId();
+  return <fieldset className="m-0 min-w-0 rounded-lg border border-line px-3 pb-3" disabled={disabled}>
+    <legend className="px-1 font-semibold">Staff credits</legend>
+    <div className="grid gap-2 pt-1">
+      {rows.length > 0 && <div className="hidden gap-2 text-xs font-semibold text-muted sm:grid sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_6rem_2rem]">
+        <span>Name</span><span>Job</span><span>Source</span>
+      </div>}
+      {rows.map((row, index) => {
+        const nameId = `${id}-${row.id}`;
+        const selected = row.custom ? customJob : row.role || noJob;
+        const options = row.role && !roles.includes(row.role) && !row.custom
+          ? [...roleOptions, { value: row.role, label: row.role }] : roleOptions;
+        return <div key={row.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_2rem] items-start gap-2
+          sm:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)_6rem_2rem]">
+          <label htmlFor={nameId} className="sr-only">Staff name {index + 1}</label>
+          <input id={nameId} required maxLength={300} value={row.name} placeholder="Name"
+            onChange={event => onChange({ ...row, name: event.target.value, origin: manual, fromAniList: false })} />
+          <div className="grid min-w-0 gap-2">
+            <Select label={`Staff job ${index + 1}`} hideLabel value={selected}
+              options={[...options, { value: customJob, label: 'Custom job…' }]} disabled={disabled}
+              onChange={value => onChange({ ...row, role: value === noJob || value === customJob ? null : value,
+                custom: value === customJob, origin: manual, fromAniList: false })} />
+            {row.custom && <input aria-label={`Custom staff job ${index + 1}`} required maxLength={100} value={row.role ?? ''}
+              onChange={event => onChange({ ...row, role: event.target.value, origin: manual })} />}
+          </div>
+          <span className="col-span-2 row-start-2 text-xs text-muted wrap-anywhere sm:col-span-1 sm:col-start-3 sm:row-start-1 sm:self-center"
+            title={row.origin.observedAt ? new Date(row.origin.observedAt).toLocaleString() : undefined}>{creditSourceName(row.origin.source)}</span>
+          <Button variant="ghost" size="icon" icon={Trash2} className="col-start-3 row-start-1 self-center sm:col-start-4"
+            aria-label={`Remove staff credit ${index + 1}`} title="Remove staff credit" onClick={() => onRemove(row.id)} disabled={disabled} />
+        </div>;
+      })}
+      <Button variant="secondary" size="compact" icon={Plus} disabled={disabled || rows.length >= 200} onClick={onAdd}>Add staff credit</Button>
+    </div>
+  </fieldset>;
+}
