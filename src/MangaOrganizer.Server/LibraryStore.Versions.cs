@@ -43,26 +43,33 @@ internal sealed partial class LibraryStore
             LEFT JOIN same_span matched ON matched.root_id = f.root_id AND matched.series_key = f.series_key AND matched.span = s.span
             LEFT JOIN same_volume volume ON volume.root_id = f.root_id AND volume.series_key = f.series_key AND volume.volume_hint = f.volume_hint
             WHERE matched.span IS NOT NULL OR volume.volume_hint IS NOT NULL AND f.chapter_hint IS NULL
-        ), matched AS (
+        ), tagged AS (
             SELECT f.*, COALESCE(m.title, f.series_title, f.relative_path) AS title,
-        """ + " " + ReleaseTagColumns + """
-
+                CASE WHEN draft.file_id IS NULL THEN tag.language ELSE draft.tags ->> '$.Language' END AS language,
+                COALESCE(draft.tags ->> '$.Color', tag.color, 'unknown') AS color,
+                COALESCE(draft.tags ->> '$.Censorship', tag.censorship, 'unknown') AS censorship,
+                CASE WHEN draft.file_id IS NULL THEN tag.edition_name ELSE draft.tags ->> '$.Edition' END AS edition_name,
+                CASE WHEN draft.file_id IS NULL THEN tag.group_name ELSE draft.tags ->> '$.Group' END AS group_name,
+                COALESCE(draft.tags ->> '$.Revision', tag.revision, 0) AS revision,
+                COALESCE(draft.tags ->> '$.SourceType', tag.source_type, 'unknown') AS source_type
             FROM candidates f
             LEFT JOIN release_tag tag ON tag.content_id = f.content_id
+            LEFT JOIN import_release_draft draft ON draft.file_id = f.id AND draft.content_id = f.content_id
             LEFT JOIN series_metadata_binding binding ON binding.root_id = f.root_id AND binding.series_key = f.series_key
             LEFT JOIN content_metadata link ON link.content_id = f.content_id
             LEFT JOIN series_metadata m ON m.id = COALESCE(binding.metadata_id, link.metadata_id)
             WHERE f.representative = 1
-                AND ($search = '' OR title_contains(COALESCE(m.title, f.series_title, f.relative_path), $search)
-                    OR title_contains(f.relative_path, $search))
-                AND ($language IS NULL OR tag.language = $language)
-                AND ($color IS NULL OR COALESCE(tag.color, 'unknown') = $color)
-                AND ($censorship IS NULL OR COALESCE(tag.censorship, 'unknown') = $censorship
-                    OR ($censorship = 'uncensored' AND tag.censorship = 'decensored'))
-                AND ($sourceType IS NULL OR COALESCE(tag.source_type, 'unknown') = $sourceType)
-                AND ($edition IS NULL OR title_contains(COALESCE(tag.edition_name, ''), $edition))
-                AND ($group IS NULL OR title_contains(COALESCE(tag.group_name, ''), $group))
-                AND ($reviewed IS NULL OR (tag.revision IS NOT NULL) = $reviewed)
+        ), matched AS (
+            SELECT * FROM tagged
+            WHERE ($search = '' OR title_contains(title, $search) OR title_contains(relative_path, $search))
+                AND ($language IS NULL OR language = $language)
+                AND ($color IS NULL OR color = $color)
+                AND ($censorship IS NULL OR censorship = $censorship
+                    OR ($censorship = 'uncensored' AND censorship = 'decensored'))
+                AND ($sourceType IS NULL OR source_type = $sourceType)
+                AND ($edition IS NULL OR title_contains(COALESCE(edition_name, ''), $edition))
+                AND ($group IS NULL OR title_contains(COALESCE(group_name, ''), $group))
+                AND ($reviewed IS NULL OR (revision > 0) = $reviewed)
         )
         """;
 
