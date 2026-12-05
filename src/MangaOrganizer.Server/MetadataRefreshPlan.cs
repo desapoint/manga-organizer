@@ -127,6 +127,21 @@ internal static class MetadataRefreshPlan
         return current with { FieldOrigins = origins };
     }
 
+    public static SeriesMetadata KeepOtherSourceDetails(SeriesMetadata original, SeriesMetadata edited)
+    {
+        foreach (var field in Fields)
+        {
+            if (field.Key is not ("author" or "artist" or "format" or "country" or "startYear" or "endYear" or "genres" or "credits")) continue;
+            if (original.FieldOrigins?.GetValueOrDefault(field.Key)?.Source is null or "anilist" or "manual" or "legacy") continue;
+            if (field.Read(original) is not null) edited = field.Set(edited, original) with
+            {
+                ManualAuthor = edited.ManualAuthor,
+                ManualArtist = edited.ManualArtist,
+            };
+        }
+        return edited;
+    }
+
     public static MetadataFieldOrigin AniList(int id, DateTimeOffset? date) => new("anilist", date, MetadataAgent.ListingUrl(id));
     public static bool SameReading(SeriesMetadata original, SeriesMetadata current) =>
         Fields.All(field => Same(field.Read(original), field.Read(current)));

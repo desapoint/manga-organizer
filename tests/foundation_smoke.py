@@ -1751,6 +1751,12 @@ def verify_library_series_batch(browser, root, path, works, dynamic_collection):
     assert apply(batch, selected)["rows"][2]["status"] == "updated"
     assert details(2)["providerId"] == 144 and details(2)["title"] == titles[2]
     assert details(1)["summary"] == south_edit["summary"]
+    browser.request(urls[1] + "/metadata?published=true", 200, method="PUT", token=token,
+                    body={**south_edit, "removeAniListLink": True, "expectedAniListId": 143})
+    assert details(1)["providerId"] is None and details(1)["author"] == "Embedded writer"
+    assert details(1)["providerDetails"]["genres"] == ["Drama"]
+    browser.request(urls[1] + "/metadata?published=true", 200, method="PUT", token=token, body=south_edit)
+    assert details(1)["author"] == "Embedded writer"
 
     collections = "/api/library/collections"
     manual = json.loads(browser.request(collections, 200, method="POST", token=token, body={"name": "Batch collection fixture"}))

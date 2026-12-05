@@ -436,10 +436,11 @@ internal sealed partial class LibraryStore
             return linked;
         }
 
-        if (!removeAniListLink && metadata.ProviderId is null && existing is { ProviderId: not null })
+        if (!removeAniListLink && metadata.ProviderId is null && existing is not null)
         {
-            metadata = metadata with { ProviderId = existing.ProviderId, ProviderDetails = existing.ProviderDetails };
+            metadata = metadata with { ProviderId = existing.ProviderId, ProviderDetails = metadata.ProviderDetails ?? existing.ProviderDetails };
         }
+        if (removeAniListLink && existing is not null) metadata = MetadataRefreshPlan.KeepOtherSourceDetails(existing, metadata);
         if (metadata.SummaryMarkup is null && metadata.Summary is { } summary && summary == existing?.Summary)
             metadata = metadata with { SummaryMarkup = existing.SummaryMarkup };
         var previousTags = removeAniListLink ? existing?.Tags : existing?.ManualTags;
