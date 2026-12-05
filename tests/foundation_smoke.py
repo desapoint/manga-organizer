@@ -1656,7 +1656,7 @@ def verify_external_metadata(executable, fixture):
                     method="PUT", token=browser.csrf(), body=reviewed))
                 assert saved_review["title"] == reviewed["title"] and saved_review["summary"] == reviewed["summary"]
                 (shared,) = browser.series(root_id, "?view=library&search=Shared+work+fixture+reviewed")["items"]
-                assert shared["fileCount"] == 3
+                assert shared["fileCount"] == 4, shared
             with start_app(executable, fixture / "metadata-data", media, None) as address:
                 wait_for_server(address)
                 browser = Browser(address)
