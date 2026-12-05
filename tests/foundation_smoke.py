@@ -59,7 +59,10 @@ class Browser:
         except HTTPError as error:
             response = error
         with response:
-            assert response.status == expected, (method, path, response.status, expected)
+            detail = response.read(1024).decode(errors="replace") if (
+                response.status != expected and response.status == 409 and path.startswith("/api/file-operations/")
+            ) else ""
+            assert response.status == expected, (method, path, response.status, expected, detail)
             self.headers = response.headers
             return response.read()
 
@@ -5233,7 +5236,26 @@ def verify_maintenance_resets(executable, fixture):
             "targetPath": target_file.name, "intakeTransfer": True,
         }))
         operation = f"{operations}/{transfer['id']}"
-        owner.request(operation + "/apply", 200, method="POST", token=owner.csrf())
+        token = owner.csrf()
+        if os.name == "nt":
+            # Standard Windows file reads allow another reader but block renaming the open file.
+            staging = target_file.with_name(f".manga-organizer-{UUID(transfer['id']).hex}-apply.part")
+            with source_file.open("rb") as sample, ThreadPoolExecutor(max_workers=1) as executor:
+                move = executor.submit(owner.request, operation + "/apply", 200, method="POST", token=token)
+                try:
+                    deadline = time.monotonic() + 5
+                    while not staging.exists() and not move.done() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    if move.done():
+                        move.result()
+                        raise AssertionError("The source was moved while a reader held it open")
+                    assert staging.exists(), "The transfer did not stage the destination"
+                    time.sleep(0.1)
+                finally:
+                    sample.close()
+                move.result()
+        else:
+            owner.request(operation + "/apply", 200, method="POST", token=token)
         recovery = data / "file-recovery" / f"{UUID(transfer['id']).hex}.backup"
         assert recovery.read_bytes() == contents
         source_file.write_bytes(contents)
@@ -5348,7 +5370,8 @@ if __name__ == "__main__":
         main()
     except Exception as error:
         if os.environ.get("GITHUB_ACTIONS") == "true":
-            location = traceback.extract_tb(error.__traceback__)[-1]
+            frames = traceback.extract_tb(error.__traceback__)
+            location = frames[-2] if len(frames) > 1 and frames[-1].name == "request" else frames[-1]
             message = f"{location.name}: {type(error).__name__} {error}"
             message = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
             print(f"::error file=tests/foundation_smoke.py,line={location.lineno}::{message}")
