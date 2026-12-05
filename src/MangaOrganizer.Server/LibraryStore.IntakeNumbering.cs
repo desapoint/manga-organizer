@@ -30,7 +30,8 @@ internal sealed partial class LibraryStore
         using (var rows = command.ExecuteReader())
             while (rows.Read())
             {
-                var coverage = DraftCoverage(rows, 10) ?? FileCoverage(ReadText(rows, 3), ReadText(rows, 4), rows.GetBoolean(5), ReadText(rows, 6),
+                var coverage = DraftCoverage(rows, 10, () => FileCoverage(ReadText(rows, 3), ReadText(rows, 4),
+                    rows.GetBoolean(5), ReadText(rows, 6), [], null, ReadText(rows, 9))) ?? FileCoverage(ReadText(rows, 3), ReadText(rows, 4), rows.GetBoolean(5), ReadText(rows, 6),
                     JsonSerializer.Deserialize<string[][]>(rows.GetString(7)) ?? [], ReadText(rows, 8), ReadText(rows, 9));
                 if (coverage.Volume is not null || coverage.Chapters.Length > 0 || coverage.MultipleVolumes)
                 {

@@ -79,9 +79,10 @@ internal sealed partial class LibraryStore
         command.ExecuteNonQuery();
     }
 
-    private static void StageReviewedFirstChapters(SqliteConnection database)
+    private static void StageReviewedFirstChapters(SqliteConnection database, Guid root)
     {
         using var command = database.CreateCommand();
+        command.Parameters.AddWithValue("$root", root);
         command.CommandText = """
             UPDATE scan_file AS f SET chapter_hint = NULL
             WHERE f.relative_path IN (SELECT relative_path FROM scan_guessed_first) AND EXISTS (
@@ -91,6 +92,12 @@ internal sealed partial class LibraryStore
                     AND (peer.folder_stem = f.folder_stem OR peer.series_key = f.series_key)
                     AND (peer.chapter_hint = '1' OR EXISTS (
                         SELECT 1 FROM content_chapter reviewed WHERE reviewed.content_id = content.id AND reviewed.chapter = '1'
+                    ) OR EXISTS (
+                        SELECT 1 FROM library_file previous
+                        JOIN import_file_coverage draft ON draft.file_id = previous.id AND draft.content_id = content.id,
+                            json_each(draft.chapters) label
+                        WHERE previous.root_id = $root AND previous.relative_path = peer.relative_path
+                            AND label.value ->> '$.Chapter' = '1'
                     ))
                     AND peer.relative_path NOT IN (SELECT relative_path FROM scan_guessed_first)
             );

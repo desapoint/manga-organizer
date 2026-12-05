@@ -93,7 +93,8 @@ internal sealed partial class LibraryStore
             if (!rows.Read()) return false;
             var current = FileCoverage(ReadText(rows, 0), ReadText(rows, 1), rows.GetBoolean(2), ReadText(rows, 3),
                 JsonSerializer.Deserialize<string[][]>(rows.GetString(4)) ?? [], ReadText(rows, 5), ReadText(rows, 6));
-            if (!published && DraftCoverage(rows, 7) is { } draft) current = draft;
+            if (!published && DraftCoverage(rows, 7, () => FileCoverage(ReadText(rows, 0), ReadText(rows, 1),
+                rows.GetBoolean(2), ReadText(rows, 3), [], null, ReadText(rows, 6))) is { } draft) current = draft;
             if (current.Revision != edit.Revision) return false;
         }
 

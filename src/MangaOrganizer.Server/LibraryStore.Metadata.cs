@@ -669,23 +669,31 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$content", contentId);
         if (!ContentInGroup(command, published)) return null;
 
+        var clearDraft = false;
         if (!published)
         {
             command.CommandText = """
-                SELECT draft.chapters FROM import_file_coverage draft JOIN library_file f ON f.id = draft.file_id
+                SELECT draft.chapters, draft.whole_volume FROM import_file_coverage draft JOIN library_file f ON f.id = draft.file_id
                 WHERE f.root_id = $root AND f.series_key = $series AND f.content_id = $content
                     AND f.content_id = draft.content_id ORDER BY f.id LIMIT 1;
                 """;
-            if (command.ExecuteScalar() is string draft)
-                return (JsonSerializer.Deserialize<SeriesChapter[]>(draft) ?? []).OrderBy(chapter => Numeric(chapter.Chapter)).ToArray();
+            using var draft = command.ExecuteReader();
+            if (draft.Read())
+            {
+                var chapters = JsonSerializer.Deserialize<SeriesChapter[]>(draft.GetString(0)) ?? [];
+                if (chapters.Length != 0 || draft.GetBoolean(1))
+                    return chapters.OrderBy(chapter => Numeric(chapter.Chapter)).ToArray();
+                clearDraft = true;
+            }
         }
 
+        command.Parameters.AddWithValue("$clearDraft", clearDraft);
         command.CommandText = """
-            SELECT volume, chapter, NULL FROM content_chapter WHERE content_id = $content
+            SELECT volume, chapter, NULL FROM content_chapter WHERE content_id = $content AND NOT $clearDraft
             UNION ALL
             SELECT inferred.volume, chapter.value, inferred.source
             FROM active_inferred_volume_chapters inferred, json_each(inferred.chapters) chapter
-            WHERE inferred.content_id = $content AND NOT EXISTS (SELECT 1 FROM content_chapter c WHERE c.content_id = $content);
+            WHERE inferred.content_id = $content AND ($clearDraft OR NOT EXISTS (SELECT 1 FROM content_chapter c WHERE c.content_id = $content));
             """;
         var result = new List<SeriesChapter>();
         using var rows = command.ExecuteReader();

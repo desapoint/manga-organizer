@@ -4370,6 +4370,9 @@ def verify_routed_intake(owner, media, source, target):
     finally:
         offline.rename(destination.parent)
     owner.scan(target_id)
+    preview(ready_plan, 409)
+    indexed_copy.unlink()
+    owner.scan(target_id)
 
     destination.write_bytes(b"Pre-existing protected destination")
     preview(ready_plan, 409)
@@ -4382,7 +4385,6 @@ def verify_routed_intake(owner, media, source, target):
     assert not ready.exists() and destination.read_bytes() == b"Confirmed routed fixture" and pending.exists()
     published = owner.files(target_id, f"?view=library&fileIds={ready_plan['fileId']}")["items"]
     assert [item["relativePath"] for item in published] == [ready.name]
-    indexed_copy.unlink()
     owner.scan(target_id)
     set_target(source_id)
     owner.request(f"{operation}/restore", 200, method="POST", token=owner.csrf())

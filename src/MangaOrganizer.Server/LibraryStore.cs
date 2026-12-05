@@ -235,7 +235,8 @@ internal sealed partial class LibraryStore
             var chapterHint = ReadText(rows, 9);
             var coverage = includeCoverage && verified ? FileCoverage(volumeHint, chapterHint, rows.GetBoolean(18), ReadText(rows, 20),
                 assigned, ReadText(rows, 22), ReadText(rows, 23)) : null;
-            if (view != "library" && DraftCoverage(rows, draftColumn) is { } draftCoverage)
+            if (view != "library" && DraftCoverage(rows, draftColumn, () => FileCoverage(volumeHint, chapterHint, rows.GetBoolean(18),
+                ReadText(rows, 20), [], null, includeCoverage ? ReadText(rows, 23) : null)) is { } draftCoverage)
             {
                 if (includeCoverage) coverage = draftCoverage;
                 volumeHint = draftCoverage.Volume;
@@ -364,7 +365,7 @@ internal sealed partial class LibraryStore
             if (count > 0)
             {
                 StageHashes(database, root, scan, resume, cancellationToken);
-                StageReviewedFirstChapters(database);
+                StageReviewedFirstChapters(database, root.Id);
                 StageKnownSeries(database, root.Id);
                 StageIntakeSplits(database, root.Id);
             }

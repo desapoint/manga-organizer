@@ -13,12 +13,13 @@ internal sealed partial class LibraryStore
         LEFT JOIN import_file_coverage draft ON draft.file_id = f.id AND draft.content_id = f.content_id
         """;
 
-    private static FileCoverageState? DraftCoverage(SqliteDataReader rows, int column)
+    private static FileCoverageState? DraftCoverage(SqliteDataReader rows, int column, Func<FileCoverageState> detected)
     {
         if (rows.IsDBNull(column)) return null;
         var volume = rows.GetString(column);
         var chapters = JsonSerializer.Deserialize<SeriesChapter[]>(rows.GetString(column + 1)) ?? [];
         var wholeVolume = rows.GetBoolean(column + 2);
+        if (chapters.Length == 0 && !wholeVolume) return detected();
         return FileCoverage(volume.Length == 0 ? null : volume, null, false, null,
             chapters.Select(chapter => new[] { chapter.Volume ?? "", chapter.Chapter }).ToArray(),
             wholeVolume ? volume : null, null);

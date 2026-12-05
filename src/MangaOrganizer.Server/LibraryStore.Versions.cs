@@ -133,11 +133,18 @@ internal sealed partial class LibraryStore
         return true;
     }
 
-    public bool IsReviewedReleaseGroup(string name)
+    public bool IsReviewedReleaseGroup(Guid root, string name)
     {
         using var database = OpenDatabase();
         using var command = database.CreateCommand();
-        command.CommandText = "SELECT EXISTS(SELECT 1 FROM release_tag WHERE group_name = $name COLLATE NOCASE);";
+        command.CommandText = """
+            SELECT EXISTS(SELECT 1 FROM release_tag WHERE group_name = $name COLLATE NOCASE)
+                OR EXISTS (
+                    SELECT 1 FROM import_release_draft draft JOIN library_file f ON f.id = draft.file_id AND f.content_id = draft.content_id
+                    WHERE f.root_id = $root AND (draft.tags ->> '$.Group') = $name COLLATE NOCASE
+                );
+            """;
+        command.Parameters.AddWithValue("$root", root);
         command.Parameters.AddWithValue("$name", name);
         return (long)command.ExecuteScalar()! != 0;
     }
@@ -265,7 +272,9 @@ internal sealed partial class LibraryStore
             , tag.source_evidence, draft.tags, draft.evidence
             FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
             LEFT JOIN release_tag tag ON tag.content_id = f.content_id
-            LEFT JOIN import_release_draft draft ON draft.file_id = f.id AND draft.content_id = f.content_id
+            LEFT JOIN import_release_draft draft ON draft.file_id = f.id AND draft.content_id = f.content_id AND NOT (
+            """ + ConfirmedSeries + """
+            )
             WHERE f.root_id = $root AND f.id = $file AND f.content_id IS NOT NULL;
             """;
         using var rows = command.ExecuteReader();
@@ -284,13 +293,15 @@ internal sealed partial class LibraryStore
         command.Parameters.AddWithValue("$content", content);
         command.Parameters.AddWithValue("$tags", JsonSerializer.Serialize(tags with { Revision = tags.Revision + 1 }));
         command.Parameters.AddWithValue("$evidence", evidence is null ? DBNull.Value : JsonSerializer.Serialize(evidence));
-        command.CommandText = """
+        command.CommandText = $$"""
             INSERT INTO import_release_draft(file_id, content_id, tags, evidence)
             SELECT f.id, f.content_id, $tags, $evidence FROM library_file f JOIN library_folder folder ON folder.root_id = f.root_id
-            WHERE f.root_id = $root AND f.id = $file AND f.content_id = $content AND folder.kind IN ('import', 'both')
-                AND NOT (
-            """ + ConfirmedSeries + """
+            WHERE f.root_id = $root AND f.content_id = $content AND folder.kind IN ('import', 'both')
+                AND EXISTS (
+                    SELECT 1 FROM library_file picked WHERE picked.root_id = $root AND picked.id = $file
+                        AND picked.content_id = $content AND NOT ({{ConfirmedSeriesFor("picked")}})
                 )
+                AND NOT ({{ConfirmedSeries}})
             ON CONFLICT(file_id, content_id) DO UPDATE SET tags = excluded.tags, evidence = excluded.evidence;
             """;
         return command.ExecuteNonQuery() > 0;
